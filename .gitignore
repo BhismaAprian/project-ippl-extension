@@ -5,3 +5,11 @@ progres.md
 *.md
 !PROGRESS.md
 /shopee
+.env
+.env*.local
+*.env
+*.env.local
+backend/.env
+web/.env.local
+/web/node_modules
+/web/.next
