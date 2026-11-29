@@ -1,0 +1,92 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-cream: #FFFDF5;
+  --bg-recessed: #F6F1E2;
+  --fg-slate: #1E293B;
+  --brand-amber: #FBBF24;
+  --accent-emerald: #10B981;
+  --border-color: #000000;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-cream);
+    color: var(--fg-slate);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-heading {
+    font-family: 'Outfit', sans-serif;
+  }
+
+  a[href],
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  label[for],
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 3px solid #6D28D9;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@layer components {
+  .surface-focal {
+    @apply bg-white border-2 border-black rounded-xl shadow-brutal;
+  }
+
+  .surface-flat {
+    @apply bg-white border-2 border-black rounded-xl;
+  }
+
+  .surface-recessed {
+    @apply bg-[#F6F1E2] border-2 border-black rounded-xl;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] font-heading font-bold border-2 border-black rounded-lg px-4 py-2.5 bg-brutal-yellow text-black shadow-brutal-sm transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] font-heading font-bold border-2 border-black rounded-lg px-4 py-2.5 bg-white text-slateInk transition-colors hover:bg-[#F6F1E2] active:bg-slate-200 disabled:opacity-50;
+  }
+
+  .btn-accent {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] font-heading font-bold border-2 border-black rounded-lg px-4 py-2.5 bg-brutal-mint text-black shadow-brutal-sm transition-transform hover:-translate-y-0.5 active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-50;
+  }
+
+  .field-input {
+    @apply w-full min-h-[44px] bg-white border-2 border-black rounded-lg px-3.5 py-2 text-sm font-medium text-slateInk placeholder:text-slate-500;
+  }
+}
