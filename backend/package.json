@@ -1,7 +1,7 @@
 {
   "name": "backend",
   "version": "1.1.0",
-  "description": "In-House Multi-Marketplace API Backend (CR-007 / ADR-14)",
+  "description": "Shopping Intelligence Phase 6 API and Cloud Discovery Router",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
@@ -10,6 +10,7 @@
   "keywords": [],
   "type": "commonjs",
   "dependencies": {
+    "@supabase/supabase-js": "^2.119.2",
     "axios": "^1.21.1",
     "cors": "^2.8.6",
     "express": "^5.3.0"

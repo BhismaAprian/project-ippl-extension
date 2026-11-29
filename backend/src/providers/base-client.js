@@ -1,39 +1,46 @@
 /**
  * backend/src/providers/base-client.js
  *
- * Shared utilities for In-House Multi-Marketplace API clients (CR-007 / ADR-14):
- * - Standard desktop browser User-Agent headers
- * - Price, rating, URL, and imageUrl normalization
- * - Unified NormalizedCandidate builder
+ * Shared query and NormalizedCandidate utilities for cloud discovery providers.
  */
 
-const USER_AGENTS = [
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36',
-    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
-];
 
-let uaCounter = 0;
+const DEFAULT_PLACEHOLDER_IMAGE = 'https://placehold.co/300x300/F1F5F9/64748B?text=Produk';
+
+const QUERY_NOISE_WORDS = new Set([
+    'promo', 'diskon', 'murah', 'cod', 'terlaris', 'gratis', 'ongkir', 'terbaru',
+    'ready', 'stock', 'stok', 'bisa', 'termurah', 'original', 'ori', 'garansi',
+    'resmi', 'sale', 'best', 'seller', 'terpercaya', 'cashback', 'voucher', 'jual'
+]);
+
 
 /**
- * Returns standard desktop browser headers to avoid generic bot blocking.
- * @param {object} [extraHeaders={}]
- * @returns {Record<string, string>}
+ * Shortens and cleans long product titles into 3-4 high-signal search words.
+ * Prevents marketplace APIs from returning 0-2 results on overly specific sentences.
+ * @param {string} query
+ * @param {number} [maxWords=4]
+ * @returns {string}
  */
-function getBrowserHeaders(extraHeaders = {}) {
-    const ua = USER_AGENTS[uaCounter % USER_AGENTS.length];
-    uaCounter += 1;
-    return {
-        'User-Agent': ua,
-        'Accept': 'application/json, text/plain, */*',
-        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
-        'Cache-Control': 'no-cache',
-        ...extraHeaders
-    };
+function sanitizeQuery(query, maxWords = 4) {
+    if (typeof query !== 'string') return '';
+    const stripped = query
+        .replace(/\[[^\]]*\]|\([^\)]*\)|\{[^\}]*\}/g, ' ')
+        .replace(/[^\w\s.\-]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (!stripped) return '';
+
+    const rawTokens = stripped.split(' ').filter(Boolean);
+    const meaningful = rawTokens.filter(t => !QUERY_NOISE_WORDS.has(t.toLowerCase()));
+    const selected = (meaningful.length > 0 ? meaningful : rawTokens).slice(0, maxWords);
+    return selected.join(' ').trim();
 }
 
+
 /**
- * Parses numeric or Rupiah-formatted price strings into integer IDR (>= 100).
+ * Parses numeric or Rupiah-formatted price strings into integer IDR (>= 100),
+ * or returns null when parsing fails (without discarding the candidate).
  * @param {number|string|null|undefined} priceInput
  * @returns {number|null}
  */
@@ -43,24 +50,39 @@ function parsePrice(priceInput) {
     }
     if (typeof priceInput === 'number') {
         if (isNaN(priceInput) || priceInput <= 0) return null;
-        return priceInput >= 100 ? Math.round(priceInput) : null;
+        const normalized = priceInput > 100000000 ? Math.round(priceInput / 100000) : Math.round(priceInput);
+        return normalized >= 100 ? normalized : null;
     }
     if (typeof priceInput !== 'string') return null;
 
     const clean = priceInput
         .trim()
         .toLowerCase()
-        .replace(/\u00a0/g, ' ')
-        .replace(/^(?:rp|idr)\s*/i, '')
-        .replace(/([.,]00|,-)\s*$/i, '');
+        .replace(/\u00a0/g, ' ');
 
-    // Handle Indonesian decimal-comma or dot separators, ignoring range suffix
-    const firstPart = clean.split(/[-–]/)[0].trim();
+    if (!clean) return null;
+
+    const jtMatch = clean.match(/(?:rp|idr)?\s*(\d+(?:[.,]\d+)?)\s*(?:jt|juta)\b/i);
+    if (jtMatch && jtMatch[1]) {
+        const floatVal = parseFloat(jtMatch[1].replace(',', '.'));
+        if (!isNaN(floatVal) && floatVal > 0) {
+            return Math.round(floatVal * 1000000);
+        }
+    }
+
+    const firstPart = clean
+        .split(/[-–]/)[0]
+        .replace(/^(?:rp|idr)\s*/i, '')
+        .replace(/([.,]00|,-)\s*$/i, '')
+        .trim();
+
     const digitsOnly = firstPart.replace(/[^\d]/g, '');
     if (!digitsOnly) return null;
 
-    const num = parseInt(digitsOnly, 10);
-    return !isNaN(num) && num >= 100 ? num : null;
+    let num = parseInt(digitsOnly, 10);
+    if (isNaN(num) || num <= 0) return null;
+    if (num > 100000000) num = Math.round(num / 100000);
+    return num >= 100 ? num : null;
 }
 
 /**
@@ -100,29 +122,31 @@ function normalizeUrl(rawUrl, baseOrigin) {
 }
 
 /**
- * Normalizes and enforces valid http/https image URLs (SPEC Section 7 / ADR-14).
+ * Normalizes image URLs and falls back to DEFAULT_PLACEHOLDER_IMAGE when empty/invalid.
  * @param {string} rawImg
- * @returns {string|null}
+ * @returns {string}
  */
 function normalizeImageUrl(rawImg) {
-    if (typeof rawImg !== 'string') return null;
+    if (typeof rawImg !== 'string') return DEFAULT_PLACEHOLDER_IMAGE;
     let clean = rawImg.trim();
-    if (!clean) return null;
+    if (!clean) return DEFAULT_PLACEHOLDER_IMAGE;
 
     if (clean.startsWith('//')) {
         clean = 'https:' + clean;
     }
-    if (!/^https?:\/\//i.test(clean)) return null;
+    if (!/^https?:\/\//i.test(clean)) return DEFAULT_PLACEHOLDER_IMAGE;
 
     const lower = clean.toLowerCase();
-    if (lower.includes('placeholder') || lower.includes('1x1')) return null;
+    if (lower.includes('placeholder') || lower.includes('1x1')) {
+        return DEFAULT_PLACEHOLDER_IMAGE;
+    }
 
     return clean;
 }
 
 /**
  * Builds a NormalizedCandidate conforming to SPEC.md Section 7.
- * Rejects entries missing mandatory title, url, valid price, or valid imageUrl.
+ * Retains products even when price is null or imageUrl uses the placeholder fallback.
  * @param {object} params
  * @returns {object|null}
  */
@@ -134,23 +158,24 @@ function buildNormalizedCandidate({
     rating = null,
     shopName = null,
     itemId = null,
-    imageUrl,
+    imageUrl = null,
     baseOrigin = '',
     raw = null
 }) {
     const cleanTitle = typeof title === 'string' ? title.trim() : '';
     const cleanUrl = normalizeUrl(url, baseOrigin);
-    const cleanPrice = parsePrice(price);
-    const cleanImageUrl = normalizeImageUrl(imageUrl);
 
-    if (!cleanTitle || !cleanUrl || cleanPrice === null || !cleanImageUrl) {
+    if (!cleanTitle || !cleanUrl) {
         return null;
     }
+
+    const cleanPrice = parsePrice(price);
+    const cleanImageUrl = normalizeImageUrl(imageUrl);
 
     return {
         source,
         marketplace: source,
-        provenance: 'in-house-backend-api',
+        provenance: 'cloud-api',
         url: cleanUrl,
         title: cleanTitle,
         price: cleanPrice,
@@ -166,7 +191,9 @@ function buildNormalizedCandidate({
 }
 
 module.exports = {
-    getBrowserHeaders,
+    DEFAULT_PLACEHOLDER_IMAGE,
+    sanitizeQuery,
+
     parsePrice,
     parseRating,
     normalizeUrl,
