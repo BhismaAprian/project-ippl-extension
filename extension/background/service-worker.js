@@ -41,7 +41,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onInstalled?.addListener) {
 // Cleanup on Service Worker Wake: Tutup tab pencarian sisa jika sesi crash
 // =========================================================================
 async function cleanupLeftoverTabs() {
-    if (!chrome.storage?.session) return;
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
     try {
         const data = await chrome.storage.session.get(['activeNativeTabs']);
         const tabs = data?.activeNativeTabs || [];
@@ -118,12 +118,47 @@ if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved?.addListener) {
 }
 
 // =========================================================================
+// Konversi defensif pola manifest string untuk ekstraksi content script.
+// =========================================================================
+function toRegExp(value) {
+    if (value instanceof RegExp) return value;
+    if (typeof value !== 'string') return null;
+    let pattern = value.trim();
+    if (pattern.startsWith('/') && /\/[gimsuy]*$/.test(pattern)) {
+        pattern = pattern.replace(/^\//, '').replace(/\/[gimsuy]*$/, '');
+    }
+    try {
+        return new RegExp(pattern);
+    } catch (_) {
+        return null;
+    }
+}
+
+// =========================================================================
 // Fungsi Eksekusi Pencarian Native: Brief Active Window (active: true)
 // =========================================================================
 async function openAndExtractSearchTab(query, manifest) {
     const marketplace = manifest?.id || 'shopee';
     const searchUrl = (manifest?.searchUrlTemplate || 'https://shopee.co.id/search?keyword={q}')
         .replace('{q}', encodeURIComponent(query));
+    const serializableManifest = manifest ? JSON.parse(JSON.stringify(manifest)) : null;
+    if (serializableManifest?.fields) {
+        const preserveStringPatterns = (value) => {
+            if (typeof value === 'string' && value.test) return String(value);
+            if (Array.isArray(value)) return value.map(preserveStringPatterns);
+            if (value && typeof value === 'object') {
+                return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, preserveStringPatterns(child)]));
+            }
+            return value;
+        };
+        serializableManifest.fields = preserveStringPatterns(serializableManifest.fields);
+    }
+    if (serializableManifest?.pdpPattern && typeof serializableManifest.pdpPattern === 'object') {
+        serializableManifest.pdpPattern = String(serializableManifest.pdpPattern);
+    }
+    if (serializableManifest?.rejectPattern && typeof serializableManifest.rejectPattern === 'object') {
+        serializableManifest.rejectPattern = String(serializableManifest.rejectPattern);
+    }
 
     let createdTab = null;
     let isCancelled = false;
@@ -203,7 +238,7 @@ async function openAndExtractSearchTab(query, manifest) {
         const extractResult = await new Promise((resolve) => {
             chrome.tabs.sendMessage(createdTab.id, {
                 action: 'EXTRACT_SEARCH_RESULTS',
-                manifest: manifest
+                manifest: serializableManifest
             }, (response) => {
                 const err = chrome.runtime.lastError;
                 if (err) {
@@ -499,64 +534,254 @@ async function enrichMissingData(candidates) {
     return candidates;
 }
 
-// =========================================================================
-// In-House Multi-Marketplace API Backend Client (CR-007 / ADR-14 / NFR-23)
-// Mengirim permintaan pencarian untuk Tokopedia, Lazada, Blibli ke http://localhost:3000/api/search
-// =========================================================================
-const BACKEND_OFFLINE_ERROR = 'Backend Engine belum berjalan. Jalankan npm start di folder backend.';
 
-async function searchWithBackendEngine(query, marketplace) {
-    const backendUrl = 'http://localhost:3000/api/search';
+// =========================================================================
+// Phase 6 (T6.7): Jembatan Sinkronisasi Web App Command Center & Assistive Cart
+// - externally_connectable listener untuk token sesi Supabase
+// - chrome.alarms fallback polling GET /api/bundles/pending-checkout
+// - Assistive Cart Handoff (buka tab produk & daftar varian, ZERO auto-checkout)
+// =========================================================================
+const BACKEND_SYNC_BASE = 'http://localhost:3001/api';
+const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
+const DEV_LOCAL_BYPASS_TOKEN = 'dev-local-bypass-token';
+
+function isLocalBackendUrl(url) {
+    return /^http:\/\/(localhost|127\.0\.0\.1):(?:3000|3001)(\/|$)/i.test(String(url || ''));
+}
+
+async function getStoredSupabaseSession() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
     try {
-        if (typeof fetch === 'undefined') {
-            return { status: 'BACKEND_OFFLINE', success: false, error: BACKEND_OFFLINE_ERROR, candidates: [] };
+        const data = await chrome.storage.local.get(['supabaseSession']);
+        return data?.supabaseSession || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function saveSupabaseSession(session) {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local || !session || typeof session !== 'object') return false;
+    await chrome.storage.local.set({ supabaseSession: session });
+    ensurePendingBundlesAlarm();
+    return true;
+}
+
+function ensurePendingBundlesAlarm() {
+    if (typeof chrome !== 'undefined' && chrome.alarms && typeof chrome.alarms.create === 'function') {
+        try {
+            chrome.alarms.create(PENDING_BUNDLES_ALARM_NAME, { periodInMinutes: 1 });
+        } catch (e) { }
+    }
+}
+
+/**
+ * Menangani sinyal bundle READY_FOR_CHECKOUT secara asistif:
+ * membuka tab produk anggota bundle secara teratur dan mengirim daftar
+ * periksa varian ke Side Panel tanpa melakukan checkout otomatis.
+ */
+async function handleReadyForCheckoutBundle(bundle, deps = {}) {
+    if (!bundle || !bundle.id || bundle.status !== 'READY_FOR_CHECKOUT') {
+        return { handled: false, reason: 'INVALID_OR_NOT_READY' };
+    }
+
+    const chromeObj = typeof chrome !== 'undefined' ? chrome : null;
+    const storage = deps.storage || chromeObj?.storage?.local;
+    const tabsApi = deps.tabs || chromeObj?.tabs;
+    const runtimeApi = deps.runtime || chromeObj?.runtime;
+
+    let processedIds = [];
+    if (storage) {
+        try {
+            const existing = await storage.get(['processedCheckoutBundles']);
+            processedIds = Array.isArray(existing?.processedCheckoutBundles)
+                ? existing.processedCheckoutBundles
+                : [];
+        } catch (e) { }
+    }
+
+    if (processedIds.includes(bundle.id)) {
+        return { handled: false, reason: 'ALREADY_PROCESSED' };
+    }
+
+    const items = Array.isArray(bundle.items) ? bundle.items : [];
+    const openedTabIds = [];
+
+    for (const item of items) {
+        const targetUrl = item?.product_url || item?.url;
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) continue;
+        if (tabsApi && typeof tabsApi.create === 'function') {
+            try {
+                const tab = await tabsApi.create({ url: targetUrl, active: false });
+                if (tab?.id) openedTabIds.push(tab.id);
+            } catch (e) { }
         }
+    }
 
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timeoutId = controller ? setTimeout(() => controller.abort(), 12000) : null;
+    const updatedProcessed = [...processedIds.slice(-19), bundle.id];
+    if (storage) {
+        try {
+            await storage.set({
+                processedCheckoutBundles: updatedProcessed,
+                activeBundleChecklist: bundle
+            });
+        } catch (e) { }
+    }
 
-        const res = await fetch(backendUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                query: query,
-                marketplace: marketplace || 'all'
-            }),
-            signal: controller ? controller.signal : undefined
-        });
+    if (runtimeApi && typeof runtimeApi.sendMessage === 'function') {
+        try {
+            runtimeApi.sendMessage({
+                action: 'BUNDLE_CHECKLIST_READY',
+                bundle
+            });
+        } catch (e) { }
+    }
 
-        if (timeoutId) clearTimeout(timeoutId);
+    return {
+        handled: true,
+        bundleId: bundle.id,
+        openedTabIds
+    };
+}
 
-        if (res.ok) {
-            const data = await res.json();
-            if (data && data.success && Array.isArray(data.candidates)) {
-                console.log(`[ServiceWorker] Backend Engine mengembalikan ${data.candidates.length} produk untuk ${marketplace}.`);
-                return {
-                    status: 'OK',
-                    success: true,
-                    marketplace: marketplace || 'all',
-                    source: 'in-house-backend-api',
-                    candidates: data.candidates
-                };
+/**
+ * Fallback polling ringan via chrome.alarms untuk menangkap bundle READY_FOR_CHECKOUT
+ * meskipun Service Worker sempat sleep/restart.
+ */
+async function pollPendingCheckoutBundles(deps = {}) {
+    const session = deps.session || await getStoredSupabaseSession();
+    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    const baseUrl = deps.backendBaseUrl || BACKEND_SYNC_BASE;
+    const token = session?.accessToken || (isLocalBackendUrl(baseUrl) ? DEV_LOCAL_BYPASS_TOKEN : null);
+
+    if (!token || !fetchFn) {
+        return { checked: false, handledCount: 0 };
+    }
+
+    try {
+        const res = await fetchFn(`${baseUrl}/bundles/pending-checkout`, {
+            method: 'GET',
+            headers: {
+                'Authorization': `Bearer ${token}`,
+                'Accept': 'application/json'
             }
+        });
+        if (!res || !res.ok) {
+            return { checked: true, handledCount: 0 };
         }
+        const data = await res.json();
+        const bundles = Array.isArray(data?.bundles) ? data.bundles : [];
+        let handledCount = 0;
+
+        for (const bundle of bundles) {
+            const outcome = await handleReadyForCheckoutBundle(bundle, deps);
+            if (outcome.handled) handledCount++;
+        }
+
+        return { checked: true, handledCount, totalFound: bundles.length };
     } catch (err) {
-        console.info(`[ServiceWorker] Backend Engine tidak aktif (${err.message}).`);
+        return { checked: false, error: err.message, handledCount: 0 };
+    }
+}
+
+/**
+ * Mengirim produk dari Chrome Extension ke Backend Sync API & Watchlist.
+ * Jika sesi OAuth belum tersimpan dan target backend lokal menggunakan dev bypass token (T6.8).
+ */
+async function syncProductToWatchlist(payload = {}, deps = {}) {
+    const session = deps.session || await getStoredSupabaseSession();
+    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    const baseUrl = deps.backendBaseUrl || BACKEND_SYNC_BASE;
+    const allowLocalFallback = payload.allowLocalDevBypass !== false && isLocalBackendUrl(baseUrl);
+    const token = session?.accessToken || (allowLocalFallback ? DEV_LOCAL_BYPASS_TOKEN : null);
+
+    if (!token) {
         return {
-            status: 'BACKEND_OFFLINE',
             success: false,
-            marketplace: marketplace || 'all',
-            error: BACKEND_OFFLINE_ERROR,
-            candidates: []
+            needsAuth: true,
+            error: 'Masuk terlebih dahulu di Web Command Center untuk menyinkronkan Watchlist.'
         };
     }
-    return {
-        status: 'ERROR',
-        success: false,
-        marketplace: marketplace || 'all',
-        error: BACKEND_OFFLINE_ERROR,
-        candidates: []
-    };
+    if (!fetchFn) {
+        return { success: false, error: 'Fetch API tidak tersedia.' };
+    }
+
+    const product = payload.product || {};
+    const targetPrice = Number(payload.targetPrice) || Math.max(100, Math.round((Number(product.price) || 1000) * 0.9));
+
+    try {
+        const syncRes = await fetchFn(`${baseUrl}/sync/product`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+                marketplace: product.source || product.marketplace || 'shopee',
+                external_item_id: product.itemId || null,
+                url: product.url,
+                title: product.title,
+                image_url: product.imageUrl || null,
+                price: product.price
+            })
+        });
+        const syncData = await syncRes.json();
+        if (!syncRes.ok || !syncData?.success || !syncData?.product?.id) {
+            return { success: false, error: syncData?.error || 'Gagal menyinkronkan produk ke backend.' };
+        }
+
+        const wlRes = await fetchFn(`${baseUrl}/watchlist`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({
+                product_id: syncData.product.id,
+                target_price: targetPrice,
+                alert_enabled: true
+            })
+        });
+        const wlData = await wlRes.json();
+        if (!wlRes.ok || !wlData?.success) {
+            return { success: false, error: wlData?.error || 'Gagal menyimpan produk ke Watchlist.' };
+        }
+
+        return {
+            success: true,
+            product: syncData.product,
+            watchlist: wlData.watchlist
+        };
+    } catch (err) {
+        return { success: false, error: err.message };
+    }
+}
+
+// Listener pesan eksternal dari Web App Command Center (externally_connectable)
+if (typeof chrome !== 'undefined' && chrome.runtime?.onMessageExternal?.addListener) {
+    chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
+        if (request?.action === 'PING_EXTENSION') {
+            sendResponse({ success: true, version: chrome.runtime.getManifest?.().version || '0.3.0' });
+            return false;
+        }
+        if (request?.action === 'SYNC_AUTH_SESSION' && request?.session?.accessToken) {
+            saveSupabaseSession(request.session)
+                .then((ok) => sendResponse({ success: ok }))
+                .catch((err) => sendResponse({ success: false, error: err.message }));
+            return true;
+        }
+        sendResponse({ success: false, error: 'UNSUPPORTED_EXTERNAL_ACTION' });
+        return false;
+    });
+}
+
+// Alarm listener untuk ketahanan ephemeral Service Worker MV3
+if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
+    chrome.alarms.onAlarm.addListener((alarm) => {
+        if (alarm?.name === PENDING_BUNDLES_ALARM_NAME) {
+            pollPendingCheckoutBundles();
+        }
+    });
+    ensurePendingBundlesAlarm();
 }
 
 // =========================================================================
@@ -564,22 +789,99 @@ async function searchWithBackendEngine(query, marketplace) {
 // =========================================================================
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        if (request.action === 'SYNC_PRODUCT_TO_WATCHLIST') {
+            syncProductToWatchlist(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ success: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'PROCESS_READY_BUNDLE') {
+            handleReadyForCheckoutBundle(request.bundle)
+                .then(sendResponse)
+                .catch(err => sendResponse({ handled: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'POLL_PENDING_BUNDLES') {
+            pollPendingCheckoutBundles()
+                .then(sendResponse)
+                .catch(err => sendResponse({ checked: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'REFRESH_SHOPEE_PRODUCT') {
+            (async () => {
+                try {
+                    if (!chrome.tabs?.query) {
+                        sendResponse({ success: false, error: 'Tabs API unavailable' });
+                        return;
+                    }
+                    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+                    if (!activeTab || !String(activeTab.url || '').includes('shopee.co.id')) {
+                        sendResponse({ success: false, error: 'Tidak ada tab Shopee aktif.' });
+                        return;
+                    }
+                    const extracted = await chrome.tabs.sendMessage(activeTab.id, { action: 'EXTRACT_PRODUCT' });
+                    sendResponse({ success: Boolean(extracted?.success), product: extracted?.data || null });
+                } catch (err) {
+                    sendResponse({ success: false, error: err.message });
+                }
+            })();
+            return true;
+        }
+
         if (request.action === 'START_NATIVE_SEARCH') {
             const query = request.query;
             const manifest = request.manifest;
-            const marketplace = (manifest?.id || request.marketplace || 'shopee').toLowerCase();
-
+            const marketplace = (manifest?.id || request.marketplace || request.manifestId || 'shopee').toLowerCase();
             (async () => {
-                // Khusus non-Shopee (Tokopedia, Lazada, Blibli): WAJIB melalui Backend API tanpa membuka tab browser (CR-007 / ADR-14)
-                if (marketplace !== 'shopee') {
-                    const backendResult = await searchWithBackendEngine(query, marketplace);
-                    sendResponse(backendResult);
-                    return;
+                const searchManifest = manifest || {
+                    id: marketplace,
+                    name: marketplace,
+                    searchUrlTemplate: {
+                        shopee: 'https://shopee.co.id/search?keyword={q}',
+                        tokopedia: 'https://www.tokopedia.com/search?st=product&q={q}',
+                        lazada: 'https://www.lazada.co.id/catalog/?ajax=true&q={q}',
+                        blibli: 'https://www.blibli.com/cari?searchTerm={q}'
+                    }[marketplace],
+                    pdpPattern: ({
+                        shopee: '-i\\.\\d+\\.\\d+',
+                        tokopedia: 'tokopedia\\.com\\/[^\\/]+\\/[^\\/]+|\\/[a-z0-9-]+\\/[a-z0-9-]+-[a-z0-9]+',
+                        lazada: 'lazada\\.co\\.id\\/products\\/',
+                        blibli: 'blibli\\.com\\/p\\/[a-z0-9-]+\\/[a-z0-9-]+'
+                    })[marketplace],
+                    rejectPattern: ({
+                        shopee: '\\/(?:find_similar_products)\\/',
+                        tokopedia: '\\/(?:discovery|promo|hot|p|pulsa|keuangan|etalase|cart|search|find|help)\\/',
+                        lazada: '\\/(?:catalog|products-search|tag|shop)\\/',
+                        blibli: '\\/(?:jual|promosi|cart|backend|search)\\/'
+                    })[marketplace],
+                    cardSelector: ({
+                        shopee: '[data-sqe="item"]:has(a[href*="-i."])',
+                        tokopedia: '[data-testid="divSRPProductCard"]:has(a[href*="tokopedia.com"])',
+                        lazada: '[data-qa-locator="product-item"]:has(a[href*="/products/"])',
+                        blibli: '[data-testid="productCard"]:has(a[href*="/p/"])'
+                    })[marketplace],
+                    fields: {
+                        title: ['[data-testid="spnSRPProdName"]', 'h3', 'a[title]'],
+                        price: ['[data-testid="spnSRPProdPrice"]', '[class*="price"]'],
+                        image: ['img']
+                    }
+                };
+                if (!manifest) {
+                    const manifestFile = `manifest/marketplace-manifest/${marketplace}.js`;
+                    try {
+                        const [{ result }] = await chrome.scripting.executeScript({
+                            target: { tabId: (await chrome.tabs.query({ active: true, currentWindow: true }))[0]?.id },
+                            files: [manifestFile]
+                        });
+                        searchManifest = result || searchManifest;
+                    } catch (_) { }
                 }
-
-                // Khusus Shopee: tetap gunakan Native Extension Phase 3 (Brief Active Window)
+                // Semua marketplace mengikuti jalur NativeSearchProtocol (Brief Active Window).
                 try {
-                    const result = await openAndExtractSearchTab(query, manifest);
+                    const result = await openAndExtractSearchTab(query, searchManifest);
                     if (result.status === 'OK') {
                         sendResponse({
                             status: 'OK',
@@ -646,7 +948,12 @@ if (typeof module !== 'undefined' && module.exports) {
         enrichSingleCandidatePdp,
         openAndExtractSearchTab,
         cleanupLeftoverTabs,
-        searchWithBackendEngine
+
+        handleReadyForCheckoutBundle,
+        pollPendingCheckoutBundles,
+        syncProductToWatchlist,
+        ensurePendingBundlesAlarm,
+        PENDING_BUNDLES_ALARM_NAME
     };
 }
 

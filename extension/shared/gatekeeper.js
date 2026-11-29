@@ -47,6 +47,8 @@ function stripPromoPrefix(title) {
     return cleaned;
 }
 
+const DEFAULT_SIMILARITY_THRESHOLD = 0.30;
+
 /**
  * Menghitung koefisien kemiripan token Jaccard antara dua judul
  * @param {string} titleA 
@@ -65,6 +67,25 @@ function computeTokenSimilarity(titleA, titleB) {
     }
     const union = new Set([...tokensA, ...tokensB]).size;
     return union > 0 ? intersection / union : 0;
+}
+
+/**
+ * Memeriksa apakah kandidat memenuhi ambang batas kemiripan token (default 30%, diturunkan dari 50%
+ * agar lebih banyak produk alternatif valid dari backend lolos).
+ * @param {string} origTitle
+ * @param {string} candTitle
+ * @param {number} [threshold=0.30]
+ * @returns {boolean}
+ */
+function isSimilarityMatch(origTitle, candTitle, threshold = DEFAULT_SIMILARITY_THRESHOLD) {
+    if (!origTitle || !candTitle) return true;
+    const tokensOrig = origTitle.toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(t => t.length >= 2 && !STOP_WORDS_PROMO.has(t));
+    if (tokensOrig.length === 0) return true;
+
+    const candLower = candTitle.toLowerCase();
+    const matched = tokensOrig.filter(t => candLower.includes(t));
+    const ratio = matched.length / tokensOrig.length;
+    return ratio >= threshold;
 }
 
 /**
@@ -200,6 +221,9 @@ function isCategoryMatch(candidateTitle, aiData = null, rawProduct = null, candi
         bannedSet.add('switch puller');
     }
 
+    const hasBonusKeyword = /\b(bonus|gratis|free|\+|plus|include|termasuk|dapat|hadiah)\b/i.test(candTitle);
+    const startsWithMainProduct = /\b(laptop|notebook|macbook|hp|smartphone|iphone|samsung\s+galaxy|kasur|springbed|spring\s+bed)\b/i.test(headTokens.join(' '));
+
     for (const banned of bannedSet) {
         const isWord = banned.includes(' ')
             ? candTitle.includes(banned)
@@ -207,6 +231,10 @@ function isCategoryMatch(candidateTitle, aiData = null, rawProduct = null, candi
 
         if (isWord) {
             if (!origTitle.includes(banned)) {
+                // Izinkan produk utama (laptop/smartphone/kasur) yang menyertakan bonus aksesoris
+                if (hasBonusKeyword && startsWithMainProduct) {
+                    continue;
+                }
                 return false;
             }
         }
@@ -364,7 +392,9 @@ Kembalikan HANYA format JSON valid berikut:
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        DEFAULT_SIMILARITY_THRESHOLD,
         isCategoryMatch,
+        isSimilarityMatch,
         stripPromoPrefix,
         computeTokenSimilarity,
         adjudicateCandidatesBatch,
@@ -373,7 +403,9 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 if (typeof window !== 'undefined') {
     window.Gatekeeper = {
+        DEFAULT_SIMILARITY_THRESHOLD,
         isCategoryMatch,
+        isSimilarityMatch,
         stripPromoPrefix,
         computeTokenSimilarity,
         adjudicateCandidatesBatch,

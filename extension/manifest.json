@@ -8,8 +8,15 @@
         "tabs",
         "storage",
         "scripting",
-        "sidePanel"
+        "sidePanel",
+        "alarms"
     ],
+    "externally_connectable": {
+        "matches": [
+            "http://localhost:3001/*",
+            "http://127.0.0.1:3001/*"
+        ]
+    },
     "host_permissions": [
         "https://*.shopee.co.id/*",
         "https://shopee.co.id/*",
@@ -25,7 +32,8 @@
         "https://www.blibli.com/cari*",
         "https://api.exa.ai/*",
         "https://api.groq.com/*",
-        "http://localhost:3000/*"
+        "https://*.supabase.co/*",
+        "http://localhost:3001/*"
     ],
     "action": {
         "default_icon": {

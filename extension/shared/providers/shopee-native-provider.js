@@ -1,7 +1,7 @@
 /**
  * extension/shared/providers/shopee-native-provider.js
  * 
- * Shopee Native Search Provider (Prioritas 3, Provenance: 'native-assisted').
+ * Shopee Native Search Provider (Native Priority, Provenance: 'native-assisted').
  * Mengimplementasikan BaseSearchProvider dan mendelegasikan eksekusi pencarian
  * ke NativeSearchProtocol berbasis Shopee Manifest.
  */
@@ -45,10 +45,10 @@ class ShopeeNativeProvider extends BaseProviderClass {
     }
 
     /**
-     * @returns {number} Prioritas 3 (Pencarian native marketplace)
+     * @returns {number} Prioritas 1 (Native search visible-tab)
      */
     getPriority() {
-        return 3;
+        return 1;
     }
 
     /**

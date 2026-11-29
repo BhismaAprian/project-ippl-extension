@@ -1,8 +1,8 @@
 /**
  * extension/shared/providers/exa-provider.js
  * 
- * Exa Neural Search Provider (Fallback Sekunder).
- * Mengimplementasikan BaseSearchProvider (Prioritas 5).
+ * Exa Neural Search Provider (Cloud Fallback).
+ * Mengimplementasikan BaseSearchProvider untuk pencarian lintas domain.
  * 
  * Alur:
  * 1. Query Builder (Tiered Query + Kamus Negatif) — Jaminan Anti-Query Kosong.
@@ -66,10 +66,10 @@ class ExaProvider extends BaseProviderClass {
     }
 
     /**
-     * @returns {number} Prioritas 5 (Fallback sekunder)
+     * @returns {number} Prioritas 2 (Cloud fallback)
      */
     getPriority() {
-        return 5;
+        return 2;
     }
 
     /**

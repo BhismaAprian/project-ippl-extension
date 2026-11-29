@@ -50,7 +50,7 @@ class ProviderRegistry {
     }
 
     /**
-     * Mengambil seluruh provider terdaftar, terurut ascending berdasarkan prioritas (1 s/d 5)
+     * Mengambil seluruh provider terdaftar, terurut ascending berdasarkan prioritas.
      * @returns {Array<object>}
      */
     getProvidersByPriority() {
@@ -94,7 +94,7 @@ class ProviderRegistry {
     /**
      * Menjalankan pencarian bertingkat terstratifikasi per marketplace (ADR-12 / T4.14)
      * Kuota: Minimal 4 kandidat mentah per marketplace.
-     * Fallback Scoped: Memanggil ExaProvider dengan includeDomains spesifik jika provider mandiri
+     * Fallback Scoped: Memanggil ExaProvider dengan includeDomains spesifik jika provider native
      * mengembalikan status BLOCKED, TIMEOUT, atau menghasilkan kurang dari 2 kandidat.
      * 
      * @param {string|object} queryOrFp - Kueri atau fingerprint produk
@@ -117,26 +117,8 @@ class ProviderRegistry {
             resultsByMarketplace[m] = [];
         }
 
-        // 1. Jalankan pencarian mandiri:
-        //    - Shopee -> Native Extension (Priority 3)
-        //    - Tokopedia, Lazada, Blibli -> In-House Backend API (Priority 2) jika terdaftar, atau native mock
-        const backendProv = this.getProvider('in-house-backend-api');
-
+        // 1. Jalankan pencarian native; Exa menangani fallback lintas domain di bawah.
         for (const m of targetMarketplaces) {
-            if (m !== 'shopee' && backendProv) {
-                try {
-                    const backendAvail = await Promise.resolve(backendProv.isAvailable(options));
-                    if (backendAvail) {
-                        const items = await backendProv.search(queryOrFp, { ...options, marketplace: m });
-                        if (Array.isArray(items)) {
-                            resultsByMarketplace[m].push(...items);
-                        }
-                    }
-                } catch (err) {
-                    console.info(`[ProviderRegistry] Backend API ${m} terkendala (${err.code || err.message}).`);
-                }
-            }
-
             if (resultsByMarketplace[m].length === 0) {
                 const nativeProv = this.getProvider(`${m}-native`) || this.getProvider(m);
                 if (nativeProv) {
@@ -168,7 +150,7 @@ class ProviderRegistry {
                         const fallbackItems = await exa.search(queryOrFp, exaOptions);
                         if (Array.isArray(fallbackItems)) {
                             for (const fbItem of fallbackItems) {
-                                fbItem.provenance = 'exa-scoped-fallback';
+                                if (!fbItem.provenance) fbItem.provenance = 'exa-scoped-fallback';
                                 fbItem.marketplace = m;
                             }
                             resultsByMarketplace[m].push(...fallbackItems);

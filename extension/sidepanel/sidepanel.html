@@ -46,6 +46,30 @@
         <!-- Hero Card: Original Product -->
         <section id="originalProduct" class="card card-hero hidden"></section>
 
+        <!-- Web Command Center Quick Actions & Watchlist Sync (Phase 6 T6.7) -->
+        <section id="webCommandCenterBar" class="card" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button id="saveToWatchlistBtn" type="button" class="btn btn-action" style="background: #FBBF24; color: #000; flex: 1;">
+                    🔖 Simpan ke Watchlist
+                </button>
+                <a id="openWebCommandCenterLink" href="http://localhost:3001/assistant" target="_blank" rel="noopener noreferrer" class="btn btn-action" style="background: #8B5CF6; color: #fff; text-decoration: none; flex: 1; text-align: center;">
+                    🌐 Buka di Web Command Center
+                </a>
+            </div>
+            <div id="watchlistSyncFeedback" class="hidden" style="font-size: 0.78rem; font-weight: 600; color: #1E293B;"></div>
+        </section>
+
+        <!-- Assistive Cart Checklist (READY_FOR_CHECKOUT Handoff - Zero Auto-Checkout) -->
+        <section id="assistiveCartSection" class="card hidden" style="padding: 12px; background: #ECFDF5;">
+            <div class="section-title-wrap" style="margin-bottom: 8px;">
+                <div class="section-title-group">
+                    <h2 class="section-title font-heading">🛒 Daftar Periksa Paket (Assistive Cart)</h2>
+                    <div class="section-subtitle">Konfirmasi varian secara manual di tab terbuka (tanpa auto-checkout)</div>
+                </div>
+            </div>
+            <ul id="assistiveCartList" style="list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px;"></ul>
+        </section>
+
         <!-- Section 1: Ultimate Deal Checker (BUY / CHECK / WAIT) -->
         <section id="dealCheckerSection" class="card card-deal hidden">
             <div class="deal-header">
@@ -179,23 +203,16 @@
             </div>
         </section>
 
-        <!-- Section 4: Cross-Market Alternatives (In-House API + Groq AI) -->
+        <!-- Section 4: Cross-Market Alternatives (Exa Cloud + Groq AI) -->
         <section id="crossMarketSection" class="card card-cross-market hidden">
             <div class="section-title-wrap">
                 <div class="section-title-group">
                     <h2 class="section-title font-heading">⚡ Alternatif Lintas Marketplace</h2>
-                    <div class="section-subtitle">In-House Backend API (Tokopedia, Lazada, Blibli) &amp; Kurasi AI</div>
+                    <div class="section-subtitle">Alternatif lintas marketplace melalui Exa &amp; kurasi AI</div>
                 </div>
                 <span id="crossMarketCountBadge" class="status-badge purple">0 Alternatif</span>
             </div>
 
-            <!-- Backend Offline Warning (NFR-23) -->
-            <div id="backendOfflineNotice" class="risk-alert-box hidden" style="margin-bottom: 10px;">
-                <div class="risk-header">
-                    <span class="risk-icon">⚠️</span>
-                    <span id="backendOfflineText" class="risk-label font-heading">Backend Engine belum berjalan. Jalankan npm start di folder backend.</span>
-                </div>
-            </div>
 
             <!-- Loading State for Cross-Market -->
             <div id="crossMarketLoading" class="subloading-box hidden">
@@ -316,14 +333,7 @@
     <script src="../shared/provider-registry.js"></script>
     <script src="../shared/native-search-protocol.js"></script>
     <script src="../manifest/marketplace-manifest/shopee.js"></script>
-    <script src="../manifest/marketplace-manifest/tokopedia.js"></script>
-    <script src="../manifest/marketplace-manifest/lazada.js"></script>
-    <script src="../manifest/marketplace-manifest/blibli.js"></script>
     <script src="../shared/providers/shopee-native-provider.js"></script>
-    <script src="../shared/providers/tokopedia-native-provider.js"></script>
-    <script src="../shared/providers/lazada-native-provider.js"></script>
-    <script src="../shared/providers/blibli-native-provider.js"></script>
-    <script src="../shared/providers/in-house-backend-provider.js"></script>
     <script src="../shared/providers/exa-provider.js"></script>
     <script src="../shared/search-client.js"></script>
     <script src="sidepanel.js"></script>

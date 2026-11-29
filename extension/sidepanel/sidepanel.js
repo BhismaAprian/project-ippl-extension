@@ -55,11 +55,9 @@ const els = (typeof document !== 'undefined') ? {
     warrantyDescVal: document.getElementById('warrantyDescVal'),
     warrantyTipsText: document.getElementById('warrantyTipsText'),
 
-    // Smart Cross-Market Deals (In-House API + Exa Fallback + Groq)
+    // Smart Cross-Market Deals (Exa Cloud + Groq)
     crossMarketSection: document.getElementById('crossMarketSection'),
     crossMarketCountBadge: document.getElementById('crossMarketCountBadge'),
-    backendOfflineNotice: document.getElementById('backendOfflineNotice'),
-    backendOfflineText: document.getElementById('backendOfflineText'),
     crossMarketLoading: document.getElementById('crossMarketLoading'),
     crossMarketEmpty: document.getElementById('crossMarketEmpty'),
     crossMarketEmptyText: document.getElementById('crossMarketEmptyText'),
@@ -79,6 +77,13 @@ const els = (typeof document !== 'undefined') ? {
     inputExaKey: document.getElementById('inputExaKey'),
     saveKeysBtn: document.getElementById('saveKeysBtn'),
     keyStatus: document.getElementById('keyStatus'),
+
+    // Phase 6 (T6.7): Web Command Center & Assistive Cart
+    saveToWatchlistBtn: document.getElementById('saveToWatchlistBtn'),
+    openWebCommandCenterLink: document.getElementById('openWebCommandCenterLink'),
+    watchlistSyncFeedback: document.getElementById('watchlistSyncFeedback'),
+    assistiveCartSection: document.getElementById('assistiveCartSection'),
+    assistiveCartList: document.getElementById('assistiveCartList'),
 
     // Section 6: Native Alternatives
     nativeSearchBtn: document.getElementById('native-search-btn'),
@@ -1347,13 +1352,11 @@ async function analyze(tab) {
     })();
 
     // =====================================================================
-    // Branch C: Cross-Market Deals (In-House Backend API -> Exa Fallback)
-    // Tokopedia, Lazada, Blibli via localhost:3000; Shopee via Native Phase 3
+    // Branch C: Cross-Market Deals melalui Exa Cloud API
     // =====================================================================
     show(els.crossMarketSection);
     show(els.crossMarketLoading);
     hide(els.crossMarketEmpty);
-    hide(els.backendOfflineNotice);
 
     const crossMarketPromise = (async () => {
         let aiData = null;
@@ -1367,72 +1370,38 @@ async function analyze(tab) {
         }
 
         let searchResults = [];
-        let backendOfflineMsg = null;
         const searchClient = new window.SearchClient();
         const searchQuery = aiData?.clean_query || aiData?.search_query || product.title || '';
 
-        // 1. Prioritas 2: In-House Multi-Marketplace API Backend (Tokopedia, Lazada, Blibli)
-        if (typeof window.InHouseBackendProvider === 'function') {
-            try {
-                console.log('[SI:Backend] Mencari alternatif via In-House Backend API (localhost:3000)...');
-                const backendProvider = new window.InHouseBackendProvider();
-                const backendCandidates = await backendProvider.search(searchQuery, { marketplace: 'all' });
+        try {
+            const { exaKey } = await chrome.storage.local.get(['exaKey']);
+            if (exaKey) {
+                console.log('[SI:Exa] Mencari alternatif melalui Exa Cloud API...');
+                searchResults = await searchClient.searchAlternatives(product, aiData);
+                console.log(`[SI:Exa] Pencarian selesai: ${searchResults.length} kandidat ditemukan.`);
 
-                const filteredBackend = backendCandidates.filter(c => {
-                    if (typeof searchClient.isCategoryMatch === 'function') {
-                        return searchClient.isCategoryMatch(c.title, aiData, product, c.price);
-                    }
-                    return true;
-                });
-
-                searchResults = filteredBackend.length > 0 ? filteredBackend : backendCandidates;
-                console.log(`[SI:Backend] Backend API selesai: ${searchResults.length} kandidat ditemukan.`);
-            } catch (backendErr) {
-                console.warn('[SI:Backend] Backend API error:', backendErr.message);
-                backendOfflineMsg = 'Backend Engine belum berjalan. Jalankan npm start di folder backend.';
-                if (els.backendOfflineText) {
-                    els.backendOfflineText.textContent = backendOfflineMsg;
-                }
-                show(els.backendOfflineNotice);
-            }
-        }
-
-        // 2. Prioritas 5 (Cadangan Terakhir): Exa API jika hasil backend kosong
-        if (searchResults.length === 0) {
-            try {
-                const { exaKey } = await chrome.storage.local.get(['exaKey']);
-                if (exaKey) {
-                    console.log('[SI:Exa] Fallback terakhir: mencari alternatif melalui Exa API...');
-                    searchResults = await searchClient.searchAlternatives(product, aiData);
-                    console.log(`[SI:Exa] Exa fallback selesai: ${searchResults.length} kandidat ditemukan.`);
-
-                    if (searchResults && searchResults.length > 0 && searchResults.some(c => c.price === null || !c.imageUrl)) {
-                        try {
-                            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-                                const enrichRes = await new Promise((resolve) => {
-                                    chrome.runtime.sendMessage({
-                                        action: 'ENRICH_MISSING_DATA',
-                                        candidates: searchResults
-                                    }, (res) => resolve(res));
-                                });
-                                if (enrichRes && enrichRes.success && Array.isArray(enrichRes.candidates)) {
-                                    searchResults = enrichRes.candidates;
-                                }
+                if (searchResults.length > 0 && searchResults.some(c => c.price === null || !c.imageUrl)) {
+                    try {
+                        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                            const enrichRes = await new Promise((resolve) => {
+                                chrome.runtime.sendMessage({
+                                    action: 'ENRICH_MISSING_DATA',
+                                    candidates: searchResults
+                                }, (res) => resolve(res));
+                            });
+                            if (enrichRes && enrichRes.success && Array.isArray(enrichRes.candidates)) {
+                                searchResults = enrichRes.candidates;
                             }
-                        } catch (enrichErr) {
-                            console.warn('[SI:Exa] Deep Enrichment crossMarket error:', enrichErr);
                         }
+                    } catch (enrichErr) {
+                        console.warn('[SI:Exa] Deep Enrichment crossMarket error:', enrichErr);
                     }
-                } else if (backendOfflineMsg && els.crossMarketEmptyText) {
-                    els.crossMarketEmptyText.textContent = backendOfflineMsg;
                 }
-            } catch (e) {
-                console.error('[SI:Exa] Search alternatives fallback error:', e);
-                if (els.crossMarketEmptyText) {
-                    els.crossMarketEmptyText.textContent = backendOfflineMsg
-                        ? `${backendOfflineMsg} (Exa fallback: ${e.message})`
-                        : `Pencarian alternatif gagal: ${e.message}`;
-                }
+            }
+        } catch (e) {
+            console.error('[SI:Exa] Search alternatives error:', e);
+            if (els.crossMarketEmptyText) {
+                els.crossMarketEmptyText.textContent = `Pencarian alternatif gagal: ${e.message}`;
             }
         }
 
@@ -1450,7 +1419,7 @@ async function analyze(tab) {
         };
 
         console.info('[ShoppingIntel:SearchAudit]', {
-            tier: searchResults.some(r => r.provenance === 'in-house-backend-api') ? 'in-house-backend-api' : 'exa-fallback',
+            tier: 'exa-cloud',
             query: searchQuery,
             tierQueries: [searchQuery],
             rawPerMarketplace: countByMarket(searchResults),
@@ -1474,12 +1443,6 @@ async function analyze(tab) {
         renderCrossMarketDeals(evaluation, searchResults, product.price);
         if (searchResults && searchResults.length > 0) {
             renderNativeCandidates(searchResults);
-        } else if (backendOfflineMsg && els.searchResults) {
-            els.searchResults.innerHTML = `
-                <div class="marketplace-empty-notice font-heading" style="font-size: 0.82rem; color: #B91C1C; padding: 14px 12px; text-align: center; border: 2px solid #FCA5A5; border-radius: 12px; background: #FEF2F2;">
-                    ⚠️ ${backendOfflineMsg}
-                </div>
-            `;
         }
         return { aiData, searchResults, evaluation };
     })();
@@ -1573,6 +1536,12 @@ async function init() {
     if (els.exaSearchBtn) {
         els.exaSearchBtn.addEventListener('click', onExaSearchClick);
     }
+    if (els.saveToWatchlistBtn) {
+        els.saveToWatchlistBtn.addEventListener('click', onSaveToWatchlistClick);
+    }
+
+    // Phase 6 (T6.7): Aktifkan listener Realtime & sinkronisasi Web Command Center
+    initWebCommandCenterSync();
 
     // Inisialisasi Tab Navigation Marketplace (CR-005)
     const tabBtns = document.querySelectorAll('.marketplace-tab-btn');
@@ -1760,12 +1729,12 @@ function renderNativeCandidates(candidates = []) {
 
 async function onNativeSearchClick() {
     if (!currentAnalysisData || !currentAnalysisData.product) {
-        alert('Harap tunggu analisis produk selesai sebelum mencari alternatif.');
+        alert('Harap tunggu analisis produk selesai sebelum mencari rekomendasi native.');
         return;
     }
 
     const product = currentAnalysisData.product;
-    const aiData = currentAnalysisData.aiData || null;
+    const aiData = currentAnalysisData.aiData || {};
 
     // 1. Cek Rate Limiting (Maks 1x per 2 menit per user per marketplace)
     const now = Date.now();
@@ -1975,9 +1944,204 @@ if (typeof window !== 'undefined') {
     window.renderNativeCandidates = renderNativeCandidates;
 }
 
+// =========================================================================
+// PHASE 6 (T6.7): WEB COMMAND CENTER SYNC, REALTIME & ASSISTIVE CART
+// =========================================================================
+let sidepanelRealtimeSocket = null;
+let sidepanelHeartbeatTimer = null;
+
+function renderBundleChecklist(bundle) {
+    if (!bundle || !els.assistiveCartSection || !els.assistiveCartList) return;
+    const items = Array.isArray(bundle.items) ? bundle.items : [];
+    if (items.length === 0) return;
+
+    els.assistiveCartList.innerHTML = '';
+    items.forEach((item) => {
+        const li = document.createElement('li');
+        li.style.cssText = 'border: 2px solid #000; border-radius: 10px; background: #fff; padding: 8px; display: flex; flex-direction: column; gap: 4px;';
+
+        const row = document.createElement('label');
+        row.style.cssText = 'display: flex; align-items: flex-start; gap: 8px; cursor: pointer; font-size: 0.8rem;';
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = item.cart_prep_status === 'CHECKED';
+
+        const textWrap = document.createElement('div');
+        const titleDiv = document.createElement('div');
+        titleDiv.style.fontWeight = '700';
+        titleDiv.textContent = `[${item.role_label || 'Produk'}] ${item.title || '-'}`;
+
+        const metaDiv = document.createElement('div');
+        metaDiv.style.cssText = 'font-size: 0.74rem; color: #475569;';
+        const variantPart = item.selected_variant ? `Varian: ${item.selected_variant} · ` : '';
+        metaDiv.textContent = `${variantPart}${(item.marketplace || '').toUpperCase()} · Rp ${Number(item.price || 0).toLocaleString('id-ID')}`;
+
+        textWrap.appendChild(titleDiv);
+        textWrap.appendChild(metaDiv);
+        row.appendChild(checkbox);
+        row.appendChild(textWrap);
+        li.appendChild(row);
+
+        const targetUrl = item.product_url || item.url;
+        if (targetUrl) {
+            const link = document.createElement('a');
+            link.href = targetUrl;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.style.cssText = 'font-size: 0.72rem; font-weight: 700; color: #6D28D9; text-decoration: underline;';
+            link.textContent = 'Buka Tab Produk untuk Checkout Manual ↗';
+            li.appendChild(link);
+        }
+
+        els.assistiveCartList.appendChild(li);
+    });
+
+    show(els.assistiveCartSection);
+}
+
+async function onSaveToWatchlistClick() {
+    if (!currentAnalysisData || !currentAnalysisData.product) {
+        if (els.watchlistSyncFeedback) {
+            show(els.watchlistSyncFeedback);
+            els.watchlistSyncFeedback.textContent = 'Analisis produk belum selesai. Buka halaman produk terlebih dahulu.';
+        }
+        return;
+    }
+
+    if (els.saveToWatchlistBtn) els.saveToWatchlistBtn.disabled = true;
+    if (els.watchlistSyncFeedback) {
+        show(els.watchlistSyncFeedback);
+        els.watchlistSyncFeedback.textContent = 'Menyimpan produk ke Watchlist...';
+    }
+
+    try {
+        const res = await new Promise((resolve) => {
+            chrome.runtime.sendMessage({
+                action: 'SYNC_PRODUCT_TO_WATCHLIST',
+                product: currentAnalysisData.product,
+                allowLocalDevBypass: true
+            }, (reply) => resolve(reply));
+        });
+
+        if (els.watchlistSyncFeedback) {
+            if (res && res.success) {
+                els.watchlistSyncFeedback.textContent = '✅ Tersimpan ke Smart Watchlist! Pantau grafik di Web Command Center.';
+            } else {
+                els.watchlistSyncFeedback.textContent = `⚠️ ${res?.error || 'Gagal menyimpan ke Watchlist.'}`;
+            }
+        }
+    } catch (err) {
+        if (els.watchlistSyncFeedback) {
+            els.watchlistSyncFeedback.textContent = `❌ ${err.message}`;
+        }
+    } finally {
+        if (els.saveToWatchlistBtn) els.saveToWatchlistBtn.disabled = false;
+    }
+}
+
+/**
+ * Menghubungkan listener Supabase Realtime aktif selama Side Panel terbuka
+ * agar sinyal READY_FOR_CHECKOUT langsung diterima tanpa menunggu alarm SW.
+ */
+function connectSidepanelRealtime(session, WebSocketCtor = (typeof WebSocket !== 'undefined' ? WebSocket : null)) {
+    if (!session?.supabaseUrl || !session?.supabaseAnonKey || !session?.accessToken || !WebSocketCtor) {
+        return null;
+    }
+
+    try {
+        if (sidepanelRealtimeSocket) {
+            sidepanelRealtimeSocket.close();
+            sidepanelRealtimeSocket = null;
+        }
+        if (sidepanelHeartbeatTimer) {
+            clearInterval(sidepanelHeartbeatTimer);
+            sidepanelHeartbeatTimer = null;
+        }
+
+        const wsBase = session.supabaseUrl.replace(/^https?:\/\//i, (m) => (m.toLowerCase().startsWith('https') ? 'wss://' : 'ws://'));
+        const wsUrl = `${wsBase}/realtime/v1/websocket?apikey=${encodeURIComponent(session.supabaseAnonKey)}&vsn=1.0.0`;
+        const ws = new WebSocketCtor(wsUrl);
+        sidepanelRealtimeSocket = ws;
+
+        ws.addEventListener('open', () => {
+            ws.send(JSON.stringify({
+                topic: 'realtime:public:bundles',
+                event: 'phx_join',
+                payload: {
+                    config: {
+                        postgres_changes: [
+                            { event: 'UPDATE', schema: 'public', table: 'bundles' }
+                        ]
+                    },
+                    access_token: session.accessToken
+                },
+                ref: '1'
+            }));
+
+            sidepanelHeartbeatTimer = setInterval(() => {
+                if (ws.readyState === 1) {
+                    ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: 'hb' }));
+                }
+            }, 25000);
+        });
+
+        ws.addEventListener('message', (evt) => {
+            try {
+                const msg = JSON.parse(evt.data);
+                const record = msg?.payload?.data?.record || msg?.payload?.record;
+                if (record && record.status === 'READY_FOR_CHECKOUT') {
+                    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        chrome.runtime.sendMessage({ action: 'POLL_PENDING_BUNDLES' });
+                    }
+                }
+            } catch (e) { }
+        });
+
+        return ws;
+    } catch (err) {
+        return null;
+    }
+}
+
+function initWebCommandCenterSync() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+
+    chrome.storage.local.get(['supabaseSession', 'activeBundleChecklist'], (data) => {
+        if (data?.activeBundleChecklist) {
+            renderBundleChecklist(data.activeBundleChecklist);
+        }
+        if (data?.supabaseSession) {
+            connectSidepanelRealtime(data.supabaseSession);
+        }
+    });
+
+    if (chrome.runtime?.onMessage?.addListener) {
+        chrome.runtime.onMessage.addListener((message) => {
+            if (message?.action === 'BUNDLE_CHECKLIST_READY' && message.bundle) {
+                renderBundleChecklist(message.bundle);
+            }
+        });
+    }
+
+    if (chrome.storage?.onChanged?.addListener) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local') return;
+            if (changes.supabaseSession?.newValue) {
+                connectSidepanelRealtime(changes.supabaseSession.newValue);
+            }
+            if (changes.activeBundleChecklist?.newValue) {
+                renderBundleChecklist(changes.activeBundleChecklist.newValue);
+            }
+        });
+    }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         groupCandidatesBySource,
-        renderNativeCandidates
+        renderNativeCandidates,
+        renderBundleChecklist,
+        connectSidepanelRealtime
     };
 }

@@ -10,7 +10,7 @@
  */
 
 const assert = require('assert');
-const { isCategoryMatch } = require('../extension/shared/gatekeeper.js');
+const { isCategoryMatch, isSimilarityMatch, DEFAULT_SIMILARITY_THRESHOLD } = require('../extension/shared/gatekeeper.js');
 const { groupCandidatesBySource } = require('../extension/sidepanel/sidepanel.js');
 
 let passedTests = 0;
@@ -117,6 +117,14 @@ it('Saat tab Lazada dipilih, hanya kandidat ber-source lazada yang ada di grup l
     assert.strictEqual(grouped.lazada.length, 1);
     assert.strictEqual(grouped.lazada[0].title, 'Lazada Kasur');
     assert.strictEqual(grouped.lazada[0].source, 'lazada');
+});
+
+it('Gatekeeper harus menurunkan ambang similarity menjadi 30% dan meloloskan laptop bonus tas', () => {
+    assert.strictEqual(DEFAULT_SIMILARITY_THRESHOLD, 0.30);
+    const orig = 'ASUS Vivobook 14 A1404ZA Intel Core i3 8GB 512GB';
+    const cand = 'Laptop ASUS Vivobook 14 Bonus Tas Original';
+    assert.strictEqual(isSimilarityMatch(orig, cand), true);
+    assert.strictEqual(isCategoryMatch(cand, { category: 'laptop' }, { title: orig, price: 6500000 }, 6400000), true);
 });
 
 console.log(`\n========================================`);

@@ -159,10 +159,14 @@ function normalizeCandidate(raw, source, provenance, options = {}) {
         return null;
     }
 
-    // Parsing dan validasi harga (Aturan null vs 0 - CR-006):
+    // Parsing dan validasi harga (Aturan null vs 0 - CR-006 / CR-007):
     // Jika harga tidak ditemukan atau < 100, set price: null (dilarang keras menyetel 0).
     const parsedPrice = parseCandidatePrice(raw.price);
-    const allowNull = Boolean(options?.allowNullPrice || provenance === 'exa-fallback' || raw.allowNullPrice);
+    const allowNull = Boolean(
+        options?.allowNullPrice
+        || provenance === 'exa-fallback'
+        || raw.allowNullPrice
+    );
     if (parsedPrice === null && !allowNull) {
         return null;
     }

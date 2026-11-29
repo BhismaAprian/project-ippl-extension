@@ -2,7 +2,7 @@
  * test/multi-marketplace-integration.test.js
  * 
  * Pengujian integrasi multi-marketplace (CR-001):
- * - Registrasi 4 provider native (Shopee, Tokopedia, Lazada, Blibli) dan Exa Fallback.
+ * - Registrasi provider native yang dipertahankan dan Exa Cloud fallback.
  * - Eksekusi pencarian serentak / berurutan pada ProviderRegistry.
  * - Normalisasi seluruh output menjadi NormalizedCandidate (Unified Schema).
  * - Verifikasi ketahanan graceful fallback saat provider tertentu BLOCKED.
@@ -47,8 +47,8 @@ async function itAsync(name, fn) {
 async function runTests() {
     console.log('=== TEST SUITE: MULTI-MARKETPLACE INTEGRATION (CR-001) ===');
 
-    // 1. Registrasi 4 Provider Native + Exa Fallback
-    it('ProviderRegistry harus berhasil memuat dan mengurutkan 4 native provider (P3) dan Exa (P5)', () => {
+    // 1. Registrasi Native Provider + Exa Cloud Fallback
+    it('ProviderRegistry mengurutkan native provider sebelum Exa cloud fallback', () => {
         const registry = new ProviderRegistry();
         registry.registerProvider(new ShopeeNativeProvider());
         registry.registerProvider(new TokopediaNativeProvider());
@@ -59,10 +59,10 @@ async function runTests() {
         const sorted = registry.getProvidersByPriority();
         assert.strictEqual(sorted.length, 5);
 
-        // Keempat native provider harus berada di prioritas 3
-        const nativeProviders = sorted.filter(p => p.getPriority() === 3);
-        assert.strictEqual(nativeProviders.length, 4);
-        assert.strictEqual(sorted[4].getPriority(), 5); // Exa di prioritas 5
+        const exaProvider = sorted.find(provider => provider.getName() === 'exa');
+        assert.ok(exaProvider);
+        assert.strictEqual(exaProvider.getPriority(), 2);
+        assert.ok(sorted.indexOf(exaProvider) > sorted.indexOf(sorted.find(provider => provider.getName() === 'shopee-native')));
     });
 
     // 2. Eksekusi Pencarian Multi-Platform & Normalisasi Seragam

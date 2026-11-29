@@ -65,7 +65,7 @@ class NativeSearchProtocol {
             action: 'START_NATIVE_SEARCH',
             query: query,
             manifestId: this.manifest.id,
-            manifest: this.manifest,
+            manifest: JSON.parse(JSON.stringify(this.manifest)),
             fingerprint: options.fingerprint || (typeof queryOrFingerprint === 'object' ? queryOrFingerprint : null),
             options: {
                 timeout: options.timeout || this.manifest.hydrationCheck?.timeout || 15000
