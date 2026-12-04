@@ -46,8 +46,8 @@
         <!-- Hero Card: Original Product -->
         <section id="originalProduct" class="card card-hero hidden"></section>
 
-        <!-- Web Command Center Quick Actions & Watchlist Sync (Phase 6 T6.7) -->
-        <section id="webCommandCenterBar" class="card" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
+        <!-- Web Command Center Quick Actions & Watchlist Sync (Pasif / Opsional Phase 6 T6.7) -->
+        <section id="webCommandCenterBar" class="card hidden" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;">
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <button id="saveToWatchlistBtn" type="button" class="btn btn-action" style="background: #FBBF24; color: #000; flex: 1;">
                     🔖 Simpan ke Watchlist
@@ -201,6 +201,13 @@
                 <span class="tips-icon">💡</span>
                 <span id="warrantyTipsText" class="tips-text">Simpan invoice dan video unboxing utuh untuk syarat klaim garansi.</span>
             </div>
+
+            <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
+                <button id="verifyWarrantyDeepBtn" type="button" class="btn btn-action" style="background: #0EA5E9; color: #fff; font-size: 0.78rem; padding: 6px 10px;">
+                    🔍 Audit Garansi Resmi (Exa Deep)
+                </button>
+                <div id="warrantyDeepResult" class="hidden" style="font-size: 0.78rem; background: #F8FAFC; border: 1.5px solid #000; border-radius: 8px; padding: 8px;"></div>
+            </div>
         </section>
 
         <!-- Section 4: Cross-Market Alternatives (Exa Cloud + Groq AI) -->
@@ -311,30 +318,45 @@
                     <span class="accordion-arrow">▼</span>
                 </summary>
                 <div class="settings-content">
-                    <label for="inputGroqKey">Groq API Key (openai/gpt-oss-120b)</label>
+                    <label for="inputExaKey">Exa API Key (Pencarian &amp; Audit Garansi)</label>
+                    <input id="inputExaKey" type="password" placeholder="Masukkan Exa API Key..." autocomplete="off">
+                    <label for="inputMagpieKey">Magpie API Key (Lazada, Tokopedia &amp; Hydrator Shopee)</label>
+                    <input id="inputMagpieKey" type="password" placeholder="mgk_live_..." autocomplete="off">
+                    <label for="inputGroqKey">Groq API Key (Ekstraksi &amp; Ulasan — openai/gpt-oss-120b)</label>
                     <input id="inputGroqKey" type="password" placeholder="gsk_..." autocomplete="off">
-                    <label for="inputExaKey">Exa API Key (Neural Search)</label>
-                    <input id="inputExaKey" type="password" placeholder="eza_..." autocomplete="off">
-                    <button id="saveKeysBtn" type="button" class="btn btn-save">Simpan Kunci</button>
+                    <label for="inputGeminiKey">Gemini API Key (Penalaran Deal — gemini-2.5-flash)</label>
+                    <input id="inputGeminiKey" type="password" placeholder="Masukkan Gemini API Key..." autocomplete="off">
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <button id="saveKeysBtn" type="button" class="btn btn-save" style="flex: 1;">Simpan 4 Kunci API</button>
+                        <button id="testApisBtn" type="button" class="btn btn-action" style="flex: 1; background: #0EA5E9; color: #fff;">🔌 Uji Koneksi 4 API</button>
+                    </div>
                     <small id="keyStatus"></small>
+                    <div id="apiDiagResults" class="hidden" style="margin-top: 8px; font-size: 0.76rem; background: #F8FAFC; border: 1.5px solid #000; border-radius: 8px; padding: 8px;"></div>
                 </div>
             </details>
         </section>
     </div>
 
-    <!-- Scripts -->
+    <!-- Scripts: Urutan dependensi IIFE UMD-Lite (Base -> Manifests -> Providers -> Registry -> SidePanel) -->
     <script src="../shared/constant.js"></script>
     <script src="../shared/ai-client.js"></script>
     <script src="../shared/gatekeeper.js"></script>
-    <script src="../shared/base-search-provider.js"></script>
     <script src="../shared/candidate-normalizer.js"></script>
     <script src="../shared/pdp-url-classifier.js"></script>
     <script src="../shared/query-builder.js"></script>
-    <script src="../shared/provider-registry.js"></script>
+    <script src="../shared/base-search-provider.js"></script>
     <script src="../shared/native-search-protocol.js"></script>
     <script src="../manifest/marketplace-manifest/shopee.js"></script>
+    <script src="../manifest/marketplace-manifest/tokopedia.js"></script>
+    <script src="../manifest/marketplace-manifest/lazada.js"></script>
+    <script src="../manifest/marketplace-manifest/blibli.js"></script>
     <script src="../shared/providers/shopee-native-provider.js"></script>
+    <script src="../shared/providers/tokopedia-native-provider.js"></script>
+    <script src="../shared/providers/lazada-native-provider.js"></script>
+    <script src="../shared/providers/blibli-native-provider.js"></script>
     <script src="../shared/providers/exa-provider.js"></script>
+    <script src="../shared/providers/magpie-provider.js"></script>
+    <script src="../shared/provider-registry.js"></script>
     <script src="../shared/search-client.js"></script>
     <script src="sidepanel.js"></script>
 </body>

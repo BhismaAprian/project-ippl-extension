@@ -12,10 +12,13 @@
  * 5. Mengembalikan daftar kandidat mentah tervalidasi.
  */
 
+(function (root) {
+    'use strict';
+
 // Resolusi dependensi lingkungan ganda (Node.js CommonJS vs Browser Global Scope)
 const BaseProviderClass = typeof require !== 'undefined'
     ? require('../base-search-provider.js').BaseSearchProvider
-    : (typeof window !== 'undefined' ? window.BaseSearchProvider : class {});
+    : (typeof window !== 'undefined' ? window.BaseSearchProvider : (root.BaseSearchProvider || class {}));
 
 const _queryBuilder = typeof require !== 'undefined'
     ? require('../query-builder.js')
@@ -35,11 +38,12 @@ const _normalizer = typeof require !== 'undefined'
 
 class ExaProvider extends BaseProviderClass {
     /**
-     * @param {object} [config={}] - Konfigurasi provider { apiKey, fetchFn }
+     * @param {object} [config={}] - Konfigurasi provider { apiKey, fetchFn, provenance }
      */
     constructor(config = {}) {
         super();
         this.apiKey = config.apiKey || null;
+        this.provenance = config.provenance || 'exa-fallback';
         this.fetchFn = config.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
     }
 
@@ -62,7 +66,7 @@ class ExaProvider extends BaseProviderClass {
      * @returns {string}
      */
     getProvenance() {
-        return 'exa-fallback';
+        return this.provenance;
     }
 
     /**
@@ -235,22 +239,28 @@ class ExaProvider extends BaseProviderClass {
         const numResultsPerDomain = options.numResultsPerDomain || (domainsToSearch.length === 1 ? (options.numResults || 20) : 5);
 
         const fetchSingleDomain = async (domain) => {
+            const specsHint = Array.isArray(options.aiData?.core_specs) && options.aiData.core_specs.length > 0
+                ? ` (${options.aiData.core_specs.slice(0, 3).join(', ')})`
+                : '';
+            const objectiveText = options.objective
+                || `Find Indonesian e-commerce product detail pages (PDP) for "${query}"${specsHint} that include explicit Rupiah (Rp) price, shop name, and rating. Rank matching product listings first and exclude category, search, or accessory pages.`;
+
             const response = await activeFetch('https://api.exa.ai/search', {
                 method: 'POST',
                 headers: {
-                    'x-api-key': effectiveKey.trim(),
+                    'Authorization': `Bearer ${effectiveKey.trim()}`,
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
                     query: query,
+                    type: options.type || 'auto',
                     numResults: numResultsPerDomain,
-                    type: 'auto',
                     includeDomains: [domain],
+                    objective: objectiveText,
                     contents: {
-                        text: { maxCharacters: 1200 },
-                        highlights: { numSentences: 3 }
-                    },
-                    extras: { imageLinks: 1 }
+                        highlights: true,
+                        text: { maxCharacters: 1500 }
+                    }
                 })
             });
 
@@ -269,6 +279,10 @@ class ExaProvider extends BaseProviderClass {
                 data = await response.json();
             } catch (jsonErr) {
                 throw new Error('Format respon Exa API bukan JSON yang valid.');
+            }
+
+            if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
+                console.warn('[ExaProvider] API warnings:', data.warnings);
             }
 
             return (data && Array.isArray(data.results)) ? data.results : [];
@@ -421,11 +435,280 @@ class ExaProvider extends BaseProviderClass {
 
         return verifiedCandidates;
     }
+
+    /**
+     * Audit garansi resmi opsional menggunakan Exa Deep Search (type: "deep-lite").
+     * Mematuhi batas validasi keras outputSchema Exa:
+     * - Maksimal 10 properti total di seluruh level (di sini: 6 properti).
+     * - Maksimal 2 tingkat nested object di bawah root (di sini: 0 tingkat nested object).
+     * - Setiap field array mendefinisikan items.
+     * - Bukti kutipan dibaca dari output.grounding.
+     *
+     * @param {object} product - { title, brand, model }
+     * @param {object} [options={}]
+     * @returns {Promise<{ content: object|null, grounding: Array<object>, results: Array<object> }>}
+     */
+    async verifyWarranty(product = {}, options = {}) {
+        const effectiveKey = options.apiKey || this.apiKey;
+        if (!effectiveKey || typeof effectiveKey !== 'string' || !effectiveKey.trim()) {
+            throw new Error('API Key Exa belum diisi. Silakan isi di menu Settings.');
+        }
+
+        const activeFetch = options.fetchFn || this.fetchFn || globalThis.fetch;
+        if (typeof activeFetch !== 'function') {
+            throw new Error('Fetch function tidak tersedia pada runtime ini.');
+        }
+
+        const brand = String(product.brand || '').trim();
+        const model = String(product.model || '').trim();
+        const title = String(product.title || '').trim();
+        const subject = [brand, model].filter(Boolean).join(' ') || title;
+        if (!subject || subject.length < 2) {
+            throw new Error('Informasi merek atau nama produk tidak cukup untuk verifikasi garansi.');
+        }
+
+        const outputSchema = {
+            type: 'object',
+            required: ['brand', 'hasOfficialWarranty', 'warrantyPeriod', 'warrantyType', 'summary'],
+            properties: {
+                brand: { type: 'string' },
+                hasOfficialWarranty: { type: 'boolean' },
+                warrantyPeriod: { type: 'string' },
+                warrantyType: { type: 'string' },
+                claimRequirements: {
+                    type: 'array',
+                    maxItems: 5,
+                    items: { type: 'string' }
+                },
+                summary: { type: 'string' }
+            }
+        };
+
+        const additionalQueries = [];
+        if (brand) {
+            additionalQueries.push(`garansi resmi ${brand} Indonesia service center`);
+        }
+        if (brand && model) {
+            additionalQueries.push(`${brand} ${model} official warranty period Indonesia`);
+        }
+
+        const response = await activeFetch('https://api.exa.ai/search', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${effectiveKey.trim()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                query: `Official warranty policy and service center coverage in Indonesia for ${subject}`,
+                type: 'deep-lite',
+                numResults: 5,
+                ...(additionalQueries.length > 0 ? { additionalQueries: additionalQueries.slice(0, 10) } : {}),
+                systemPrompt: 'Prefer official manufacturer warranty and support pages in Indonesia. Summarize exact warranty duration, type, and claim requirements in concise Indonesian.',
+                contents: {
+                    highlights: true
+                },
+                outputSchema
+            })
+        });
+
+        if (!response.ok) {
+            if (response.status === 401 || response.status === 403) {
+                throw new Error('API Key Exa tidak valid. Periksa kembali di menu Settings.');
+            }
+            if (response.status === 429) {
+                throw new Error('Batas kuota Exa API tercapai (Rate Limit 429). Coba lagi nanti.');
+            }
+            throw new Error(`Exa Deep Search Error: HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
+            console.warn('[ExaProvider:verifyWarranty] API warnings:', data.warnings);
+        }
+
+        return {
+            content: data?.output?.content || null,
+            grounding: Array.isArray(data?.output?.grounding) ? data.output.grounding : [],
+            results: Array.isArray(data?.results) ? data.results : [],
+            requestId: data?.requestId || null
+        };
+    }
+
+    /**
+     * Pencarian lintas marketplace terstruktur menggunakan Exa Deep Search (type: "deep-lite").
+     * Mematuhi batas outputSchema Exa: 7 properti total (<= 10), 1 tingkat nested object (<= 2),
+     * array memiliki items, dan mengambil bukti kutipan dari output.grounding.
+     *
+     * @param {string|object} queryOrFingerprint
+     * @param {object} [options={}]
+     * @returns {Promise<Array<object>>}
+     */
+    async searchDeep(queryOrFingerprint, options = {}) {
+        const effectiveKey = options.apiKey || this.apiKey;
+        if (!effectiveKey || typeof effectiveKey !== 'string' || !effectiveKey.trim()) {
+            throw new Error('API Key Exa belum diisi. Silakan isi di menu Settings.');
+        }
+
+        const activeFetch = options.fetchFn || this.fetchFn || globalThis.fetch;
+        if (typeof activeFetch !== 'function') {
+            throw new Error('Fetch function tidak tersedia pada runtime ini.');
+        }
+
+        let query = '';
+        if (typeof queryOrFingerprint === 'string') {
+            query = queryOrFingerprint.trim();
+        } else if (queryOrFingerprint && typeof queryOrFingerprint === 'object') {
+            if (_queryBuilder && typeof _queryBuilder.buildQueries === 'function') {
+                const qObj = _queryBuilder.buildQueries(queryOrFingerprint);
+                query = (qObj.tier1 || qObj.tier2 || qObj.tier3 || '').trim();
+            } else {
+                query = (queryOrFingerprint.title || queryOrFingerprint.model || queryOrFingerprint.brand || '').trim();
+            }
+        }
+
+        query = query.replace(/(?:^|\s)-\w+/g, ' ').replace(/[^\w\s-]/gi, ' ').replace(/\s+/g, ' ').trim();
+        if (!query || query.length < 2) {
+            return [];
+        }
+
+        const includeDomains = (Array.isArray(options.includeDomains) && options.includeDomains.length > 0)
+            ? options.includeDomains
+            : ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'];
+
+        const outputSchema = {
+            type: 'object',
+            required: ['products'],
+            properties: {
+                products: {
+                    type: 'array',
+                    maxItems: 8,
+                    items: {
+                        type: 'object',
+                        required: ['title', 'url', 'marketplace'],
+                        properties: {
+                            title: { type: 'string' },
+                            url: { type: 'string' },
+                            priceIdr: { type: 'number' },
+                            shopName: { type: 'string' },
+                            rating: { type: 'number' },
+                            marketplace: { type: 'string' }
+                        }
+                    }
+                }
+            }
+        };
+
+        let additionalQueries = [];
+        if (typeof queryOrFingerprint === 'object' && _queryBuilder && typeof _queryBuilder.buildQueries === 'function') {
+            const qObj = _queryBuilder.buildQueries(queryOrFingerprint);
+            additionalQueries = (qObj.semanticVariants || []).filter(v => v && v !== query).slice(0, 3);
+        }
+
+        const response = await activeFetch('https://api.exa.ai/search', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${effectiveKey.trim()}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                query: `${query} harga rupiah beli`,
+                type: 'deep-lite',
+                numResults: options.numResults || 8,
+                includeDomains,
+                ...(additionalQueries.length > 0 ? { additionalQueries } : {}),
+                systemPrompt: 'Find exact matching product detail pages (PDP) across Indonesian marketplaces (Shopee, Tokopedia, Lazada, Blibli). Extract exact IDR integer price (priceIdr), seller/shop name, and product rating only when explicitly stated in sources; exclude accessories and search/category pages.',
+                contents: {
+                    highlights: true,
+                    text: { maxCharacters: 1500 }
+                },
+                outputSchema
+            })
+        });
+
+        if (!response.ok) {
+            if (response.status === 401 || response.status === 403) {
+                throw new Error('API Key Exa tidak valid. Periksa kembali di menu Settings.');
+            }
+            if (response.status === 429) {
+                throw new Error('Batas kuota Exa API tercapai (Rate Limit 429). Coba lagi nanti.');
+            }
+            throw new Error(`Exa Deep Search Error: HTTP ${response.status}`);
+        }
+
+        const data = await response.json();
+        if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
+            console.warn('[ExaProvider:searchDeep] API warnings:', data.warnings);
+        }
+
+        const classifyUrlFn = _pdpClassifier?.classifyUrl || (() => ({ isPdp: true, marketplace: 'unknown' }));
+        const isCatMatchFn = _gatekeeper?.isCategoryMatch || (() => true);
+        const rawProduct = options.rawProduct || (typeof queryOrFingerprint === 'object' ? queryOrFingerprint : null);
+        const origPrice = rawProduct?.price || 0;
+        const aiData = options.aiData || null;
+
+        const resultsByUrl = new Map();
+        for (const r of (Array.isArray(data?.results) ? data.results : [])) {
+            if (r && r.url) resultsByUrl.set(r.url, r);
+        }
+
+        const structuredProducts = Array.isArray(data?.output?.content?.products)
+            ? data.output.content.products
+            : [];
+        const grounding = Array.isArray(data?.output?.grounding) ? data.output.grounding : [];
+
+        const candidates = [];
+        const seenUrls = new Set();
+
+        for (const p of structuredProducts) {
+            if (!p || !p.url || seenUrls.has(p.url)) continue;
+            const classification = classifyUrlFn(p.url);
+            if (!classification.isPdp) continue;
+
+            const linkedResult = resultsByUrl.get(p.url);
+            const combinedText = `${linkedResult?.text || ''} ${(Array.isArray(linkedResult?.highlights) ? linkedResult.highlights.join(' ') : '')}`.trim();
+
+            let price = null;
+            if (typeof p.priceIdr === 'number' && !isNaN(p.priceIdr) && p.priceIdr >= 100) {
+                price = Math.round(p.priceIdr);
+            } else if (combinedText) {
+                price = this.extractPrice(combinedText, origPrice);
+            }
+
+            if (!isCatMatchFn(p.title || linkedResult?.title || '', aiData, rawProduct, price)) {
+                continue;
+            }
+
+            const rating = (typeof p.rating === 'number' && p.rating > 0 && p.rating <= 5) ? p.rating : null;
+            const shopName = (typeof p.shopName === 'string' && p.shopName.trim()) ? p.shopName.trim() : null;
+            let imageUrl = null;
+            if (typeof linkedResult?.image === 'string' && /^https?:\/\//i.test(linkedResult.image.trim())) {
+                imageUrl = linkedResult.image.trim();
+            }
+
+            seenUrls.add(p.url);
+            candidates.push({
+                title: p.title || linkedResult?.title || 'Tanpa Judul',
+                url: p.url,
+                snippet: combinedText.length > 250 ? combinedText.substring(0, 250) + '...' : combinedText,
+                marketplace: classification.marketplace !== 'unknown' ? classification.marketplace : (p.marketplace || 'unknown'),
+                price,
+                rating,
+                shopName,
+                imageUrl,
+                grounding,
+                raw: p
+            });
+        }
+
+        return candidates;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { ExaProvider };
 }
-if (typeof window !== 'undefined') {
-    window.ExaProvider = ExaProvider;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.ExaProvider = ExaProvider;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

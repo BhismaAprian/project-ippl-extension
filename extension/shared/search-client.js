@@ -1,3 +1,6 @@
+(function (root) {
+    'use strict';
+
 const _gatekeeperModule = typeof require !== 'undefined' ? require('./gatekeeper.js') : null;
 const _pdpClassifierModule = typeof require !== 'undefined'
     ? require('./pdp-url-classifier.js')
@@ -251,7 +254,7 @@ class SearchClient {
             const res = await fetch('https://api.exa.ai/search', {
                 method: 'POST',
                 headers: {
-                    'x-api-key': exaKey,
+                    'Authorization': `Bearer ${exaKey}`,
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
@@ -259,11 +262,11 @@ class SearchClient {
                     type: 'auto',
                     numResults: 5,
                     includeDomains: [domain],
+                    objective: `Find direct product detail pages (PDP) with IDR price for "${query}"; exclude category, search, and accessory listings.`,
                     contents: {
-                        text: { maxCharacters: 1200 },
-                        highlights: { numSentences: 3 }
-                    },
-                    extras: { imageLinks: 1 }
+                        highlights: true,
+                        text: { maxCharacters: 1500 }
+                    }
                 })
             });
 
@@ -437,7 +440,9 @@ function canonicalizeUrl(url) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { SearchClient, canonicalizeUrl };
 }
-if (typeof window !== 'undefined') {
-    window.SearchClient = SearchClient;
-    window.canonicalizeUrl = canonicalizeUrl;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.SearchClient = SearchClient;
+    _win.canonicalizeUrl = canonicalizeUrl;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

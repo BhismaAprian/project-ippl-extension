@@ -54,6 +54,8 @@ const els = (typeof document !== 'undefined') ? {
     warrantyAttrVal: document.getElementById('warrantyAttrVal'),
     warrantyDescVal: document.getElementById('warrantyDescVal'),
     warrantyTipsText: document.getElementById('warrantyTipsText'),
+    verifyWarrantyDeepBtn: document.getElementById('verifyWarrantyDeepBtn'),
+    warrantyDeepResult: document.getElementById('warrantyDeepResult'),
 
     // Smart Cross-Market Deals (Exa Cloud + Groq)
     crossMarketSection: document.getElementById('crossMarketSection'),
@@ -73,12 +75,17 @@ const els = (typeof document !== 'undefined') ? {
 
     // Settings
     settingsSection: document.getElementById('settingsSection'),
-    inputGroqKey: document.getElementById('inputGroqKey'),
     inputExaKey: document.getElementById('inputExaKey'),
+    inputMagpieKey: document.getElementById('inputMagpieKey'),
+    inputGroqKey: document.getElementById('inputGroqKey'),
+    inputGeminiKey: document.getElementById('inputGeminiKey'),
     saveKeysBtn: document.getElementById('saveKeysBtn'),
+    testApisBtn: document.getElementById('testApisBtn'),
     keyStatus: document.getElementById('keyStatus'),
+    apiDiagResults: document.getElementById('apiDiagResults'),
 
-    // Phase 6 (T6.7): Web Command Center & Assistive Cart
+    // Phase 6 (T6.7): Web Command Center & Assistive Cart (Pasif)
+    webCommandCenterBar: document.getElementById('webCommandCenterBar'),
     saveToWatchlistBtn: document.getElementById('saveToWatchlistBtn'),
     openWebCommandCenterLink: document.getElementById('openWebCommandCenterLink'),
     watchlistSyncFeedback: document.getElementById('watchlistSyncFeedback'),
@@ -190,6 +197,7 @@ const CONTENT_SCRIPTS_TO_INJECT = [
     'adapters/shopee-adapter.js',
     'adapters/tokopedia-adapter.js',
     'adapters/lazada-adapter.js',
+    'adapters/blibli-adapter.js',
     'shared/ai-client.js',
     'content/marketplace-detector.js'
 ];
@@ -317,9 +325,13 @@ function getMarketplaceBadge(marketplace) {
 // === API Keys ===
 async function loadKeys() {
     try {
-        const { groqKey, exaKey } = await chrome.storage.local.get(['groqKey', 'exaKey']);
-        if (els.inputGroqKey) els.inputGroqKey.value = groqKey || '';
+        const { exaKey, magpieKey, groqKey, geminiKey } = await chrome.storage.local.get([
+            'exaKey', 'magpieKey', 'groqKey', 'geminiKey'
+        ]);
         if (els.inputExaKey) els.inputExaKey.value = exaKey || '';
+        if (els.inputMagpieKey) els.inputMagpieKey.value = magpieKey || '';
+        if (els.inputGroqKey) els.inputGroqKey.value = groqKey || '';
+        if (els.inputGeminiKey) els.inputGeminiKey.value = geminiKey || '';
     } catch (e) {
         console.error('[Shopping Intelligence] gagal baca API keys:', e);
     }
@@ -328,17 +340,98 @@ async function loadKeys() {
 async function saveKeys() {
     try {
         await chrome.storage.local.set({
+            exaKey: els.inputExaKey ? els.inputExaKey.value.trim() : '',
+            magpieKey: els.inputMagpieKey ? els.inputMagpieKey.value.trim() : '',
             groqKey: els.inputGroqKey ? els.inputGroqKey.value.trim() : '',
-            exaKey: els.inputExaKey ? els.inputExaKey.value.trim() : ''
+            geminiKey: els.inputGeminiKey ? els.inputGeminiKey.value.trim() : ''
         });
         if (els.keyStatus) {
-            els.keyStatus.textContent = '✅ Keys Saved!';
+            els.keyStatus.textContent = '✅ 4 API Keys tersimpan di penyimpanan lokal!';
             setTimeout(() => { if (els.keyStatus) els.keyStatus.textContent = ''; }, 3000);
         }
     } catch (e) {
         console.error('[Shopping Intelligence] gagal simpan API keys:', e);
         if (els.keyStatus) els.keyStatus.textContent = '❌ Gagal menyimpan keys.';
     }
+}
+
+/**
+ * Menguji konektivitas, autentikasi, dan saldo/status HTTP aktual dari 4 Cloud API
+ * (Exa, Magpie, Groq, Gemini) menggunakan kunci di form Settings atau chrome.storage.local.
+ */
+async function onTestApisClick() {
+    if (!els.apiDiagResults || !els.testApisBtn) return;
+
+    const stored = await chrome.storage.local.get(['exaKey', 'magpieKey', 'groqKey', 'geminiKey']);
+    const exaKey = (els.inputExaKey?.value || stored.exaKey || '').trim();
+    const magpieKey = (els.inputMagpieKey?.value || stored.magpieKey || '').trim();
+    const groqKey = (els.inputGroqKey?.value || stored.groqKey || '').trim();
+    const geminiKey = (els.inputGeminiKey?.value || stored.geminiKey || '').trim();
+
+    els.testApisBtn.disabled = true;
+    show(els.apiDiagResults);
+    els.apiDiagResults.textContent = 'Menguji koneksi ke Exa, Magpie, Groq, dan Gemini...';
+
+    const probe = async (name, fn) => {
+        const t0 = Date.now();
+        try {
+            const res = await fn();
+            return { name, ...res, ms: Date.now() - t0 };
+        } catch (err) {
+            return { name, ok: false, status: null, detail: err.message, ms: Date.now() - t0 };
+        }
+    };
+
+    const results = await Promise.all([
+        probe('Exa API', async () => {
+            if (!exaKey) return { ok: false, status: null, detail: 'Key kosong' };
+            const r = await fetch('https://api.exa.ai/search', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${exaKey}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ query: 'laptop asus', type: 'auto', numResults: 1, contents: { highlights: true } })
+            });
+            return { ok: r.ok, status: r.status, detail: r.ok ? 'Aktif' : `HTTP ${r.status}` };
+        }),
+        probe('Magpie API', async () => {
+            const mp = typeof window.MagpieProvider === 'function' ? new window.MagpieProvider({ apiKey: magpieKey }) : null;
+            if (!mp) return { ok: false, status: null, detail: 'MagpieProvider belum termuat' };
+            const diag = await mp.checkHealthAndAccount({ apiKey: magpieKey, skipStorage: true });
+            const bal = diag.account?.balance ?? diag.account?.credits ?? diag.account?.remaining_credits;
+            const balLabel = bal !== undefined && bal !== null ? ` · Saldo: ${bal}` : '';
+            return {
+                ok: diag.ok,
+                status: diag.httpStatus,
+                detail: diag.ok ? `Aktif${balLabel}` : (diag.error || `HTTP ${diag.httpStatus}`)
+            };
+        }),
+        probe('Groq API', async () => {
+            if (!groqKey) return { ok: false, status: null, detail: 'Key kosong' };
+            const r = await fetch('https://api.groq.com/openai/v1/models', {
+                method: 'GET',
+                headers: { 'Authorization': `Bearer ${groqKey}` }
+            });
+            return { ok: r.ok, status: r.status, detail: r.ok ? 'Aktif' : `HTTP ${r.status}` };
+        }),
+        probe('Gemini API', async () => {
+            if (!geminiKey) return { ok: false, status: null, detail: 'Key kosong' };
+            const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+                method: 'GET',
+                headers: { 'x-goog-api-key': geminiKey }
+            });
+            return { ok: r.ok, status: r.status, detail: r.ok ? 'Aktif' : `HTTP ${r.status}` };
+        })
+    ]);
+
+    els.apiDiagResults.innerHTML = results.map(item => {
+        const icon = item.ok ? '✅' : (item.status ? '❌' : '⚪');
+        const codePart = item.status ? ` (HTTP ${item.status})` : '';
+        return `<div style="display:flex;justify-content:space-between;padding:2px 0;">
+            <span>${icon} <strong>${item.name}</strong></span>
+            <span>${item.detail}${codePart} · ${item.ms}ms</span>
+        </div>`;
+    }).join('');
+
+    els.testApisBtn.disabled = false;
 }
 
 // =========================================================================
@@ -365,7 +458,7 @@ function renderOriginalProduct(product, marketplace = 'Shopee') {
         img.className = 'hero-image';
         img.src = product.imageUrl;
         img.alt = product.title || 'Produk';
-        img.onerror = () => img.remove();
+        img.addEventListener('error', () => img.remove());
         body.appendChild(img);
     }
 
@@ -739,7 +832,7 @@ function renderSimilarRecs(recs = []) {
             img.className = 'similar-thumb';
             img.src = rec.imageUrl;
             img.alt = rec.title || 'Produk';
-            img.onerror = () => img.remove();
+            img.addEventListener('error', () => img.remove());
             card.appendChild(img);
         }
 
@@ -930,7 +1023,7 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
         const specInfo = specMap[specStatus || candidate.spec_status || candidate.specStatus] || null;
 
         const imgHtml = candidate.imageUrl
-            ? `<img src="${candidate.imageUrl}" alt="${candidate.title || 'Produk'}" class="deal-card-thumb" onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><div class="deal-card-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+            ? `<img src="${candidate.imageUrl}" alt="${candidate.title || 'Produk'}" class="deal-card-thumb" data-fallback-thumb="1" /><div class="deal-card-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
             : `<div class="deal-card-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
         container.innerHTML = `
@@ -1011,7 +1104,7 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
                         const imgOtherHtml = o.imageUrl
-                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" data-fallback-thumb="1" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
                             : `<div class="other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
                         const hasPrice = o.price && o.price >= 100;
                         const priceDisplay = hasPrice
@@ -1095,7 +1188,7 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
                         const imgOtherHtml = o.imageUrl
-                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" data-fallback-thumb="1" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
                             : `<div class="other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
                         const hasPrice = o.price && o.price >= 100;
                         const priceDisplay = hasPrice
@@ -1352,18 +1445,22 @@ async function analyze(tab) {
     })();
 
     // =====================================================================
-    // Branch C: Cross-Market Deals melalui Exa Cloud API
+    // Branch C: Cross-Market Deals melalui ProviderRegistry (Exa + Magpie)
     // =====================================================================
     show(els.crossMarketSection);
     show(els.crossMarketLoading);
     hide(els.crossMarketEmpty);
 
     const crossMarketPromise = (async () => {
+        const { exaKey, magpieKey, groqKey, geminiKey } = await chrome.storage.local.get([
+            'exaKey', 'magpieKey', 'groqKey', 'geminiKey'
+        ]);
+
         let aiData = null;
         try {
-            console.log('[SI:AI] Menjalankan understandProduct langsung di Side Panel...');
+            console.log('[SI:AI] Menjalankan understandProduct (Groq -> Gemini failover)...');
             const ai = new window.AIClient();
-            aiData = await ai.understandProduct(product);
+            aiData = await ai.understandProduct(product, { groqKey, geminiKey });
             console.log('[SI:AI] understandProduct sukses:', aiData);
         } catch (e) {
             console.warn('[SI:AI] understandProduct gagal, menggunakan fallback title:', e);
@@ -1374,11 +1471,38 @@ async function analyze(tab) {
         const searchQuery = aiData?.clean_query || aiData?.search_query || product.title || '';
 
         try {
-            const { exaKey } = await chrome.storage.local.get(['exaKey']);
-            if (exaKey) {
-                console.log('[SI:Exa] Mencari alternatif melalui Exa Cloud API...');
-                searchResults = await searchClient.searchAlternatives(product, aiData);
-                console.log(`[SI:Exa] Pencarian selesai: ${searchResults.length} kandidat ditemukan.`);
+            if (!exaKey && !magpieKey) {
+                if (els.crossMarketEmptyText) {
+                    els.crossMarketEmptyText.textContent = 'Isi Exa API Key atau Magpie API Key di menu Settings untuk mencari alternatif lintas marketplace.';
+                }
+            } else {
+                const registry = new window.ProviderRegistry();
+                const exaProvider = new window.ExaProvider({ apiKey: exaKey || null });
+                registry.registerProvider(exaProvider);
+
+                if (typeof window.MagpieProvider === 'function') {
+                    registry.registerProvider(new window.MagpieProvider({ apiKey: magpieKey || null }));
+                }
+                if (typeof window.ShopeeNativeProvider === 'function') {
+                    registry.registerProvider(new window.ShopeeNativeProvider(window.shopeeManifest || null));
+                }
+                if (typeof window.TokopediaNativeProvider === 'function') {
+                    registry.registerProvider(new window.TokopediaNativeProvider(window.tokopediaManifest || null));
+                }
+                if (typeof window.LazadaNativeProvider === 'function') {
+                    registry.registerProvider(new window.LazadaNativeProvider(window.lazadaManifest || null));
+                }
+                if (typeof window.BlibliNativeProvider === 'function') {
+                    registry.registerProvider(new window.BlibliNativeProvider(window.blibliManifest || null));
+                }
+
+                const discovery = await registry.discoverCrossMarketCandidates(product, {
+                    aiData,
+                    rawProduct: product,
+                    maxShopeeHydrate: 2
+                });
+                searchResults = Array.isArray(discovery?.candidates) ? discovery.candidates : [];
+                console.log('[SI:Discovery] Hasil gabungan Exa + Magpie:', discovery?.telemetry);
 
                 if (searchResults.length > 0 && searchResults.some(c => c.price === null || !c.imageUrl)) {
                     try {
@@ -1394,12 +1518,12 @@ async function analyze(tab) {
                             }
                         }
                     } catch (enrichErr) {
-                        console.warn('[SI:Exa] Deep Enrichment crossMarket error:', enrichErr);
+                        console.warn('[SI:Discovery] Deep Enrichment fallback error:', enrichErr);
                     }
                 }
             }
         } catch (e) {
-            console.error('[SI:Exa] Search alternatives error:', e);
+            console.error('[SI:Discovery] Search alternatives error:', e);
             if (els.crossMarketEmptyText) {
                 els.crossMarketEmptyText.textContent = `Pencarian alternatif gagal: ${e.message}`;
             }
@@ -1419,7 +1543,7 @@ async function analyze(tab) {
         };
 
         console.info('[ShoppingIntel:SearchAudit]', {
-            tier: 'exa-cloud',
+            tier: 'four-api-standalone',
             query: searchQuery,
             tierQueries: [searchQuery],
             rawPerMarketplace: countByMarket(searchResults),
@@ -1431,9 +1555,9 @@ async function analyze(tab) {
         let evaluation = null;
         if (searchResults && searchResults.length > 0) {
             try {
-                console.log('[SI:AI] Mengevaluasi kandidat deals dengan Groq AI...');
+                console.log('[SI:AI] Mengevaluasi kandidat deals (Gemini -> Groq -> deterministik)...');
                 const ai = new window.AIClient();
-                evaluation = await ai.evaluateDeals(product, searchResults, aiData);
+                evaluation = await ai.evaluateDeals(product, searchResults, aiData, { groqKey, geminiKey });
                 console.log('[SI:AI] evaluateDeals sukses:', evaluation);
             } catch (e) {
                 console.warn('[SI:AI] evaluateDeals gagal, masuk mode fallback deterministik:', e);
@@ -1530,6 +1654,9 @@ async function init() {
     if (els.saveKeysBtn) {
         els.saveKeysBtn.addEventListener('click', saveKeys);
     }
+    if (els.testApisBtn) {
+        els.testApisBtn.addEventListener('click', onTestApisClick);
+    }
     if (els.nativeSearchBtn) {
         els.nativeSearchBtn.addEventListener('click', onNativeSearchClick);
     }
@@ -1538,6 +1665,9 @@ async function init() {
     }
     if (els.saveToWatchlistBtn) {
         els.saveToWatchlistBtn.addEventListener('click', onSaveToWatchlistClick);
+    }
+    if (els.verifyWarrantyDeepBtn) {
+        els.verifyWarrantyDeepBtn.addEventListener('click', onVerifyWarrantyDeepClick);
     }
 
     // Phase 6 (T6.7): Aktifkan listener Realtime & sinkronisasi Web Command Center
@@ -1574,7 +1704,18 @@ async function init() {
     await analyzeAndCache(tab);
 }
 
+function handleThumbnailError(event) {
+    const img = event?.target;
+    if (!img || img.tagName !== 'IMG') return;
+    if (img.dataset && img.dataset.fallbackThumb === '1') {
+        img.style.display = 'none';
+        const next = img.nextElementSibling;
+        if (next) next.style.display = 'flex';
+    }
+}
+
 if (typeof document !== 'undefined') {
+    document.addEventListener('error', handleThumbnailError, true);
     document.addEventListener('DOMContentLoaded', init);
 }
 
@@ -1656,9 +1797,9 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
     const rawMarket = cand.marketplace || cand.source || (cand.url ? new window.SearchClient().getMarketplace(cand.url) : 'Marketplace');
     const market = getMarketplaceBadge(rawMarket);
 
-    // Kotak Gambar Produk (border hitam 2px solid)
+    // Kotak Gambar Produk (border hitam 2px solid) — fallback error ditangani via capture listener CSP-safe
     const imgHtml = cand.imageUrl
-        ? `<img src="${cand.imageUrl}" alt="${cand.title || 'Produk'}" class="marketplace-candidate-img" onerror="this.onerror=null; this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" /><div class="marketplace-candidate-img-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+        ? `<img src="${cand.imageUrl}" alt="${cand.title || 'Produk'}" class="marketplace-candidate-img" data-fallback-thumb="1" /><div class="marketplace-candidate-img-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
         : `<div class="marketplace-candidate-img-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
     const badgeHtml = showMarketplaceBadge
@@ -1853,7 +1994,7 @@ async function onExaSearchClick() {
         });
 
         let normalized = rawResults.map(r => {
-            return window.CandidateNormalizer.normalizeCandidate(r, r.marketplace, 'exa-fallback');
+            return window.CandidateNormalizer.normalizeCandidate(r, r.marketplace, 'exa-fallback', { allowNullPrice: true });
         }).filter(Boolean);
 
         // Deep Enrichment trigger untuk kandidat tanpa harga / gambar (ADR-09 / CR-006)
@@ -2104,6 +2245,62 @@ function connectSidepanelRealtime(session, WebSocketCtor = (typeof WebSocket !==
     }
 }
 
+async function onVerifyWarrantyDeepClick() {
+    if (!currentAnalysisData || !currentAnalysisData.product) {
+        return;
+    }
+    if (!els.warrantyDeepResult || !els.verifyWarrantyDeepBtn) return;
+
+    const { exaKey } = await chrome.storage.local.get(['exaKey']);
+    if (!exaKey) {
+        show(els.warrantyDeepResult);
+        els.warrantyDeepResult.textContent = '⚠️ Isi Exa API Key di menu Settings untuk menjalankan Audit Garansi Resmi.';
+        return;
+    }
+
+    els.verifyWarrantyDeepBtn.disabled = true;
+    show(els.warrantyDeepResult);
+    els.warrantyDeepResult.textContent = 'Memeriksa kebijakan garansi resmi melalui Exa Deep Search...';
+
+    try {
+        const exaProvider = new window.ExaProvider({ apiKey: exaKey });
+        const prod = currentAnalysisData.product;
+        const aiData = currentAnalysisData.aiData || {};
+        const res = await exaProvider.verifyWarranty({
+            title: prod.title,
+            brand: aiData.brand || prod.brand || '',
+            model: aiData.model || prod.model || ''
+        });
+
+        const content = res?.content;
+        const grounding = Array.isArray(res?.grounding) ? res.grounding : [];
+
+        if (!content) {
+            els.warrantyDeepResult.textContent = 'Tidak ditemukan informasi garansi resmi yang terstruktur.';
+            return;
+        }
+
+        const citationsHtml = grounding
+            .flatMap(g => (Array.isArray(g.citations) ? g.citations : []))
+            .slice(0, 3)
+            .map(c => `<li><a href="${c.url}" target="_blank" rel="noopener noreferrer" style="color:#0284C7;text-decoration:underline;">${c.title || c.url}</a></li>`)
+            .join('');
+
+        els.warrantyDeepResult.innerHTML = `
+            <div style="font-weight:700; margin-bottom:4px;">
+                ${content.hasOfficialWarranty ? '✅ Kebijakan Garansi Resmi Terverifikasi' : '⚠️ Perlu Verifikasi Garansi'}
+                (${content.warrantyPeriod || '-'})
+            </div>
+            <div style="color:#334155; margin-bottom:4px;">${content.summary || '-'}</div>
+            ${citationsHtml ? `<ul style="margin:4px 0 0 16px; padding:0;">${citationsHtml}</ul>` : ''}
+        `;
+    } catch (err) {
+        els.warrantyDeepResult.textContent = `❌ Audit garansi gagal: ${err.message}`;
+    } finally {
+        els.verifyWarrantyDeepBtn.disabled = false;
+    }
+}
+
 function initWebCommandCenterSync() {
     if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
 
@@ -2112,7 +2309,10 @@ function initWebCommandCenterSync() {
             renderBundleChecklist(data.activeBundleChecklist);
         }
         if (data?.supabaseSession) {
+            show(els.webCommandCenterBar);
             connectSidepanelRealtime(data.supabaseSession);
+        } else {
+            hide(els.webCommandCenterBar);
         }
     });
 

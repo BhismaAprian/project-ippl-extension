@@ -5,6 +5,9 @@
  * Menyediakan pengurutan berbasis prioritas dan pengecekan ketersediaan provider.
  */
 
+(function (root) {
+    'use strict';
+
 class ProviderRegistry {
     constructor() {
         this.providers = new Map();
@@ -197,6 +200,158 @@ class ProviderRegistry {
 
         return mergedCandidates;
     }
+
+    /**
+     * Orkestrasi Cloud-First Standalone 4-API Discovery (CR-20261204 / ADR-07 & ADR-17):
+     * 1. Jalankan ExaProvider (Prioritas 2) dan MagpieProvider (Prioritas 3) secara paralel.
+     * 2. Deduplikasi kanonikal (mengutamakan item dengan harga valid & imageUrl).
+     * 3. Hidrasi selektif PDP Shopee yang price === null via Magpie /v1/shopee/get_pc.
+     *
+     * @param {string|object} queryOrFp
+     * @param {object} [options={}]
+     * @returns {Promise<{ candidates: Array<object>, telemetry: object }>}
+     */
+    async discoverCrossMarketCandidates(queryOrFp, options = {}) {
+        const exa = options.exaProvider || this.getProvider('exa');
+        const magpie = options.magpieProvider || this.getProvider('magpie');
+        const normalizer = options.normalizer
+            || (typeof require !== 'undefined' ? require('./candidate-normalizer.js') : (typeof window !== 'undefined' ? window.CandidateNormalizer : null));
+
+        const telemetry = {
+            exaCount: 0,
+            magpieCount: 0,
+            hydratedCount: 0,
+            exaError: null,
+            magpieStatus: null
+        };
+
+        const exaPromise = (async () => {
+            if (!exa) return [];
+            const avail = await Promise.resolve(exa.isAvailable(options));
+            if (!avail) return [];
+            return await exa.search(queryOrFp, options);
+        })();
+
+        const magpiePromise = (async () => {
+            if (!magpie) return [];
+            const avail = await Promise.resolve(magpie.isAvailable(options));
+            if (!avail) return [];
+            return await magpie.search(queryOrFp, options);
+        })();
+
+        const [exaSettled, magpieSettled] = await Promise.allSettled([exaPromise, magpiePromise]);
+
+        let rawExa = exaSettled.status === 'fulfilled' && Array.isArray(exaSettled.value) ? exaSettled.value : [];
+        if (exaSettled.status === 'rejected') {
+            telemetry.exaError = exaSettled.reason?.message || 'Exa search failed';
+        }
+
+        // Jika hasil Exa auto tidak memiliki harga valid (< 2 kandidat berharga), aktifkan Exa Deep-Lite fallback
+        const exaPricedCount = rawExa.filter(it => it && it.price && Number(it.price) >= 100).length;
+        if (exa && typeof exa.searchDeep === 'function' && options.enableDeepFallback !== false && exaPricedCount < 2) {
+            try {
+                const exaAvail = await Promise.resolve(exa.isAvailable(options));
+                if (exaAvail) {
+                    const deepItems = await exa.searchDeep(queryOrFp, options);
+                    if (Array.isArray(deepItems) && deepItems.length > 0) {
+                        rawExa = [...deepItems, ...rawExa];
+                        telemetry.exaDeepUsed = true;
+                    }
+                }
+            } catch (deepErr) {
+                telemetry.exaDeepError = deepErr?.message || 'Exa deep search failed';
+            }
+        }
+
+        const rawMagpie = magpieSettled.status === 'fulfilled' && Array.isArray(magpieSettled.value) ? magpieSettled.value : [];
+        if (magpie?.lastStatus) {
+            telemetry.magpieStatus = magpie.lastStatus;
+        } else if (magpieSettled.status === 'rejected') {
+            telemetry.magpieStatus = { ok: false, error: magpieSettled.reason?.message };
+        }
+
+        telemetry.exaCount = rawExa.length;
+        telemetry.magpieCount = rawMagpie.length;
+
+        const mergedMap = new Map();
+        const mergeItem = (cand) => {
+            if (!cand || !cand.url) return;
+            const canon = canonicalizeUrl(cand.url);
+            if (!canon) return;
+            cand.canonicalUrl = canon;
+            const existing = mergedMap.get(canon);
+            if (!existing) {
+                mergedMap.set(canon, cand);
+                return;
+            }
+            // Utamakan item yang memiliki harga valid atau gambar jika duplikat
+            const existingScore = (existing.price && existing.price >= 100 ? 2 : 0) + (existing.imageUrl ? 1 : 0);
+            const newScore = (cand.price && cand.price >= 100 ? 2 : 0) + (cand.imageUrl ? 1 : 0);
+            if (newScore > existingScore) {
+                mergedMap.set(canon, {
+                    ...existing,
+                    ...cand,
+                    imageUrl: cand.imageUrl || existing.imageUrl || null,
+                    price: (cand.price && cand.price >= 100) ? cand.price : existing.price
+                });
+            }
+        };
+
+        for (const item of rawExa) {
+            const norm = typeof normalizer?.normalizeCandidate === 'function'
+                ? normalizer.normalizeCandidate(item, item.marketplace || 'exa', exa?.getProvenance?.() || 'exa-fallback', { allowNullPrice: true })
+                : item;
+            if (norm) {
+                if (item.snippet && !norm.snippet) norm.snippet = item.snippet;
+                mergeItem(norm);
+            }
+        }
+
+        for (const item of rawMagpie) {
+            const norm = typeof normalizer?.normalizeCandidate === 'function'
+                ? normalizer.normalizeCandidate(item, item.source || item.marketplace || 'lazada', magpie?.getProvenance?.() || 'magpie-scraping-api', { allowNullPrice: true })
+                : item;
+            if (norm) {
+                mergeItem(norm);
+            }
+        }
+
+        const candidates = Array.from(mergedMap.values());
+
+        // Hidrasi selektif PDP Shopee yang masih price === null menggunakan Magpie get_pc (jika tersedia)
+        if (magpie && typeof magpie.hydrateShopeePdp === 'function') {
+            const magpieAvail = await Promise.resolve(magpie.isAvailable(options));
+            if (magpieAvail) {
+                const maxHydrate = Math.min(2, Number(options.maxShopeeHydrate) || 2);
+                let hydrated = 0;
+                for (const cand of candidates) {
+                    if (hydrated >= maxHydrate) break;
+                    const isShopee = (cand.source || cand.marketplace || '').toLowerCase().includes('shopee')
+                        || (cand.url || '').toLowerCase().includes('shopee.co.id');
+                    if (isShopee && (cand.price === null || cand.price === undefined)) {
+                        try {
+                            const detail = await magpie.hydrateShopeePdp(cand.url, options);
+                            if (detail) {
+                                if (detail.price && detail.price >= 100) cand.price = detail.price;
+                                if (detail.rating && !cand.rating) cand.rating = detail.rating;
+                                if (detail.shopName && !cand.shopName) cand.shopName = detail.shopName;
+                                if (detail.imageUrl && !cand.imageUrl) cand.imageUrl = detail.imageUrl;
+                                if (Array.isArray(detail.variants) && detail.variants.length > 0) {
+                                    cand.variants = detail.variants;
+                                }
+                                cand.enriched = true;
+                                cand.enrichmentSource = detail.enrichmentSource || 'magpie-shopee-get-pc';
+                                hydrated++;
+                                telemetry.hydratedCount++;
+                            }
+                        } catch (_) { }
+                    }
+                }
+            }
+        }
+
+        return { candidates, telemetry };
+    }
 }
 
 /**
@@ -233,7 +388,9 @@ function canonicalizeUrl(url) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { ProviderRegistry, canonicalizeUrl };
 }
-if (typeof window !== 'undefined') {
-    window.ProviderRegistry = ProviderRegistry;
-    window.canonicalizeUrl = canonicalizeUrl;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.ProviderRegistry = ProviderRegistry;
+    _win.canonicalizeUrl = canonicalizeUrl;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

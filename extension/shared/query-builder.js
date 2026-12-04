@@ -5,11 +5,15 @@
  * Dijamin TIDAK PERNAH mengembalikan query kosong, bahkan untuk input minimal/rusak.
  */
 
+(function (root) {
+    'use strict';
+
 const STOP_WORDS_MARKETING = new Set([
     'promo', 'murah', 'diskon', 'terlaris', 'original', 'asli', 'garansi', 'resmi',
     'jual', 'ready', 'bisa', 'cod', 'gratis', 'ongkir', 'voucher', 'cashback',
     'flash', 'sale', 'new', 'terbaru', 'best', 'seller', 'dan', 'di', 'ke', 'dari',
-    'untuk', 'dengan', 'tanpa', 'termurah', 'ori', 'terpercaya', 'berkualitas'
+    'untuk', 'dengan', 'tanpa', 'termurah', 'ori', 'terpercaya', 'berkualitas',
+    'bonus', 'free', 'hadiah', 'stok', 'tercepat', 'amanah'
 ]);
 
 const NEGATIVE_TERMS_BY_CATEGORY = {
@@ -127,11 +131,16 @@ function cleanText(str) {
  */
 function cleanTitle(rawTitle) {
     if (!rawTitle || typeof rawTitle !== 'string') return '';
-    const words = rawTitle.toLowerCase()
+    // Potong klausa bonus di belakang judul (mis. "+ Bonus 2 Bantal", "Free Pouch") jika bagian depan sudah bermakna
+    const withoutBonusTail = rawTitle.replace(/\s+(?:\+|bonus|gratis|free|hadiah|include|termasuk)\b.*$/i, (match, offset) => {
+        const prefix = rawTitle.slice(0, offset).trim();
+        return prefix.split(/\s+/).length >= 2 ? '' : match;
+    });
+    const words = withoutBonusTail.toLowerCase()
         .replace(/[^\w\s]/g, ' ')
         .split(/\s+/)
         .filter(w => w.length >= 2 && !STOP_WORDS_MARKETING.has(w));
-    return cleanText(words.slice(0, 7).join(' '));
+    return cleanText(words.slice(0, 6).join(' '));
 }
 
 /**
@@ -264,8 +273,9 @@ if (typeof module !== 'undefined' && module.exports) {
         NEGATIVE_TERMS_BY_CATEGORY
     };
 }
-if (typeof window !== 'undefined') {
-    window.QueryBuilder = {
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.QueryBuilder = {
         buildQueries,
         cleanText,
         cleanTitle,
@@ -274,3 +284,4 @@ if (typeof window !== 'undefined') {
         NEGATIVE_TERMS_BY_CATEGORY
     };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
