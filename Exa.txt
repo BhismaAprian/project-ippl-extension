@@ -1,0 +1,1652 @@
+> ## Documentation Index
+> Fetch the complete documentation index at: https://exa.ai/docs/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+> ## Agent Instructions
+> The Exa API is served at https://api.exa.ai. Authenticate with `Authorization: Bearer $EXA_API_KEY` (or `x-api-key: $EXA_API_KEY`); create keys at https://dashboard.exa.ai/api-keys?utm_source=docs&utm_medium=docs&utm_campaign=markdown_instructions. Every way an agent can get access to Exa is described at https://exa.ai/auth.md.
+> Prefer the official SDKs, `exa-py` (`pip install exa-py`) and `exa-js` (`npm install exa-js`); both read `EXA_API_KEY` from the environment.
+> Tool-using agents can call Exa without writing code through the hosted MCP server at https://mcp.exa.ai/mcp, or install the Exa agent skill with `npx skills add exa-labs/agent-skills` (skill file: https://exa.ai/docs/skill.md).
+> The OpenAPI specs at https://exa.ai/docs/exa-spec.yaml and https://exa.ai/docs/team-management-spec.yaml are the source of truth for request and response schemas.
+
+# Search Best Practices
+
+> Tune retrieval quality, latency, context, and synthesis for production Search API integrations.
+
+This guide assumes you already have a working [Search API request](https://exa.ai/docs/search/quickstart.md). It covers how to improve that request following Exa's recommended best practices.
+
+## Start with the smallest useful request
+
+The best baseline is a natural-language query with `highlights: true`. Exa sizes each result's excerpts to its relevance, so there is no character budget to tune:
+
+```python Python theme={null}
+result = exa.search(
+    "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+  { contents: { highlights: true } }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+    "contents": { "highlights": true }
+  }'
+```
+
+This gives you ranked pages and token-efficient context per page, relevant to the query.
+
+Add additional parameters only as needed:
+
+| Parameter | Add it when |
+| - | - |
+| `type` | Adjusting to meet a latency budget or depth requirement |
+| `numResults` | Fewer pages for a smaller context window, or more for broader recall |
+| `objective` | An agent is searching as one step of a larger task; pass the goal that step serves |
+| `outputSchema` | Synthesizing results or structuring them into JSON |
+| `maxAgeHours` | Cached page content may be too old |
+| `highlights.maxCharacters` | Your application requires a fixed excerpt limit per page |
+| Domain or date filters | Results outside the constraint would be unusable |
+
+## Search vs. Deep Search
+
+Standard search retrieves and ranks pages for a query. Deep Search runs a research process that can
+search iteratively, inspect what it found, refine the search, and synthesize a grounded result.
+
+| Need | Start with |
+| - | - |
+| Ranked pages for a well-formed query | `auto`, or `lite` when cost or latency matters most |
+| Difficult searches, synthesis across many results, or structured outputs that cannot be filled with a single search (3+ fields) | `deep` |
+| Long-running research, list building, or multi-hop enrichment | [Exa Agent](https://exa.ai/docs/agent/quickstart.md) |
+
+Deep modes are recommended by default when using `outputSchema`. Read the [Deep Search guide](https://exa.ai/docs/search/deep-search.md) for full instructions and examples.
+
+## Improve retrieval quality
+
+When results need improvement, change one part of the request at a time.
+
+**1. Clarify the query**
+
+Describe the pages you want, not a bag of keywords. Include the subject and any source type,
+time period, or other detail that changes what a relevant result looks like.
+
+```text theme={null}
+Benchmark papers evaluating long-context retrieval methods on legal documents
+```
+
+**2. Read the response in layers**
+
+Look at the titles, URLs, publication dates, and highlights before changing the request.
+
+```json theme={null}
+{
+  "results": [
+    {
+      "title": "Long-Context Retrieval Methods on Legal Documents",
+      "url": "https://arxiv.org/abs/2608.00000",
+      "publishedDate": "2026-08-26T00:00:00.000Z",
+      "highlights": [
+        "We compare long-context retrieval methods across legal document benchmarks..."
+      ]
+    }
+  ]
+}
+```
+
+The title and URL show the kind of source Exa retrieved, `publishedDate` shows
+its recency, and the highlight shows the evidence that matched the query. Refine the query to
+retrieve different pages, add date filters to narrow the time period, or fetch full text when
+you need more context from a useful result.
+
+**3. Add only hard constraints**
+
+Use `includeDomains`, `excludeDomains`, and publication-date filters only when a result that
+violates the constraint cannot be used. Put retrieval preferences in the query and, when
+synthesizing, put response instructions in `systemPrompt`.
+
+**4. Change the search mode last**
+
+Use a faster mode for a latency requirement or a deep mode when the retrieval process itself
+needs iteration and reasoning. A different mode cannot repair an underspecified query.
+
+### Ask for primary sources
+
+For a research question that a primary or official source should settle, such as a regulator's rule, a company's filing, a clinical guideline or an agency's statistics, start the query with this sentence on `auto` and `lite`:
+
+```text theme={null}
+Prefer a specific primary or official answer page. Reporting requirements for crypto-asset service providers under MiCA
+```
+
+Add it only to those questions. On lookups of a specific page, local, product or how-to questions and quick facts, it replaces the page that answers with a generic official one, so send those queries unchanged. When one search function serves both kinds of question, decide per query. Phrase the preference positively. Wording such as "avoid content farms" retrieves the pages it names.
+
+When a model writes the queries, put this rule in its system prompt. See [Ask for primary sources](https://exa.ai/docs/integrations/tool-calling/openai.md#ask-for-primary-sources) in the tool-calling guides.
+
+### Pass the objective from agents
+
+`objective` is the broader goal behind a search: the task the search is one step of. The query says what to retrieve; the objective says what that task needs from the results, such as which documents should rank first, which to exclude, and which facts or figures to pull. It is most useful when a model picks the `query` as part of a larger task.
+
+```python Python theme={null}
+result = exa.search(
+    "H100 hourly pricing on major cloud providers",
+    objective="Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("H100 hourly pricing on major cloud providers", {
+  objective:
+    "Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+  contents: { highlights: true },
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "H100 hourly pricing on major cloud providers",
+    "objective": "Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+    "contents": { "highlights": true }
+  }'
+```
+
+When you expose Search to a model as a tool, add `objective` as a required string parameter with a description that tells the model what the search turn is trying to achieve. We recommend the wording below verbatim, which is what the [Exa MCP server](https://exa.ai/docs/get-started/exa-mcp.md) uses:
+
+```text theme={null}
+Goal for this search turn; say which documents should rank first, which should be excluded, and what specific facts or figures to pull from them.
+```
+
+> [!TIP]
+>
+> The exa-py and exa-js `web_search` [tool-calling helpers](https://exa.ai/docs/integrations/tool-calling/openai.md) do this automatically.
+>
+> If you define the tool manually, use the schema above.
+
+Keep a small set of representative queries while tuning. Compare result relevance and downstream task success across the set instead of optimizing for one example. Record `requestId`, `searchTime`, and `costDollars` so regressions are reproducible.
+
+## Budget latency and context
+
+Each control spends a different resource:
+
+| Control | What it adds |
+| - | - |
+| More results | More pages, response data, and downstream context |
+| Full text | Broader page context and a larger payload |
+| `summary` | One additional language model call per result |
+| `outputSchema` | Synthesis across the retrieved results |
+| `contents.maxAgeHours: 0` | A fresh page fetch instead of cached content |
+| Deep search types | Iterative search, synthesis, and reasoning |
+
+`lite` serves cached content only and rejects `contents.maxAgeHours` with any value, including `-1`. For a real-time path where cached content is acceptable, use `lite` with highlights and no freshness options:
+
+```python Python theme={null}
+result = exa.search(
+    "Recent product updates from major AI labs",
+    type="lite",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("Recent product updates from major AI labs", {
+  type: "lite",
+  contents: {
+    highlights: true
+  }
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Recent product updates from major AI labs",
+    "type": "lite",
+    "contents": {
+      "highlights": true
+    }
+  }'
+```
+
+Do not use this recipe when page freshness is part of correctness. Start from `auto` and default freshness unless the product has a measured latency target.
+
+To let Exa allocate one context budget across the whole result set — more from strong sources, less from redundant ones — see the [Dynamic Highlights research preview](https://exa.ai/docs/search/highlights.md#dynamic-highlights).
+
+## Tips for common use cases
+
+| If you need | Use | Avoid |
+| - | - | - |
+| Newer publications | Put the time window in the query or use publication-date filters | `maxAgeHours` |
+| Fresh content from pages that change | `contents.maxAgeHours` | Publication-date filters |
+| A preferred kind of source | Query phrasing; `systemPrompt` when synthesizing | A hard domain allowlist |
+| The task an agent's search serves | `objective` | Pasting the whole task description into `query` |
+| Results only from approved sources | `includeDomains` | Repeating `site:` in the query |
+| A small structured output | `outputSchema` with standard Search | Choosing Deep only because the output is JSON |
+| A multi-item researched output | `deep` with `outputSchema`, or [Exa Agent](https://exa.ai/docs/agent/quickstart.md) | Expecting one retrieval pass to gather every item |
+| More context from a few pages | Search with highlights, then call Contents | Full text for every result |
+| Lower latency | Measure `lite` with compact content | Adding freshness or synthesis controls by default |
+
+## Find exact mentions
+
+Put the phrase in straight double quotes to favor results that contain it. Quotes don't guarantee a match, so request page text and verify it before recording a mention.
+
+Send this body to `POST /search`:
+
+```json theme={null}
+{
+  "query": "Apple Mac announcements \"Apple Intelligence\"",
+  "numResults": 5,
+  "contents": { "text": true }
+}
+```
+
+Filter the response's `results` by `text`, ignoring case and differences in whitespace:
+
+```javascript theme={null}
+const mentions = results.filter(({ text }) =>
+  text?.toLowerCase().replace(/\s+/g, " ").includes("apple intelligence")
+);
+```
+
+To exclude a phrase, discard results whose returned text contains it. Missing or truncated text does not show that a page lacks the phrase. Search may not return every page that contains the phrase.
+
+## Attribute requests to your end users
+
+When your application calls Exa on behalf of its own users, set `userIdentifier` to an identifier for the user each request is for. Exa records it with the request so usage, and any abuse, can be attributed to one end user instead of your whole team.
+
+* Send an opaque value your platform generates, such as a UUID or a hash of your internal user ID. Never send an email address, phone number, username, or name.
+* Use 1 to 64 characters: letters, digits, `_`, and `-`. Any other string returns a `400` error; `null` is the same as omitting the field.
+* It is telemetry only. It does not change results or caching, is not returned in the response, and does not authenticate the user.
+* Exa keeps it even when your team has [Zero Data Retention](https://exa.ai/docs/admin/security/zero-data-retention.md) enabled, which is why it must not contain personal information.
+
+```python Python theme={null}
+result = exa.search(
+    "hottest AI startups",
+    contents={"highlights": True},
+    user_identifier="7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37",
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("hottest AI startups", {
+  contents: { highlights: true },
+  userIdentifier: "7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37"
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "hottest AI startups",
+    "contents": { "highlights": true },
+    "userIdentifier": "7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37"
+  }'
+```
+
+`/contents`, `/answer`, and `/agent/runs` take the same top-level field. In the SDKs it is `user_identifier` (Python) or `userIdentifier` (JavaScript) on `search`, `get_contents` / `getContents`, `answer`, `stream_answer` / `streamAnswer`, and `agent.runs.create`. An Agent run attributes the searches it makes to the same user, and a follow-up run (`previousRunId`) that sends no `userIdentifier` keeps the one from the run it continues.
+
+## Common mistakes
+
+Requests copied from older examples often include parameters that are removed, deprecated, or belong somewhere else in the request. The [API reference](https://exa.ai/docs/reference/search.md) is the source of truth for the current schema.
+
+| Instead of | Use |
+| - | - |
+| `useAutoprompt` | [Ignored](https://exa.ai/docs/reference/deprecations.md#use-autoprompt). Remove it. |
+| `includeUrls`, `excludeUrls` | `includeDomains`, `excludeDomains`. Each entry can be a hostname, a hostname with a path prefix, or a wildcard subdomain. |
+| Top-level `text`, `highlights`, or `summary` | The same fields nested under `contents` (for example, `contents: { highlights: true }`). |
+| `numSentences`, `highlightsPerUrl` | `numSentences` is [deprecated](https://exa.ai/docs/reference/deprecations.md#legacy-highlight-options), and `highlightsPerUrl` is ignored. Use `contents.highlights: true` or set `highlights.maxCharacters` for an excerpt limit. |
+| `livecrawl: "always"` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#livecrawl). Use `contents.maxAgeHours: 0`. Do not send both fields. |
+| `contents.crawledBeforeDate` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#snapshot-alias). Use `contents.snapshotAsOf`. |
+| `contents.context` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#combined-context). Request `contents.highlights` or `contents.text` and assemble the context from `results[]`. |
+| `includeText`, `excludeText` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#text-filters). [Find exact mentions](https://exa.ai/docs/search/best-practices.md#find-exact-mentions) by checking the returned text. |
+| `POST /context` with `tokensNum` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#context). [Use Search with highlights](https://exa.ai/docs/search/data/code.md#migrating-from-the-context-endpoint) and enforce the total token budget in your application. |
+| `POST /findSimilar` | `POST /search` with a query that describes the source page. [`/findSimilar`](https://exa.ai/docs/reference/deprecations#findsimilar) is deprecated. |
+| `startCrawlDate`, `endCrawlDate` | [Ignored](https://exa.ai/docs/reference/deprecations.md#crawl-date-filters). Remove them. To filter by publication date, use `startPublishedDate` or `endPublishedDate`. |
+
+A few behaviors that are easy to miss:
+
+* The Python SDK uses snake\_case for every key, including nested ones: `contents={"highlights": True, "max_age_hours": 24}`.
+* `stream: true` returns server-sent events only when `outputSchema` is set. Without a schema, the response is the normal JSON body.
+* `highlights`, `text`, and `summary` can be combined in one request, but each view is billed separately. Request one view unless the task needs both.
+
+## Warnings and notices
+
+Pass the `notices` in a `/search` response to your model with the results, and log the `warnings`. A notice describes how the results were produced and is written for the model that reads them. A warning describes the request, such as a field that has no effect, and is written for the developer who maintains the code that builds the request. Never pass a warning to a model.
+
+The Python and JavaScript SDKs log warnings for you, and their web search tools pass notices to the model with the results. [SDK warnings](https://exa.ai/docs/sdks/quickstart.md#warnings) shows how to silence warnings or send them to your own logger.
+
+Neither array changes the status code, and each array is omitted when it is empty. With `stream: true`, `warnings` and `notices` arrive on the event with `type: "results"`.
+
+Each warning and notice has a machine-readable `code`, a `path` that points to the request field as a JSON Pointer, and a `message` that is complete on its own. Codes are an open set. Handle a code you do not recognize by its `message` instead of failing. To keep a notice from your model, drop it by `code`, or forward only the codes your application handles. The [API reference](https://exa.ai/docs/reference/search.md) describes every field, including the optional `details` object on a notice.
+
+### Warning codes
+
+| Code | Meaning |
+| - | - |
+| `IGNORED_FIELD` | The field at `path` has no effect on the search. The request set a field that the API accepts and ignores, such as `startCrawlDate`, or sent a `contents` option such as `text` at the top level instead of under `contents`. Each ignored field gets its own warning, whose `message` says what to remove or what to send instead. |
+
+```json theme={null}
+{
+  "requestId": "ed09886aba86775df99b0b5cbc9d4bff",
+  "results": [
+    { "title": "Rust Release Notes", "url": "https://doc.rust-lang.org/releases.html" }
+  ],
+  "warnings": [
+    {
+      "code": "IGNORED_FIELD",
+      "path": "/startCrawlDate",
+      "message": "startCrawlDate is no longer supported and is ignored. Remove it from the request."
+    }
+  ]
+}
+```
+
+### Notice codes
+
+| Code | Meaning |
+| - | - |
+| `RESTRICTIONS_RELAXED` | No results matched the `site:` operators or quoted phrases in the query, so the results come from a search with those operators removed. Filters in the request body, such as `includeDomains`, still apply. `path` is `/query`, and `details.relaxed` lists the removed operators. |
+
+```json theme={null}
+{
+  "requestId": "b3f5a7c1d2e94f6a8b0c1d2e3f4a5b6c",
+  "results": [
+    { "title": "Statistics About Diabetes", "url": "https://diabetes.org/about-diabetes/statistics/about-diabetes" }
+  ],
+  "notices": [
+    {
+      "code": "RESTRICTIONS_RELAXED",
+      "path": "/query",
+      "message": "No results matched the site restriction site:usa.diabetes.org in the query; these results come from a search with that restriction removed.",
+      "details": {
+        "relaxed": [{ "kind": "site", "operator": "site:usa.diabetes.org" }]
+      }
+    }
+  ]
+}
+```
+
+## When to use another endpoint
+
+Use a different Exa endpoint when the task changes shape:
+
+| Task | Use |
+| - | - |
+| Long-running research, list building, or enrichment | [Exa Agent](https://exa.ai/docs/agent/quickstart.md) |
+| The URLs are already known | [Contents](https://exa.ai/docs/contents/quickstart.md) |
+| Run a search on a schedule | [Monitors](https://exa.ai/docs/monitors/quickstart.md) |
+
+Do not use `category` to narrow a search. It is a legacy parameter. Describe the kind of page you want in the query, such as "10-K filings" or "peer-reviewed papers", and use [Exa Agent](https://exa.ai/docs/agent/quickstart.md) to find and verify companies or people that match your criteria.
+
+## Next steps
+
+> [card] [Search API reference](https://exa.ai/docs/reference/search.md)
+>
+> Every request parameter and response field.
+
+> [card] [Search quickstart](https://exa.ai/docs/search/quickstart.md)
+>
+> Core request shapes, filters, output, and freshness.
+
+> [card] [Contents API](https://exa.ai/docs/contents/quickstart.md)
+>
+> Extract highlights or full text from pages you already know.
+
+> [card] [Exa Agent](https://exa.ai/docs/agent/quickstart.md)
+>
+> Long-running research, list building, and enrichment.
+
+
+> ## Documentation Index
+> Fetch the complete documentation index at: https://exa.ai/docs/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+> ## Agent Instructions
+> The Exa API is served at https://api.exa.ai. Authenticate with `Authorization: Bearer $EXA_API_KEY` (or `x-api-key: $EXA_API_KEY`); create keys at https://dashboard.exa.ai/api-keys?utm_source=docs&utm_medium=docs&utm_campaign=markdown_instructions. Every way an agent can get access to Exa is described at https://exa.ai/auth.md.
+> Prefer the official SDKs, `exa-py` (`pip install exa-py`) and `exa-js` (`npm install exa-js`); both read `EXA_API_KEY` from the environment.
+> Tool-using agents can call Exa without writing code through the hosted MCP server at https://mcp.exa.ai/mcp, or install the Exa agent skill with `npx skills add exa-labs/agent-skills` (skill file: https://exa.ai/docs/skill.md).
+> The OpenAPI specs at https://exa.ai/docs/exa-spec.yaml and https://exa.ai/docs/team-management-spec.yaml are the source of truth for request and response schemas.
+
+# Deep Search
+
+> Use iterative search, reasoning, and grounded synthesis for complex research tasks.
+
+Deep Search is the research mode of the Search API. It uses the same `/search` endpoint, but the retrieval process can issue multiple searches, inspect the evidence, refine its approach, and synthesize a grounded result.
+
+Use standard Search when you need ranked pages for a well-formed query. Use Deep when finding the answer requires research.
+
+## How Deep Search works
+
+Deep Search adds a research loop before the final response:
+
+**1. Plan the search**
+
+Exa starts with your `query` and may expand it into searches that cover different parts of the
+request. You can supply starting variations with `additionalQueries`.
+
+**2. Search and inspect**
+
+Deep searches for evidence, compares the findings with the request, and determines what is
+supported or still missing.
+
+**3. Refine**
+
+When the evidence is incomplete or contradictory, Deep can issue a more targeted search instead
+of returning the first plausible pages.
+
+**4. Select and synthesize**
+
+Deep selects the useful results and then uses the same synthesis path as other search types.
+When you provide `outputSchema`, the response includes structured `output.content` and
+field-level citations in `output.grounding`.
+
+This process is especially useful for lists and structured outputs. Each requested item may require a different search, and Deep can gather and check those results before producing the final structure.
+
+## Choose a Deep mode
+
+| Type | Use it when |
+| - | - |
+| `deep-lite` | You need lightweight query expansion and synthesis |
+| `deep` | The task needs iterative search, evidence gathering, or multiple structured items |
+
+Start with `deep` for research workflows. Move to `deep-lite` when the task is simpler and latency matters.
+
+`deep-reasoning` is a [legacy search type](https://exa.ai/docs/search/quickstart.md#legacy-search-types).
+
+> [!TIP]
+>
+> For long-running research, list building and multi-hop enrichment, use
+> [Exa Agent](https://exa.ai/docs/agent/quickstart.md). Agent has more compute per run and returns grounded, structured
+> results.
+
+See [Pricing](https://exa.ai/docs/admin/pricing.md#deep-search) for current cost and latency guidance.
+
+## Make a Deep request
+
+Set `type` on a normal Search API request:
+
+```python Python theme={null}
+from exa_py import Exa
+
+exa = Exa()
+
+result = exa.search(
+    "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+    type="deep",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+import Exa from "exa-js";
+
+const exa = new Exa();
+
+const result = await exa.search(
+  "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+  {
+    type: "deep",
+    contents: { highlights: true }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+    "type": "deep",
+    "contents": { "highlights": true }
+  }'
+```
+
+Deep returns the selected search results under `results`. Add `outputSchema` when you also want a synthesized answer or structured dataset.
+
+## Provide starting queries
+
+Deep normally decides which searches to run. Use `additionalQueries` when you already know distinct terminology, perspectives, or subproblems that the research should cover:
+
+```python Python theme={null}
+result = exa.search(
+    "Compare current approaches to inference-time scaling",
+    additional_queries=[
+        "inference-time compute scaling benchmark",
+        "test-time reasoning methods survey",
+        "adaptive compute language models",
+    ],
+    type="deep",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Compare current approaches to inference-time scaling",
+  {
+    additionalQueries: [
+      "inference-time compute scaling benchmark",
+      "test-time reasoning methods survey",
+      "adaptive compute language models"
+    ],
+    type: "deep",
+    contents: { highlights: true }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Compare current approaches to inference-time scaling",
+    "additionalQueries": [
+      "inference-time compute scaling benchmark",
+      "test-time reasoning methods survey",
+      "adaptive compute language models"
+    ],
+    "type": "deep",
+    "contents": { "highlights": true }
+  }'
+```
+
+The main `query` is always included. You can provide up to 10 additional queries, and the list is available only to Deep search types.
+
+Do not provide minor rephrasings just to increase search volume. Add queries when each one contributes a meaningfully different search direction.
+
+## Guide behavior and output separately
+
+`systemPrompt` and `outputSchema` affect different parts of the request:
+
+* `systemPrompt` guides source preferences, novelty, deduplication, and Deep's research behavior.
+* `outputSchema` defines the final shape and triggers synthesis.
+
+The query should describe what to research. The system prompt should describe how to conduct and present that research.
+
+```python Python theme={null}
+result = exa.search(
+    "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+    type="deep",
+    system_prompt="Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    output_schema={
+        "type": "object",
+        "required": ["companies"],
+        "properties": {
+            "companies": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                    "type": "object",
+                    "required": ["name", "round", "amount"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "round": {"type": "string"},
+                        "amount": {"type": "string"},
+                    },
+                },
+            }
+        },
+    },
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+  {
+    type: "deep",
+    systemPrompt:
+      "Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    outputSchema: {
+      type: "object",
+      required: ["companies"],
+      properties: {
+        companies: {
+          type: "array",
+          maxItems: 8,
+          items: {
+            type: "object",
+            required: ["name", "round", "amount"],
+            properties: {
+              name: { type: "string" },
+              round: { type: "string" },
+              amount: { type: "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+    "type": "deep",
+    "systemPrompt": "Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    "outputSchema": {
+      "type": "object",
+      "required": ["companies"],
+      "properties": {
+        "companies": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["name", "round", "amount"],
+            "properties": {
+              "name": { "type": "string" },
+              "round": { "type": "string" },
+              "amount": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }'
+```
+
+Prefer Deep when you need more than two structured items or each item must satisfy several requirements. Standard search types use the same synthesis path, but they do not perform the same iterative research before synthesis.
+
+## Output schema limits
+
+`outputSchema` is validated before the search runs. A request that breaks any of these rules is rejected with a `400` error.
+
+| Limit | Rule |
+| - | - |
+| Properties | At most **10 properties in total**, counted across every level of the schema. Properties inside nested objects and inside array `items` all count toward the 10. |
+| Nesting | At most **2 levels** of nested objects below the root. `companies` → `items` → `name` is fine; an object inside that item object is not. |
+| Arrays | Every `type: "array"` field must define `items`. |
+
+The funding example above uses 4 of the 10 properties: `companies`, plus `name`, `round`, and `amount` inside its items. A schema with 3 top-level fields and a nested object holding 8 more uses 11 and fails with `output_schema exceeds maximum of 10 properties`.
+
+If you need more than 10 fields, split the work into several Deep requests with focused schemas, or use [Exa Agent](https://exa.ai/docs/agent/quickstart.md) for wide enrichment tables.
+
+## Read the grounded response
+
+Structured responses separate generated values from their evidence:
+
+```json theme={null}
+{
+  "results": [
+    {
+      "title": "Acme AI raises $30M Series B",
+      "url": "https://acme.example/news/series-b"
+    }
+  ],
+  "output": {
+    "content": {
+      "companies": [
+        {
+          "name": "Acme AI",
+          "round": "Series B",
+          "amount": "$30M"
+        }
+      ]
+    },
+    "grounding": [
+      {
+        "field": "companies[0].amount",
+        "citations": [
+          {
+            "title": "Acme AI raises $30M Series B",
+            "url": "https://acme.example/news/series-b"
+          }
+        ],
+        "confidence": "high"
+      }
+    ]
+  }
+}
+```
+
+Use `output.content` as the generated result and `output.grounding` to show or verify the sources supporting each field. Do not add citation or confidence fields to your own schema; Exa returns them automatically.
+
+`numResults` controls how many selected pages are returned in `results`. It does not set the number of searches Deep may perform.
+
+## Stream the synthesis
+
+Set `stream: true` with `outputSchema` to receive the synthesized output over server-sent events:
+
+```python Python theme={null}
+import os
+import requests
+
+response = requests.post(
+    "https://api.exa.ai/search",
+    headers={"Authorization": f"Bearer {os.environ['EXA_API_KEY']}"},
+    json={
+        "query": "Explain the competing technical approaches to long-context retrieval",
+        "type": "deep",
+        "stream": True,
+        "outputSchema": {
+            "type": "text",
+            "description": "A grounded comparison organized by approach",
+        },
+    },
+    stream=True,
+)
+response.raise_for_status()
+
+for line in response.iter_lines(decode_unicode=True):
+    if line:
+        print(line)
+```
+
+```javascript JavaScript theme={null}
+const response = await fetch("https://api.exa.ai/search", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${process.env.EXA_API_KEY}`
+  },
+  body: JSON.stringify({
+    query: "Explain the competing technical approaches to long-context retrieval",
+    type: "deep",
+    stream: true,
+    outputSchema: {
+      type: "text",
+      description: "A grounded comparison organized by approach"
+    }
+  })
+});
+
+if (!response.ok || !response.body) {
+  throw new Error(`Search failed: ${response.status}`);
+}
+
+const decoder = new TextDecoder();
+for await (const chunk of response.body) {
+  process.stdout.write(decoder.decode(chunk, { stream: true }));
+}
+```
+
+```bash cURL theme={null}
+curl -N -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Explain the competing technical approaches to long-context retrieval",
+    "type": "deep",
+    "stream": true,
+    "outputSchema": {
+      "type": "text",
+      "description": "A grounded comparison organized by approach"
+    }
+  }'
+```
+
+Consume the typed events until `done`. The final event contains the completed output and search time, with cost information when available.
+
+## When to stay with standard Search
+
+Deep is unnecessary when one retrieval pass can satisfy the request:
+
+* You need relevant pages, not a researched conclusion.
+* The query already identifies a specific source or narrow topic.
+* Your application performs its own reasoning and only needs retrieval.
+* The request is on an interactive, autocomplete, or voice path.
+
+Use `auto` for the default quality and speed balance, or `lite` when cost or latency matters most.
+
+> [card] [Search API guide](https://exa.ai/docs/search/quickstart.md)
+>
+> Build requests, choose result content, and apply filters.
+
+> [card] [Search best practices](https://exa.ai/docs/search/best-practices.md)
+>
+> Improve quality, context, latency, and agent integrations.
+
+> [card] [Search API reference](https://exa.ai/docs/reference/search.md)
+>
+> See every request parameter and response field.
+
+> [card] [Pricing](https://exa.ai/docs/admin/pricing.md#deep-search)
+>
+> Review current Deep Search costs and latency.
+
+
+> ## Documentation Index
+> Fetch the complete documentation index at: https://exa.ai/docs/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+> ## Agent Instructions
+> The Exa API is served at https://api.exa.ai. Authenticate with `Authorization: Bearer $EXA_API_KEY` (or `x-api-key: $EXA_API_KEY`); create keys at https://dashboard.exa.ai/api-keys?utm_source=docs&utm_medium=docs&utm_campaign=markdown_instructions. Every way an agent can get access to Exa is described at https://exa.ai/auth.md.
+> Prefer the official SDKs, `exa-py` (`pip install exa-py`) and `exa-js` (`npm install exa-js`); both read `EXA_API_KEY` from the environment.
+> Tool-using agents can call Exa without writing code through the hosted MCP server at https://mcp.exa.ai/mcp, or install the Exa agent skill with `npx skills add exa-labs/agent-skills` (skill file: https://exa.ai/docs/skill.md).
+> The OpenAPI specs at https://exa.ai/docs/exa-spec.yaml and https://exa.ai/docs/team-management-spec.yaml are the source of truth for request and response schemas.
+
+# Deep Search
+
+> Use iterative search, reasoning, and grounded synthesis for complex research tasks.
+
+Deep Search is the research mode of the Search API. It uses the same `/search` endpoint, but the retrieval process can issue multiple searches, inspect the evidence, refine its approach, and synthesize a grounded result.
+
+Use standard Search when you need ranked pages for a well-formed query. Use Deep when finding the answer requires research.
+
+## How Deep Search works
+
+Deep Search adds a research loop before the final response:
+
+**1. Plan the search**
+
+Exa starts with your `query` and may expand it into searches that cover different parts of the
+request. You can supply starting variations with `additionalQueries`.
+
+**2. Search and inspect**
+
+Deep searches for evidence, compares the findings with the request, and determines what is
+supported or still missing.
+
+**3. Refine**
+
+When the evidence is incomplete or contradictory, Deep can issue a more targeted search instead
+of returning the first plausible pages.
+
+**4. Select and synthesize**
+
+Deep selects the useful results and then uses the same synthesis path as other search types.
+When you provide `outputSchema`, the response includes structured `output.content` and
+field-level citations in `output.grounding`.
+
+This process is especially useful for lists and structured outputs. Each requested item may require a different search, and Deep can gather and check those results before producing the final structure.
+
+## Choose a Deep mode
+
+| Type | Use it when |
+| - | - |
+| `deep-lite` | You need lightweight query expansion and synthesis |
+| `deep` | The task needs iterative search, evidence gathering, or multiple structured items |
+
+Start with `deep` for research workflows. Move to `deep-lite` when the task is simpler and latency matters.
+
+`deep-reasoning` is a [legacy search type](https://exa.ai/docs/search/quickstart.md#legacy-search-types).
+
+> [!TIP]
+>
+> For long-running research, list building and multi-hop enrichment, use
+> [Exa Agent](https://exa.ai/docs/agent/quickstart.md). Agent has more compute per run and returns grounded, structured
+> results.
+
+See [Pricing](https://exa.ai/docs/admin/pricing.md#deep-search) for current cost and latency guidance.
+
+## Make a Deep request
+
+Set `type` on a normal Search API request:
+
+```python Python theme={null}
+from exa_py import Exa
+
+exa = Exa()
+
+result = exa.search(
+    "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+    type="deep",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+import Exa from "exa-js";
+
+const exa = new Exa();
+
+const result = await exa.search(
+  "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+  {
+    type: "deep",
+    contents: { highlights: true }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Compare how major database vendors support vector, keyword, and hybrid retrieval",
+    "type": "deep",
+    "contents": { "highlights": true }
+  }'
+```
+
+Deep returns the selected search results under `results`. Add `outputSchema` when you also want a synthesized answer or structured dataset.
+
+## Provide starting queries
+
+Deep normally decides which searches to run. Use `additionalQueries` when you already know distinct terminology, perspectives, or subproblems that the research should cover:
+
+```python Python theme={null}
+result = exa.search(
+    "Compare current approaches to inference-time scaling",
+    additional_queries=[
+        "inference-time compute scaling benchmark",
+        "test-time reasoning methods survey",
+        "adaptive compute language models",
+    ],
+    type="deep",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Compare current approaches to inference-time scaling",
+  {
+    additionalQueries: [
+      "inference-time compute scaling benchmark",
+      "test-time reasoning methods survey",
+      "adaptive compute language models"
+    ],
+    type: "deep",
+    contents: { highlights: true }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Compare current approaches to inference-time scaling",
+    "additionalQueries": [
+      "inference-time compute scaling benchmark",
+      "test-time reasoning methods survey",
+      "adaptive compute language models"
+    ],
+    "type": "deep",
+    "contents": { "highlights": true }
+  }'
+```
+
+The main `query` is always included. You can provide up to 10 additional queries, and the list is available only to Deep search types.
+
+Do not provide minor rephrasings just to increase search volume. Add queries when each one contributes a meaningfully different search direction.
+
+## Guide behavior and output separately
+
+`systemPrompt` and `outputSchema` affect different parts of the request:
+
+* `systemPrompt` guides source preferences, novelty, deduplication, and Deep's research behavior.
+* `outputSchema` defines the final shape and triggers synthesis.
+
+The query should describe what to research. The system prompt should describe how to conduct and present that research.
+
+```python Python theme={null}
+result = exa.search(
+    "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+    type="deep",
+    system_prompt="Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    output_schema={
+        "type": "object",
+        "required": ["companies"],
+        "properties": {
+            "companies": {
+                "type": "array",
+                "maxItems": 8,
+                "items": {
+                    "type": "object",
+                    "required": ["name", "round", "amount"],
+                    "properties": {
+                        "name": {"type": "string"},
+                        "round": {"type": "string"},
+                        "amount": {"type": "string"},
+                    },
+                },
+            }
+        },
+    },
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+  {
+    type: "deep",
+    systemPrompt:
+      "Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    outputSchema: {
+      type: "object",
+      required: ["companies"],
+      properties: {
+        companies: {
+          type: "array",
+          maxItems: 8,
+          items: {
+            type: "object",
+            required: ["name", "round", "amount"],
+            properties: {
+              name: { type: "string" },
+              round: { type: "string" },
+              amount: { type: "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Find AI infrastructure companies that announced Series A or B funding in the last six months",
+    "type": "deep",
+    "systemPrompt": "Prefer company announcements and investor portfolio pages. Exclude duplicate rounds.",
+    "outputSchema": {
+      "type": "object",
+      "required": ["companies"],
+      "properties": {
+        "companies": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": ["name", "round", "amount"],
+            "properties": {
+              "name": { "type": "string" },
+              "round": { "type": "string" },
+              "amount": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }'
+```
+
+Prefer Deep when you need more than two structured items or each item must satisfy several requirements. Standard search types use the same synthesis path, but they do not perform the same iterative research before synthesis.
+
+## Output schema limits
+
+`outputSchema` is validated before the search runs. A request that breaks any of these rules is rejected with a `400` error.
+
+| Limit | Rule |
+| - | - |
+| Properties | At most **10 properties in total**, counted across every level of the schema. Properties inside nested objects and inside array `items` all count toward the 10. |
+| Nesting | At most **2 levels** of nested objects below the root. `companies` → `items` → `name` is fine; an object inside that item object is not. |
+| Arrays | Every `type: "array"` field must define `items`. |
+
+The funding example above uses 4 of the 10 properties: `companies`, plus `name`, `round`, and `amount` inside its items. A schema with 3 top-level fields and a nested object holding 8 more uses 11 and fails with `output_schema exceeds maximum of 10 properties`.
+
+If you need more than 10 fields, split the work into several Deep requests with focused schemas, or use [Exa Agent](https://exa.ai/docs/agent/quickstart.md) for wide enrichment tables.
+
+## Read the grounded response
+
+Structured responses separate generated values from their evidence:
+
+```json theme={null}
+{
+  "results": [
+    {
+      "title": "Acme AI raises $30M Series B",
+      "url": "https://acme.example/news/series-b"
+    }
+  ],
+  "output": {
+    "content": {
+      "companies": [
+        {
+          "name": "Acme AI",
+          "round": "Series B",
+          "amount": "$30M"
+        }
+      ]
+    },
+    "grounding": [
+      {
+        "field": "companies[0].amount",
+        "citations": [
+          {
+            "title": "Acme AI raises $30M Series B",
+            "url": "https://acme.example/news/series-b"
+          }
+        ],
+        "confidence": "high"
+      }
+    ]
+  }
+}
+```
+
+Use `output.content` as the generated result and `output.grounding` to show or verify the sources supporting each field. Do not add citation or confidence fields to your own schema; Exa returns them automatically.
+
+`numResults` controls how many selected pages are returned in `results`. It does not set the number of searches Deep may perform.
+
+## Stream the synthesis
+
+Set `stream: true` with `outputSchema` to receive the synthesized output over server-sent events:
+
+```python Python theme={null}
+import os
+import requests
+
+response = requests.post(
+    "https://api.exa.ai/search",
+    headers={"Authorization": f"Bearer {os.environ['EXA_API_KEY']}"},
+    json={
+        "query": "Explain the competing technical approaches to long-context retrieval",
+        "type": "deep",
+        "stream": True,
+        "outputSchema": {
+            "type": "text",
+            "description": "A grounded comparison organized by approach",
+        },
+    },
+    stream=True,
+)
+response.raise_for_status()
+
+for line in response.iter_lines(decode_unicode=True):
+    if line:
+        print(line)
+```
+
+```javascript JavaScript theme={null}
+const response = await fetch("https://api.exa.ai/search", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${process.env.EXA_API_KEY}`
+  },
+  body: JSON.stringify({
+    query: "Explain the competing technical approaches to long-context retrieval",
+    type: "deep",
+    stream: true,
+    outputSchema: {
+      type: "text",
+      description: "A grounded comparison organized by approach"
+    }
+  })
+});
+
+if (!response.ok || !response.body) {
+  throw new Error(`Search failed: ${response.status}`);
+}
+
+const decoder = new TextDecoder();
+for await (const chunk of response.body) {
+  process.stdout.write(decoder.decode(chunk, { stream: true }));
+}
+```
+
+```bash cURL theme={null}
+curl -N -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Explain the competing technical approaches to long-context retrieval",
+    "type": "deep",
+    "stream": true,
+    "outputSchema": {
+      "type": "text",
+      "description": "A grounded comparison organized by approach"
+    }
+  }'
+```
+
+Consume the typed events until `done`. The final event contains the completed output and search time, with cost information when available.
+
+## When to stay with standard Search
+
+Deep is unnecessary when one retrieval pass can satisfy the request:
+
+* You need relevant pages, not a researched conclusion.
+* The query already identifies a specific source or narrow topic.
+* Your application performs its own reasoning and only needs retrieval.
+* The request is on an interactive, autocomplete, or voice path.
+
+Use `auto` for the default quality and speed balance, or `lite` when cost or latency matters most.
+
+> [card] [Search API guide](https://exa.ai/docs/search/quickstart.md)
+>
+> Build requests, choose result content, and apply filters.
+
+> [card] [Search best practices](https://exa.ai/docs/search/best-practices.md)
+>
+> Improve quality, context, latency, and agent integrations.
+
+> [card] [Search API reference](https://exa.ai/docs/reference/search.md)
+>
+> See every request parameter and response field.
+
+> [card] [Pricing](https://exa.ai/docs/admin/pricing.md#deep-search)
+>
+> Review current Deep Search costs and latency.
+
+
+> ## Documentation Index
+> Fetch the complete documentation index at: https://exa.ai/docs/llms.txt
+> Use this file to discover all available pages before exploring further.
+
+> ## Agent Instructions
+> The Exa API is served at https://api.exa.ai. Authenticate with `Authorization: Bearer $EXA_API_KEY` (or `x-api-key: $EXA_API_KEY`); create keys at https://dashboard.exa.ai/api-keys?utm_source=docs&utm_medium=docs&utm_campaign=markdown_instructions. Every way an agent can get access to Exa is described at https://exa.ai/auth.md.
+> Prefer the official SDKs, `exa-py` (`pip install exa-py`) and `exa-js` (`npm install exa-js`); both read `EXA_API_KEY` from the environment.
+> Tool-using agents can call Exa without writing code through the hosted MCP server at https://mcp.exa.ai/mcp, or install the Exa agent skill with `npx skills add exa-labs/agent-skills` (skill file: https://exa.ai/docs/skill.md).
+> The OpenAPI specs at https://exa.ai/docs/exa-spec.yaml and https://exa.ai/docs/team-management-spec.yaml are the source of truth for request and response schemas.
+
+# Search Best Practices
+
+> Tune retrieval quality, latency, context, and synthesis for production Search API integrations.
+
+This guide assumes you already have a working [Search API request](https://exa.ai/docs/search/quickstart.md). It covers how to improve that request following Exa's recommended best practices.
+
+## Start with the smallest useful request
+
+The best baseline is a natural-language query with `highlights: true`. Exa sizes each result's excerpts to its relevance, so there is no character budget to tune:
+
+```python Python theme={null}
+result = exa.search(
+    "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search(
+  "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+  { contents: { highlights: true } }
+);
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Recent technical articles comparing hybrid and semantic retrieval for RAG systems",
+    "contents": { "highlights": true }
+  }'
+```
+
+This gives you ranked pages and token-efficient context per page, relevant to the query.
+
+Add additional parameters only as needed:
+
+| Parameter | Add it when |
+| - | - |
+| `type` | Adjusting to meet a latency budget or depth requirement |
+| `numResults` | Fewer pages for a smaller context window, or more for broader recall |
+| `objective` | An agent is searching as one step of a larger task; pass the goal that step serves |
+| `outputSchema` | Synthesizing results or structuring them into JSON |
+| `maxAgeHours` | Cached page content may be too old |
+| `highlights.maxCharacters` | Your application requires a fixed excerpt limit per page |
+| Domain or date filters | Results outside the constraint would be unusable |
+
+## Search vs. Deep Search
+
+Standard search retrieves and ranks pages for a query. Deep Search runs a research process that can
+search iteratively, inspect what it found, refine the search, and synthesize a grounded result.
+
+| Need | Start with |
+| - | - |
+| Ranked pages for a well-formed query | `auto`, or `lite` when cost or latency matters most |
+| Difficult searches, synthesis across many results, or structured outputs that cannot be filled with a single search (3+ fields) | `deep` |
+| Long-running research, list building, or multi-hop enrichment | [Exa Agent](https://exa.ai/docs/agent/quickstart.md) |
+
+Deep modes are recommended by default when using `outputSchema`. Read the [Deep Search guide](https://exa.ai/docs/search/deep-search.md) for full instructions and examples.
+
+## Improve retrieval quality
+
+When results need improvement, change one part of the request at a time.
+
+**1. Clarify the query**
+
+Describe the pages you want, not a bag of keywords. Include the subject and any source type,
+time period, or other detail that changes what a relevant result looks like.
+
+```text theme={null}
+Benchmark papers evaluating long-context retrieval methods on legal documents
+```
+
+**2. Read the response in layers**
+
+Look at the titles, URLs, publication dates, and highlights before changing the request.
+
+```json theme={null}
+{
+  "results": [
+    {
+      "title": "Long-Context Retrieval Methods on Legal Documents",
+      "url": "https://arxiv.org/abs/2608.00000",
+      "publishedDate": "2026-08-26T00:00:00.000Z",
+      "highlights": [
+        "We compare long-context retrieval methods across legal document benchmarks..."
+      ]
+    }
+  ]
+}
+```
+
+The title and URL show the kind of source Exa retrieved, `publishedDate` shows
+its recency, and the highlight shows the evidence that matched the query. Refine the query to
+retrieve different pages, add date filters to narrow the time period, or fetch full text when
+you need more context from a useful result.
+
+**3. Add only hard constraints**
+
+Use `includeDomains`, `excludeDomains`, and publication-date filters only when a result that
+violates the constraint cannot be used. Put retrieval preferences in the query and, when
+synthesizing, put response instructions in `systemPrompt`.
+
+**4. Change the search mode last**
+
+Use a faster mode for a latency requirement or a deep mode when the retrieval process itself
+needs iteration and reasoning. A different mode cannot repair an underspecified query.
+
+### Ask for primary sources
+
+For a research question that a primary or official source should settle, such as a regulator's rule, a company's filing, a clinical guideline or an agency's statistics, start the query with this sentence on `auto` and `lite`:
+
+```text theme={null}
+Prefer a specific primary or official answer page. Reporting requirements for crypto-asset service providers under MiCA
+```
+
+Add it only to those questions. On lookups of a specific page, local, product or how-to questions and quick facts, it replaces the page that answers with a generic official one, so send those queries unchanged. When one search function serves both kinds of question, decide per query. Phrase the preference positively. Wording such as "avoid content farms" retrieves the pages it names.
+
+When a model writes the queries, put this rule in its system prompt. See [Ask for primary sources](https://exa.ai/docs/integrations/tool-calling/openai.md#ask-for-primary-sources) in the tool-calling guides.
+
+### Pass the objective from agents
+
+`objective` is the broader goal behind a search: the task the search is one step of. The query says what to retrieve; the objective says what that task needs from the results, such as which documents should rank first, which to exclude, and which facts or figures to pull. It is most useful when a model picks the `query` as part of a larger task.
+
+```python Python theme={null}
+result = exa.search(
+    "H100 hourly pricing on major cloud providers",
+    objective="Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("H100 hourly pricing on major cloud providers", {
+  objective:
+    "Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+  contents: { highlights: true },
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "H100 hourly pricing on major cloud providers",
+    "objective": "Compare H100 cloud pricing across providers for a cost report; prefer official pricing pages over blog posts and pull the on-demand hourly rate from each.",
+    "contents": { "highlights": true }
+  }'
+```
+
+When you expose Search to a model as a tool, add `objective` as a required string parameter with a description that tells the model what the search turn is trying to achieve. We recommend the wording below verbatim, which is what the [Exa MCP server](https://exa.ai/docs/get-started/exa-mcp.md) uses:
+
+```text theme={null}
+Goal for this search turn; say which documents should rank first, which should be excluded, and what specific facts or figures to pull from them.
+```
+
+> [!TIP]
+>
+> The exa-py and exa-js `web_search` [tool-calling helpers](https://exa.ai/docs/integrations/tool-calling/openai.md) do this automatically.
+>
+> If you define the tool manually, use the schema above.
+
+Keep a small set of representative queries while tuning. Compare result relevance and downstream task success across the set instead of optimizing for one example. Record `requestId`, `searchTime`, and `costDollars` so regressions are reproducible.
+
+## Budget latency and context
+
+Each control spends a different resource:
+
+| Control | What it adds |
+| - | - |
+| More results | More pages, response data, and downstream context |
+| Full text | Broader page context and a larger payload |
+| `summary` | One additional language model call per result |
+| `outputSchema` | Synthesis across the retrieved results |
+| `contents.maxAgeHours: 0` | A fresh page fetch instead of cached content |
+| Deep search types | Iterative search, synthesis, and reasoning |
+
+`lite` serves cached content only and rejects `contents.maxAgeHours` with any value, including `-1`. For a real-time path where cached content is acceptable, use `lite` with highlights and no freshness options:
+
+```python Python theme={null}
+result = exa.search(
+    "Recent product updates from major AI labs",
+    type="lite",
+    contents={"highlights": True},
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("Recent product updates from major AI labs", {
+  type: "lite",
+  contents: {
+    highlights: true
+  }
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "Recent product updates from major AI labs",
+    "type": "lite",
+    "contents": {
+      "highlights": true
+    }
+  }'
+```
+
+Do not use this recipe when page freshness is part of correctness. Start from `auto` and default freshness unless the product has a measured latency target.
+
+To let Exa allocate one context budget across the whole result set — more from strong sources, less from redundant ones — see the [Dynamic Highlights research preview](https://exa.ai/docs/search/highlights.md#dynamic-highlights).
+
+## Tips for common use cases
+
+| If you need | Use | Avoid |
+| - | - | - |
+| Newer publications | Put the time window in the query or use publication-date filters | `maxAgeHours` |
+| Fresh content from pages that change | `contents.maxAgeHours` | Publication-date filters |
+| A preferred kind of source | Query phrasing; `systemPrompt` when synthesizing | A hard domain allowlist |
+| The task an agent's search serves | `objective` | Pasting the whole task description into `query` |
+| Results only from approved sources | `includeDomains` | Repeating `site:` in the query |
+| A small structured output | `outputSchema` with standard Search | Choosing Deep only because the output is JSON |
+| A multi-item researched output | `deep` with `outputSchema`, or [Exa Agent](https://exa.ai/docs/agent/quickstart.md) | Expecting one retrieval pass to gather every item |
+| More context from a few pages | Search with highlights, then call Contents | Full text for every result |
+| Lower latency | Measure `lite` with compact content | Adding freshness or synthesis controls by default |
+
+## Find exact mentions
+
+Put the phrase in straight double quotes to favor results that contain it. Quotes don't guarantee a match, so request page text and verify it before recording a mention.
+
+Send this body to `POST /search`:
+
+```json theme={null}
+{
+  "query": "Apple Mac announcements \"Apple Intelligence\"",
+  "numResults": 5,
+  "contents": { "text": true }
+}
+```
+
+Filter the response's `results` by `text`, ignoring case and differences in whitespace:
+
+```javascript theme={null}
+const mentions = results.filter(({ text }) =>
+  text?.toLowerCase().replace(/\s+/g, " ").includes("apple intelligence")
+);
+```
+
+To exclude a phrase, discard results whose returned text contains it. Missing or truncated text does not show that a page lacks the phrase. Search may not return every page that contains the phrase.
+
+## Attribute requests to your end users
+
+When your application calls Exa on behalf of its own users, set `userIdentifier` to an identifier for the user each request is for. Exa records it with the request so usage, and any abuse, can be attributed to one end user instead of your whole team.
+
+* Send an opaque value your platform generates, such as a UUID or a hash of your internal user ID. Never send an email address, phone number, username, or name.
+* Use 1 to 64 characters: letters, digits, `_`, and `-`. Any other string returns a `400` error; `null` is the same as omitting the field.
+* It is telemetry only. It does not change results or caching, is not returned in the response, and does not authenticate the user.
+* Exa keeps it even when your team has [Zero Data Retention](https://exa.ai/docs/admin/security/zero-data-retention.md) enabled, which is why it must not contain personal information.
+
+```python Python theme={null}
+result = exa.search(
+    "hottest AI startups",
+    contents={"highlights": True},
+    user_identifier="7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37",
+)
+```
+
+```javascript JavaScript theme={null}
+const result = await exa.search("hottest AI startups", {
+  contents: { highlights: true },
+  userIdentifier: "7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37"
+});
+```
+
+```bash cURL theme={null}
+curl -s -X POST "https://api.exa.ai/search" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $EXA_API_KEY" \
+  -d '{
+    "query": "hottest AI startups",
+    "contents": { "highlights": true },
+    "userIdentifier": "7f3a9c52-1d4e-4b8a-9e60-2c5d8a1f0b37"
+  }'
+```
+
+`/contents`, `/answer`, and `/agent/runs` take the same top-level field. In the SDKs it is `user_identifier` (Python) or `userIdentifier` (JavaScript) on `search`, `get_contents` / `getContents`, `answer`, `stream_answer` / `streamAnswer`, and `agent.runs.create`. An Agent run attributes the searches it makes to the same user, and a follow-up run (`previousRunId`) that sends no `userIdentifier` keeps the one from the run it continues.
+
+## Common mistakes
+
+Requests copied from older examples often include parameters that are removed, deprecated, or belong somewhere else in the request. The [API reference](https://exa.ai/docs/reference/search.md) is the source of truth for the current schema.
+
+| Instead of | Use |
+| - | - |
+| `useAutoprompt` | [Ignored](https://exa.ai/docs/reference/deprecations.md#use-autoprompt). Remove it. |
+| `includeUrls`, `excludeUrls` | `includeDomains`, `excludeDomains`. Each entry can be a hostname, a hostname with a path prefix, or a wildcard subdomain. |
+| Top-level `text`, `highlights`, or `summary` | The same fields nested under `contents` (for example, `contents: { highlights: true }`). |
+| `numSentences`, `highlightsPerUrl` | `numSentences` is [deprecated](https://exa.ai/docs/reference/deprecations.md#legacy-highlight-options), and `highlightsPerUrl` is ignored. Use `contents.highlights: true` or set `highlights.maxCharacters` for an excerpt limit. |
+| `livecrawl: "always"` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#livecrawl). Use `contents.maxAgeHours: 0`. Do not send both fields. |
+| `contents.crawledBeforeDate` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#snapshot-alias). Use `contents.snapshotAsOf`. |
+| `contents.context` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#combined-context). Request `contents.highlights` or `contents.text` and assemble the context from `results[]`. |
+| `includeText`, `excludeText` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#text-filters). [Find exact mentions](https://exa.ai/docs/search/best-practices.md#find-exact-mentions) by checking the returned text. |
+| `POST /context` with `tokensNum` | [Deprecated](https://exa.ai/docs/reference/deprecations.md#context). [Use Search with highlights](https://exa.ai/docs/search/data/code.md#migrating-from-the-context-endpoint) and enforce the total token budget in your application. |
+| `POST /findSimilar` | `POST /search` with a query that describes the source page. [`/findSimilar`](https://exa.ai/docs/reference/deprecations#findsimilar) is deprecated. |
+| `startCrawlDate`, `endCrawlDate` | [Ignored](https://exa.ai/docs/reference/deprecations.md#crawl-date-filters). Remove them. To filter by publication date, use `startPublishedDate` or `endPublishedDate`. |
+
+A few behaviors that are easy to miss:
+
+* The Python SDK uses snake\_case for every key, including nested ones: `contents={"highlights": True, "max_age_hours": 24}`.
+* `stream: true` returns server-sent events only when `outputSchema` is set. Without a schema, the response is the normal JSON body.
+* `highlights`, `text`, and `summary` can be combined in one request, but each view is billed separately. Request one view unless the task needs both.
+
+## Warnings and notices
+
+Pass the `notices` in a `/search` response to your model with the results, and log the `warnings`. A notice describes how the results were produced and is written for the model that reads them. A warning describes the request, such as a field that has no effect, and is written for the developer who maintains the code that builds the request. Never pass a warning to a model.
+
+The Python and JavaScript SDKs log warnings for you, and their web search tools pass notices to the model with the results. [SDK warnings](https://exa.ai/docs/sdks/quickstart.md#warnings) shows how to silence warnings or send them to your own logger.
+
+Neither array changes the status code, and each array is omitted when it is empty. With `stream: true`, `warnings` and `notices` arrive on the event with `type: "results"`.
+
+Each warning and notice has a machine-readable `code`, a `path` that points to the request field as a JSON Pointer, and a `message` that is complete on its own. Codes are an open set. Handle a code you do not recognize by its `message` instead of failing. To keep a notice from your model, drop it by `code`, or forward only the codes your application handles. The [API reference](https://exa.ai/docs/reference/search.md) describes every field, including the optional `details` object on a notice.
+
+### Warning codes
+
+| Code | Meaning |
+| - | - |
+| `IGNORED_FIELD` | The field at `path` has no effect on the search. The request set a field that the API accepts and ignores, such as `startCrawlDate`, or sent a `contents` option such as `text` at the top level instead of under `contents`. Each ignored field gets its own warning, whose `message` says what to remove or what to send instead. |
+
+```json theme={null}
+{
+  "requestId": "ed09886aba86775df99b0b5cbc9d4bff",
+  "results": [
+    { "title": "Rust Release Notes", "url": "https://doc.rust-lang.org/releases.html" }
+  ],
+  "warnings": [
+    {
+      "code": "IGNORED_FIELD",
+      "path": "/startCrawlDate",
+      "message": "startCrawlDate is no longer supported and is ignored. Remove it from the request."
+    }
+  ]
+}
+```
+
+### Notice codes
+
+| Code | Meaning |
+| - | - |
+| `RESTRICTIONS_RELAXED` | No results matched the `site:` operators or quoted phrases in the query, so the results come from a search with those operators removed. Filters in the request body, such as `includeDomains`, still apply. `path` is `/query`, and `details.relaxed` lists the removed operators. |
+
+```json theme={null}
+{
+  "requestId": "b3f5a7c1d2e94f6a8b0c1d2e3f4a5b6c",
+  "results": [
+    { "title": "Statistics About Diabetes", "url": "https://diabetes.org/about-diabetes/statistics/about-diabetes" }
+  ],
+  "notices": [
+    {
+      "code": "RESTRICTIONS_RELAXED",
+      "path": "/query",
+      "message": "No results matched the site restriction site:usa.diabetes.org in the query; these results come from a search with that restriction removed.",
+      "details": {
+        "relaxed": [{ "kind": "site", "operator": "site:usa.diabetes.org" }]
+      }
+    }
+  ]
+}
+```
+
+## When to use another endpoint
+
+Use a different Exa endpoint when the task changes shape:
+
+| Task | Use |
+| - | - |
+| Long-running research, list building, or enrichment | [Exa Agent](https://exa.ai/docs/agent/quickstart.md) |
+| The URLs are already known | [Contents](https://exa.ai/docs/contents/quickstart.md) |
+| Run a search on a schedule | [Monitors](https://exa.ai/docs/monitors/quickstart.md) |
+
+Do not use `category` to narrow a search. It is a legacy parameter. Describe the kind of page you want in the query, such as "10-K filings" or "peer-reviewed papers", and use [Exa Agent](https://exa.ai/docs/agent/quickstart.md) to find and verify companies or people that match your criteria.
+
+## Next steps
+
+> [card] [Search API reference](https://exa.ai/docs/reference/search.md)
+>
+> Every request parameter and response field.
+
+> [card] [Search quickstart](https://exa.ai/docs/search/quickstart.md)
+>
+> Core request shapes, filters, output, and freshness.
+
+> [card] [Contents API](https://exa.ai/docs/contents/quickstart.md)
+>
+> Extract highlights or full text from pages you already know.
+
+> [card] [Exa Agent](https://exa.ai/docs/agent/quickstart.md)
+>
+> Long-running research, list building, and enrichment.
