@@ -156,12 +156,12 @@ function renderError(message, isConnectionError = false) {
 
     if (isConn) {
         els.errorState.innerHTML = `
-            <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 6px;">⚠️ Halaman Belum Terhubung</div>
-            <div style="margin-bottom: 12px; line-height: 1.4; font-size: 0.85rem; color: #475569;">
-                Harap refresh (F5) halaman Shopee atau marketplace Anda, lalu coba lagi.
+            <div style="font-weight: 600; font-size: 0.92rem; margin-bottom: 4px;">Halaman Belum Terhubung</div>
+            <div style="margin-bottom: 10px; line-height: 1.45; font-size: 0.80rem; color: #52524C;">
+                Muat ulang (F5) halaman marketplace Anda, lalu jalankan analisis lagi.
             </div>
-            <button id="refreshTabBtn" class="btn btn-action" type="button" style="padding: 6px 12px; font-size: 0.8rem; border-radius: 6px; cursor: pointer;">
-                🔄 Refresh Halaman & Analisis
+            <button id="refreshTabBtn" class="btn btn-primary btn-sm" type="button">
+                Muat Ulang &amp; Analisis
             </button>
         `;
         const btn = document.getElementById('refreshTabBtn');
@@ -184,8 +184,8 @@ function renderError(message, isConnectionError = false) {
         }
     } else {
         els.errorState.innerHTML = `
-            <div style="font-weight: 800; font-size: 0.95rem; margin-bottom: 4px;">⚠️ Perhatian</div>
-            <div>${message}</div>
+            <div style="font-weight: 600; font-size: 0.92rem; margin-bottom: 4px;">Analisis Tidak Dapat Dilanjutkan</div>
+            <div style="font-size: 0.80rem; color: #52524C;">${message}</div>
         `;
     }
 }
@@ -308,18 +308,18 @@ function formatPrice(price, currency = 'IDR') {
 function getMarketplaceBadge(marketplace) {
     const m = (marketplace || '').toLowerCase();
     if (m.includes('tokopedia')) {
-        return { cls: 'badge-tokopedia', label: '🟢 Tokopedia' };
+        return { cls: 'badge-tokopedia', label: 'Tokopedia' };
     }
     if (m.includes('shopee')) {
-        return { cls: 'badge-shopee', label: '🟠 Shopee' };
+        return { cls: 'badge-shopee', label: 'Shopee' };
     }
     if (m.includes('lazada')) {
-        return { cls: 'badge-lazada', label: '🔵 Lazada' };
+        return { cls: 'badge-lazada', label: 'Lazada' };
     }
     if (m.includes('blibli')) {
-        return { cls: 'badge-blibli', label: '🔷 Blibli' };
+        return { cls: 'badge-blibli', label: 'Blibli' };
     }
-    return { cls: 'badge-other', label: `🏪 ${marketplace || 'Marketplace'}` };
+    return { cls: 'badge-other', label: marketplace || 'Marketplace' };
 }
 
 // === API Keys ===
@@ -414,10 +414,16 @@ async function onTestApisClick() {
         }),
         probe('Gemini API', async () => {
             if (!geminiKey) return { ok: false, status: null, detail: 'Key kosong' };
-            const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+            let r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite', {
                 method: 'GET',
                 headers: { 'x-goog-api-key': geminiKey }
             });
+            if (r.status === 404) {
+                r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+                    method: 'GET',
+                    headers: { 'x-goog-api-key': geminiKey }
+                });
+            }
             return { ok: r.ok, status: r.status, detail: r.ok ? 'Aktif' : `HTTP ${r.status}` };
         })
     ]);
@@ -447,7 +453,7 @@ function renderOriginalProduct(product, marketplace = 'Shopee') {
 
     const heroTag = document.createElement('div');
     heroTag.className = 'hero-tag font-heading';
-    heroTag.innerHTML = `<span>🛒</span> Produk Asli di ${marketplace}`;
+    heroTag.textContent = `Produk Asli di ${marketplace}`;
     els.originalProduct.appendChild(heroTag);
 
     const body = document.createElement('div');
@@ -476,10 +482,10 @@ function renderOriginalProduct(product, marketplace = 'Shopee') {
     info.appendChild(priceEl);
 
     const metaParts = [];
-    if (product.rating) metaParts.push(`⭐ ${product.rating}`);
+    if (product.rating) metaParts.push(`Rating ${product.rating}`);
     if (product.reviewCount) metaParts.push(`${product.reviewCount} ulasan`);
     if (product.soldCount) metaParts.push(`${product.soldCount} terjual`);
-    if (product.seller?.name) metaParts.push(`🏬 ${product.seller.name}`);
+    if (product.seller?.name) metaParts.push(product.seller.name);
 
     if (metaParts.length > 0) {
         const metaEl = document.createElement('div');
@@ -845,13 +851,13 @@ function renderSimilarRecs(recs = []) {
 
         const badge = document.createElement('span');
         badge.className = 'badge-marketplace badge-shopee';
-        badge.textContent = '🟠 Shopee Native';
+        badge.textContent = 'Shopee Native';
         tagRow.appendChild(badge);
 
         if (rec.rating) {
             const rating = document.createElement('span');
             rating.className = 'similar-rating-tag';
-            rating.textContent = `⭐ ${rec.rating}`;
+            rating.textContent = `Rating ${rec.rating}`;
             tagRow.appendChild(rating);
         }
 
@@ -872,7 +878,7 @@ function renderSimilarRecs(recs = []) {
 
         const actionBtn = document.createElement('span');
         actionBtn.className = 'similar-card-btn';
-        actionBtn.innerHTML = 'Lihat ↗';
+        actionBtn.textContent = 'Lihat';
         bottom.appendChild(actionBtn);
 
         meta.appendChild(bottom);
@@ -886,11 +892,11 @@ function renderSimilarRecs(recs = []) {
  * Mendukung Playful Geometric Card & Fallback Deterministik saat AI Groq offline
  */
 const specMap = {
-    EXACT: { cls: 'green', text: 'Cocok ✅' },
-    UPGRADE: { cls: 'blue', text: 'Spec Naik ⬆️' },
-    DOWNGRADE: { cls: 'red', text: 'Spec Turun ⬇️' },
-    DIFFERENT: { cls: 'yellow', text: 'Spec Beda ⚠️' },
-    UNKNOWN: { cls: 'gray', text: 'Belum Dicek ❓' }
+    EXACT: { cls: 'green', text: 'Cocok' },
+    UPGRADE: { cls: 'neutral', text: 'Spec Naik' },
+    DOWNGRADE: { cls: 'red', text: 'Spec Turun' },
+    DIFFERENT: { cls: 'yellow', text: 'Spec Beda' },
+    UNKNOWN: { cls: 'gray', text: 'Belum Dicek' }
 };
 
 /**
@@ -1042,11 +1048,11 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                         <span class="deal-card-price">${formatPrice(priceNum)}</span>
                         ${savingsText ? `<span class="deal-card-savings">${savingsText}</span>` : ''}
                     </div>
-                    ${reason ? `<div class="deal-card-reason">💡 ${reason}</div>` : ''}
+                    ${reason ? `<div class="deal-card-reason">${reason}</div>` : ''}
                 </div>
             </div>
             <a href="${candidate.url || '#'}" target="_blank" rel="noopener noreferrer" class="deal-card-link-btn">
-                Buka di ${market.label.replace(/^[^\w\s]+/, '').trim() || 'Toko'} ↗
+                Buka di ${market.label || 'Toko'}
             </a>
         `;
         show(container);
@@ -1069,8 +1075,8 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
             cheap = [...validPriceItems].sort((a, b) => a.price - b.price)[0];
         }
 
-        renderDealCard(els.bestValueSection, 'best', '🏆 Best Value', best, best?.reason, best?.spec_status);
-        renderDealCard(els.cheapestSection, 'cheapest', '🏷️ Termurah', cheap, cheap?.reason, cheap?.spec_status);
+        renderDealCard(els.bestValueSection, 'best', 'Best Value', best, best?.reason, best?.spec_status);
+        renderDealCard(els.cheapestSection, 'cheapest', 'Termurah', cheap, cheap?.reason, cheap?.spec_status);
 
         // Render Alternatif Lainnya
         const enrichedOthers = (evaluation.others || []).map(o => enrichFromSearchResults(o, prioritizedResults));
@@ -1093,13 +1099,13 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
         const others = balanceByMarketplace(prioritizedOthers);
 
         if (others.length > 0 && els.otherResultsSection) {
-            const displayCount = Math.min(others.length, 10);
+            const displayCount = Math.min(others.length, MAX_DISPLAY_CANDIDATES);
             els.otherResultsSection.innerHTML = `
                 <div class="section-title-wrap" style="margin-bottom: 6px;">
-                    <h3 class="section-title font-heading">📋 Alternatif Lainnya (${displayCount})</h3>
+                    <h3 class="section-title font-heading">Alternatif Lainnya (${displayCount})</h3>
                 </div>
                 <div class="other-deals-list">
-                    ${others.slice(0, 10).map(o => {
+                    ${others.slice(0, MAX_DISPLAY_CANDIDATES).map(o => {
                         const m = getMarketplaceBadge(o.marketplace || (o.url ? new window.SearchClient().getMarketplace(o.url) : 'Marketplace'));
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
@@ -1113,22 +1119,22 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
 
                         return `
                             <div class="other-deal-item">
-                                <div style="display: flex; gap: 8px; align-items: flex-start;">
+                                <div style="display: flex; gap: 10px; align-items: flex-start;">
                                     ${imgOtherHtml}
                                     <div style="flex: 1; min-width: 0;">
                                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
                                             <div style="display: flex; align-items: center; gap: 6px;">
                                                 <span class="badge-marketplace ${m.cls}">${m.label}</span>
-                                                <span class="status-badge ${sInfo.cls}" style="font-size: 0.68rem; padding: 2px 6px;">${sInfo.text}</span>
+                                                <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                             </div>
                                             ${priceDisplay}
                                         </div>
-                                        <div class="other-deal-title" style="margin-top: 2px;">
+                                        <div class="other-deal-title" style="margin-top: 4px;">
                                             ${o.title}
                                         </div>
-                                        ${o.reason ? `<div class="other-deal-reason">💡 ${o.reason}</div>` : ''}
-                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" style="font-size: 0.75rem; color: #0284C7; font-weight: 700; text-decoration: underline; margin-top: 4px; display: inline-block;">
-                                            Kunjungi Toko ↗
+                                        ${o.reason ? `<div class="other-deal-reason">${o.reason}</div>` : ''}
+                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
+                                            Kunjungi Toko
                                         </a>
                                     </div>
                                 </div>
@@ -1153,9 +1159,9 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
             renderDealCard(
                 els.bestValueSection,
                 'best',
-                '🏆 Pilihan Teratas',
+                'Pilihan Teratas',
                 bestPick,
-                'Kandidat relevan teratas dari pencarian neural',
+                'Kandidat relevan teratas dari pencarian',
                 'EXACT'
             );
         } else {
@@ -1166,7 +1172,7 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
             renderDealCard(
                 els.cheapestSection,
                 'cheapest',
-                '🏷️ Harga Termurah',
+                'Harga Termurah',
                 cheapestPick,
                 'Kandidat dengan nominal harga terendah di marketplace',
                 'EXACT'
@@ -1177,13 +1183,13 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
 
         const remaining = balanceByMarketplace(prioritized.filter(c => c !== bestPick && c !== cheapestPick));
         if (remaining.length > 0 && els.otherResultsSection) {
-            const displayCount = Math.min(remaining.length, 10);
+            const displayCount = Math.min(remaining.length, MAX_DISPLAY_CANDIDATES);
             els.otherResultsSection.innerHTML = `
                 <div class="section-title-wrap" style="margin-bottom: 6px;">
-                    <h3 class="section-title font-heading">📋 Alternatif Lainnya (${displayCount})</h3>
+                    <h3 class="section-title font-heading">Alternatif Lainnya (${displayCount})</h3>
                 </div>
                 <div class="other-deals-list">
-                    ${remaining.slice(0, 10).map(o => {
+                    ${remaining.slice(0, MAX_DISPLAY_CANDIDATES).map(o => {
                         const m = getMarketplaceBadge(o.marketplace || (o.url ? new window.SearchClient().getMarketplace(o.url) : 'Marketplace'));
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
@@ -1197,21 +1203,21 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
 
                         return `
                             <div class="other-deal-item">
-                                <div style="display: flex; gap: 8px; align-items: flex-start;">
+                                <div style="display: flex; gap: 10px; align-items: flex-start;">
                                     ${imgOtherHtml}
                                     <div style="flex: 1; min-width: 0;">
                                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
                                             <div style="display: flex; align-items: center; gap: 6px;">
                                                 <span class="badge-marketplace ${m.cls}">${m.label}</span>
-                                                <span class="status-badge ${sInfo.cls}" style="font-size: 0.68rem; padding: 2px 6px;">${sInfo.text}</span>
+                                                <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                             </div>
                                             ${priceDisplay}
                                         </div>
-                                        <div class="other-deal-title" style="margin-top: 2px;">
+                                        <div class="other-deal-title" style="margin-top: 4px;">
                                             ${o.title}
                                         </div>
-                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" style="font-size: 0.75rem; color: #0284C7; font-weight: 700; text-decoration: underline; margin-top: 4px; display: inline-block;">
-                                            Kunjungi Toko ↗
+                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
+                                            Kunjungi Toko
                                         </a>
                                     </div>
                                 </div>
@@ -1452,15 +1458,16 @@ async function analyze(tab) {
     hide(els.crossMarketEmpty);
 
     const crossMarketPromise = (async () => {
+        const crossMarketStartedAt = Date.now();
         const { exaKey, magpieKey, groqKey, geminiKey } = await chrome.storage.local.get([
             'exaKey', 'magpieKey', 'groqKey', 'geminiKey'
         ]);
 
         let aiData = null;
         try {
-            console.log('[SI:AI] Menjalankan understandProduct (Groq -> Gemini failover)...');
+            console.log('[SI:AI] Menjalankan understandProduct (cache per URL + Groq -> Gemini failover)...');
             const ai = new window.AIClient();
-            aiData = await ai.understandProduct(product, { groqKey, geminiKey });
+            aiData = await getCachedProductUnderstanding(product, ai, { groqKey, geminiKey });
             console.log('[SI:AI] understandProduct sukses:', aiData);
         } catch (e) {
             console.warn('[SI:AI] understandProduct gagal, menggunakan fallback title:', e);
@@ -1496,15 +1503,25 @@ async function analyze(tab) {
                     registry.registerProvider(new window.BlibliNativeProvider(window.blibliManifest || null));
                 }
 
+                const remainingForDiscovery = Math.max(4000, 15000 - (Date.now() - crossMarketStartedAt));
                 const discovery = await registry.discoverCrossMarketCandidates(product, {
                     aiData,
                     rawProduct: product,
-                    maxShopeeHydrate: 2
+                    fingerprint: aiData,
+                    maxShopeeHydrate: 3,
+                    partitioned: true,
+                    numResultsPerDomain: 8,
+                    enablePassiveHtmlRescue: true,
+                    enableNativeFallback: true,
+                    nativeFallbackMarkets: ['blibli', 'shopee'],
+                    totalBudgetMs: remainingForDiscovery
                 });
-                searchResults = Array.isArray(discovery?.candidates) ? discovery.candidates : [];
-                console.log('[SI:Discovery] Hasil gabungan Exa + Magpie:', discovery?.telemetry);
+                searchResults = (Array.isArray(discovery?.candidates) ? discovery.candidates : []).slice(0, MAX_DISPLAY_CANDIDATES);
+                console.log('[SI:Discovery] Hasil Cascade Union (Resep H):', discovery?.telemetry);
 
-                if (searchResults.length > 0 && searchResults.some(c => c.price === null || !c.imageUrl)) {
+                if (searchResults.length > 0
+                    && searchResults.some(c => c.price === null || !c.imageUrl)
+                    && (Date.now() - crossMarketStartedAt) < 12000) {
                     try {
                         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
                             const enrichRes = await new Promise((resolve) => {
@@ -1514,7 +1531,7 @@ async function analyze(tab) {
                                 }, (res) => resolve(res));
                             });
                             if (enrichRes && enrichRes.success && Array.isArray(enrichRes.candidates)) {
-                                searchResults = enrichRes.candidates;
+                                searchResults = enrichRes.candidates.slice(0, MAX_DISPLAY_CANDIDATES);
                             }
                         }
                     } catch (enrichErr) {
@@ -1677,8 +1694,12 @@ async function init() {
     const tabBtns = document.querySelectorAll('.marketplace-tab-btn');
     tabBtns.forEach(btn => {
         btn.addEventListener('click', () => {
-            tabBtns.forEach(b => b.classList.remove('active'));
+            tabBtns.forEach(b => {
+                b.classList.remove('active');
+                b.setAttribute('aria-selected', 'false');
+            });
             btn.classList.add('active');
+            btn.setAttribute('aria-selected', 'true');
             activeMarketplaceTab = btn.getAttribute('data-source') || 'all';
             renderMarketplaceTabResults();
         });
@@ -1702,6 +1723,43 @@ async function init() {
     }
 
     await analyzeAndCache(tab);
+}
+
+const MAX_DISPLAY_CANDIDATES = 15;
+const understandProductCache = new Map();
+
+async function getCachedProductUnderstanding(product, ai, keys) {
+    const rawUrl = product?.url || '';
+    const canonUrl = (typeof window !== 'undefined' && typeof window.canonicalizeUrl === 'function' && rawUrl)
+        ? window.canonicalizeUrl(rawUrl)
+        : rawUrl.split('?')[0];
+    const cacheKey = canonUrl ? `si_ai_norm_${canonUrl}` : null;
+
+    if (cacheKey && understandProductCache.has(cacheKey)) {
+        return understandProductCache.get(cacheKey);
+    }
+
+    if (cacheKey && typeof chrome !== 'undefined' && chrome.storage?.local) {
+        try {
+            const stored = await chrome.storage.local.get([cacheKey]);
+            const entry = stored?.[cacheKey];
+            if (entry && entry.aiData && (Date.now() - (entry.savedAt || 0) < 86400000)) {
+                understandProductCache.set(cacheKey, entry.aiData);
+                return entry.aiData;
+            }
+        } catch (_) { }
+    }
+
+    const aiData = await ai.understandProduct(product, keys);
+    if (cacheKey && aiData) {
+        understandProductCache.set(cacheKey, aiData);
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            try {
+                await chrome.storage.local.set({ [cacheKey]: { aiData, savedAt: Date.now() } });
+            } catch (_) { }
+        }
+    }
+    return aiData;
 }
 
 function handleThumbnailError(event) {
@@ -1785,8 +1843,8 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
         : 'Lihat Harga di Toko';
 
     const ratingBadge = (cand.rating && cand.rating > 0)
-        ? `⭐ ${Number(cand.rating).toFixed(1)}`
-        : '⭐ -';
+        ? `Rating ${Number(cand.rating).toFixed(1)}`
+        : 'Rating -';
 
     const shopName = cand.shopName
         || cand.seller
@@ -1797,23 +1855,22 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
     const rawMarket = cand.marketplace || cand.source || (cand.url ? new window.SearchClient().getMarketplace(cand.url) : 'Marketplace');
     const market = getMarketplaceBadge(rawMarket);
 
-    // Kotak Gambar Produk (border hitam 2px solid) — fallback error ditangani via capture listener CSP-safe
     const imgHtml = cand.imageUrl
         ? `<img src="${cand.imageUrl}" alt="${cand.title || 'Produk'}" class="marketplace-candidate-img" data-fallback-thumb="1" /><div class="marketplace-candidate-img-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
         : `<div class="marketplace-candidate-img-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
     const badgeHtml = showMarketplaceBadge
-        ? `<span class="badge-marketplace ${market.cls}" style="font-size: 0.65rem;">${market.label}</span>`
+        ? `<span class="badge-marketplace ${market.cls}">${market.label}</span>`
         : '';
 
-    const cleanMarketLabel = market.label.replace(/^[^\w\s]+/, '').trim() || 'Toko';
+    const cleanMarketLabel = market.label || 'Toko';
 
     item.innerHTML = `
         ${imgHtml}
         <div class="marketplace-candidate-info">
             <div class="marketplace-candidate-meta-row">
                 ${badgeHtml}
-                <span class="marketplace-candidate-shop" title="${shopName}">🏪 ${shopName}</span>
+                <span class="marketplace-candidate-shop" title="${shopName}">${shopName}</span>
             </div>
             <div class="marketplace-candidate-title" title="${cand.title || ''}">
                 ${cand.title || 'Tanpa Judul'}
@@ -1823,7 +1880,7 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
                 <span class="marketplace-candidate-rating">${ratingBadge}</span>
             </div>
             <a href="${cand.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
-                Buka di ${cleanMarketLabel} ↗
+                Buka di ${cleanMarketLabel}
             </a>
         </div>
     `;
@@ -2339,6 +2396,8 @@ function initWebCommandCenterSync() {
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        MAX_DISPLAY_CANDIDATES,
+        getCachedProductUnderstanding,
         groupCandidatesBySource,
         renderNativeCandidates,
         renderBundleChecklist,
