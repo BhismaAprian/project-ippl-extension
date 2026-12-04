@@ -47,8 +47,8 @@ async function itAsync(name, fn) {
 async function runTests() {
     console.log('=== TEST SUITE: MULTI-MARKETPLACE INTEGRATION (CR-001) ===');
 
-    // 1. Registrasi Native Provider + Exa Cloud Fallback
-    it('ProviderRegistry mengurutkan native provider sebelum Exa cloud fallback', () => {
+    // 1. Registrasi Native Provider + Exa Cloud Primary
+    it('ProviderRegistry mengurutkan Exa cloud (Priority 2) sebelum native provider (Priority 4)', () => {
         const registry = new ProviderRegistry();
         registry.registerProvider(new ShopeeNativeProvider());
         registry.registerProvider(new TokopediaNativeProvider());
@@ -62,7 +62,7 @@ async function runTests() {
         const exaProvider = sorted.find(provider => provider.getName() === 'exa');
         assert.ok(exaProvider);
         assert.strictEqual(exaProvider.getPriority(), 2);
-        assert.ok(sorted.indexOf(exaProvider) > sorted.indexOf(sorted.find(provider => provider.getName() === 'shopee-native')));
+        assert.ok(sorted.indexOf(exaProvider) < sorted.indexOf(sorted.find(provider => provider.getName() === 'shopee-native')));
     });
 
     // 2. Eksekusi Pencarian Multi-Platform & Normalisasi Seragam

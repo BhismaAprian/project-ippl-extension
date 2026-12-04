@@ -411,10 +411,12 @@ it('Verifikasi penyeimbangan kandidat multi-marketplace dan Scoped Fallback Exa 
 console.log('\n=== TEST SUITE 9: HOTFIX CR-004B (Perbaikan Gambar, Harga Valid & Side Panel UI) ===');
 // -----------------------------------------------------------------------------
 
-it('Payload Exa search harus menyertakan contents.highlights dan extras.imageLinks (CR-004B)', async () => {
+it('Payload Exa search harus memakai skema modern (Bearer, contents.highlights: true, objective) tanpa field deprecated (CR-20261204)', async () => {
     const { ExaProvider } = require('../extension/shared/providers/exa-provider.js');
     let capturedPayload = null;
+    let capturedHeaders = null;
     const mockFetch = async (url, opts) => {
+        capturedHeaders = opts.headers;
         capturedPayload = JSON.parse(opts.body);
         return {
             ok: true,
@@ -426,9 +428,18 @@ it('Payload Exa search harus menyertakan contents.highlights dan extras.imageLin
     await provider.search('kasur in the box 160x200');
 
     assert.ok(capturedPayload, 'Payload Exa harus terkirim');
-    assert.ok(capturedPayload.contents.text.maxCharacters >= 800, 'maxCharacters minimal 800');
-    assert.ok(capturedPayload.contents.highlights.numSentences >= 2, 'numSentences minimal 2');
-    assert.strictEqual(capturedPayload.extras.imageLinks, 1);
+    assert.strictEqual(capturedHeaders.Authorization, 'Bearer test-key');
+    assert.strictEqual(capturedPayload.type, 'auto');
+    assert.strictEqual(capturedPayload.contents.highlights, true);
+    assert.strictEqual(typeof capturedPayload.objective, 'string');
+    assert.ok(capturedPayload.objective.length > 10);
+
+    const deprecatedKeys = ['useAutoprompt', 'livecrawl', 'category', 'includeText', 'excludeText', 'startCrawlDate', 'endCrawlDate', 'highlights', 'text'];
+    for (const k of deprecatedKeys) {
+        assert.strictEqual(capturedPayload[k], undefined, `Field deprecated ${k} tidak boleh ada di root payload`);
+    }
+    assert.strictEqual(capturedPayload.contents.numSentences, undefined);
+    assert.strictEqual(capturedPayload.contents.highlightsPerUrl, undefined);
 });
 
 it('Exa Provider harus mengekstrak harga dari text & highlights serta gambar dari extras.imageLinks (CR-004B)', async () => {
@@ -509,6 +520,87 @@ it('AIClient evaluateDeals prompt harus mewajibkan Bahasa Indonesia singkat maks
 
     assert.ok(capturedPrompt.includes('Bahasa Indonesia'));
     assert.ok(capturedPrompt.includes('maksimal 10 kata') || capturedPrompt.includes('MAXIMUM of 10 words'));
+});
+
+// -----------------------------------------------------------------------------
+console.log('\n=== TEST SUITE 10: UMD-LITE GLOBAL SCOPE ISOLATION & MV3 CSP COMPLIANCE ===');
+// -----------------------------------------------------------------------------
+
+it('Pemuatan seluruh skrip shared, manifest, dan provider ke satu vm.createContext() tidak boleh memicu SyntaxError', () => {
+    const vm = require('vm');
+    const sandbox = {
+        console,
+        setTimeout,
+        clearTimeout,
+        URL,
+        URLSearchParams,
+        AbortController: typeof AbortController !== 'undefined' ? AbortController : undefined,
+        fetch: async () => ({ ok: true, json: async () => ({}) })
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    sandbox.self = sandbox;
+
+    const context = vm.createContext(sandbox);
+    const scriptsInOrder = [
+        '../extension/shared/constant.js',
+        '../extension/shared/ai-client.js',
+        '../extension/shared/gatekeeper.js',
+        '../extension/shared/candidate-normalizer.js',
+        '../extension/shared/pdp-url-classifier.js',
+        '../extension/shared/query-builder.js',
+        '../extension/shared/base-search-provider.js',
+        '../extension/shared/native-search-protocol.js',
+        '../extension/manifest/marketplace-manifest/shopee.js',
+        '../extension/manifest/marketplace-manifest/tokopedia.js',
+        '../extension/manifest/marketplace-manifest/lazada.js',
+        '../extension/manifest/marketplace-manifest/blibli.js',
+        '../extension/shared/providers/shopee-native-provider.js',
+        '../extension/shared/providers/tokopedia-native-provider.js',
+        '../extension/shared/providers/lazada-native-provider.js',
+        '../extension/shared/providers/blibli-native-provider.js',
+        '../extension/shared/providers/exa-provider.js',
+        '../extension/shared/providers/magpie-provider.js',
+        '../extension/shared/provider-registry.js',
+        '../extension/shared/search-client.js'
+    ];
+
+    for (const relPath of scriptsInOrder) {
+        const absPath = path.join(__dirname, relPath);
+        const code = fs.readFileSync(absPath, 'utf8');
+        vm.runInContext(code, context, { filename: absPath });
+    }
+
+    assert.strictEqual(typeof context.window.BaseSearchProvider, 'function');
+    assert.strictEqual(typeof context.window.ShopeeNativeProvider, 'function');
+    assert.strictEqual(typeof context.window.TokopediaNativeProvider, 'function');
+    assert.strictEqual(typeof context.window.LazadaNativeProvider, 'function');
+    assert.strictEqual(typeof context.window.BlibliNativeProvider, 'function');
+    assert.strictEqual(typeof context.window.ExaProvider, 'function');
+    assert.strictEqual(typeof context.window.MagpieProvider, 'function');
+    assert.strictEqual(typeof context.window.ProviderRegistry, 'function');
+    assert.strictEqual(typeof context.window.SearchClient, 'function');
+
+    const exaInst = new context.window.ExaProvider({ apiKey: 'test-key' });
+    const magpieInst = new context.window.MagpieProvider({ apiKey: 'test-key' });
+    const registryInst = new context.window.ProviderRegistry();
+    registryInst.registerProvider(exaInst);
+    registryInst.registerProvider(magpieInst);
+    assert.strictEqual(registryInst.getProvidersByPriority().length, 2);
+});
+
+it('sidepanel.html dan sidepanel.js tidak boleh mengandung inline event handler (MV3 CSP script-src self)', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.html'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.js'), 'utf8');
+
+    const inlineHtmlMatches = html.match(/\son[a-z]+\s*=/gi);
+    assert.strictEqual(inlineHtmlMatches, null, `Inline handler ditemukan di sidepanel.html: ${inlineHtmlMatches}`);
+
+    const inlineJsTemplateMatches = js.match(/<[a-z][^>]*\son[a-z]+\s*=/gi);
+    assert.strictEqual(inlineJsTemplateMatches, null, `Inline handler ditemukan di template HTML sidepanel.js: ${inlineJsTemplateMatches}`);
+
+    assert.ok(js.includes('handleThumbnailError'), 'sidepanel.js harus menggunakan listener capture error CSP-safe');
+    assert.ok(js.includes("addEventListener('error', handleThumbnailError, true)"));
 });
 
 (async () => {
