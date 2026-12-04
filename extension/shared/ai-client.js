@@ -21,8 +21,10 @@ class AIClient {
         this.model = (configuredModel && configuredModel !== 'llama-3.3-70b-versatile') ? configuredModel : 'openai/gpt-oss-120b';
         this.fallbackModel = 'llama-3.1-70b-versatile';
 
-        this.geminiModel = config.geminiModel || 'gemini-2.5-flash';
-        this.geminiEndpoint = config.geminiEndpoint || `https://generativelanguage.googleapis.com/v1beta/models/${this.geminiModel}:generateContent`;
+        this.geminiModel = config.geminiModel || 'gemini-3.5-flash-lite';
+        this.geminiFallbackModel = config.geminiFallbackModel || 'gemini-2.5-flash';
+        this.customGeminiEndpoint = config.geminiEndpoint || null;
+        this.geminiEndpoint = this.customGeminiEndpoint || `https://generativelanguage.googleapis.com/v1beta/models/${this.geminiModel}:generateContent`;
         this.fetchFn = config.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
     }
 
@@ -138,9 +140,10 @@ class AIClient {
     }
 
     /**
-     * Memanggil Gemini API (gemini-2.5-flash) dengan generationConfig.responseMimeType = "application/json".
+     * Memanggil Gemini API (utama gemini-3.5-flash-lite, fallback ke gemini-2.5-flash saat HTTP 404)
+     * dengan generationConfig.responseMimeType = "application/json".
      */
-    async requestGeminiJson(prompt, geminiKey) {
+    async requestGeminiJson(prompt, geminiKey, modelOverride = null) {
         if (!geminiKey) {
             throw new Error("API Key Gemini belum diisi. Silakan isi di menu Settings.");
         }
@@ -150,9 +153,14 @@ class AIClient {
             throw new Error('Fetch API tidak tersedia.');
         }
 
+        const targetModel = modelOverride || this.geminiModel;
+        const targetUrl = (this.customGeminiEndpoint && !modelOverride)
+            ? this.customGeminiEndpoint
+            : `https://generativelanguage.googleapis.com/v1beta/models/${targetModel}:generateContent`;
+
         let response;
         try {
-            response = await activeFetch(this.geminiEndpoint, {
+            response = await activeFetch(targetUrl, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
@@ -182,6 +190,11 @@ class AIClient {
             try {
                 errorBody = await response.text();
             } catch (_) { }
+
+            if (response.status === 404 && !modelOverride && this.geminiFallbackModel && targetModel !== this.geminiFallbackModel) {
+                console.warn(`[AIClient] Model ${targetModel} tidak tersedia di Gemini (404). Mencoba fallback ke ${this.geminiFallbackModel}...`);
+                return await this.requestGeminiJson(prompt, geminiKey, this.geminiFallbackModel);
+            }
 
             if (response.status === 401 || response.status === 403) {
                 throw new Error("Gemini API Key tidak valid atau ditolak. Periksa kembali di menu Settings.");
@@ -257,29 +270,66 @@ class AIClient {
             ? JSON.stringify(product.specifications).substring(0, 400)
             : (product?.systemWarranty ? JSON.stringify(product.systemWarranty).substring(0, 200) : 'None');
 
-        const prompt = `You are a strict Indonesian e-commerce product entity extractor.
+        const prompt = `You are a precision Indonesian e-commerce product entity normalizer.
 Extract ONLY facts explicitly stated in the input. NEVER invent, guess, or infer specifications that are not written ("No evidence = no claim").
+
+Few-Shot Normalization Examples:
+Example 1:
+Input Title: "[PROMO COD] Novilla kasur IceMint dingin anti pinggiran ambles pereda nyeri punggung spons 90x200cm 24/30cm + Free Bantal"
+Output:
+{
+  "clean_query": "Novilla IceMint Kasur 90x200",
+  "brand": "Novilla",
+  "model": "IceMint",
+  "category": "Kasur Busa",
+  "core_keywords": ["novilla", "icemint", "kasur"],
+  "banned_terms": ["angin", "tiup", "pompa", "sprei", "cover"],
+  "core_specs": ["90x200cm"]
+}
+
+Example 2:
+Input Title: "OPPO A6c (4/64GB) (4/128GB) - Garansi Resmi OPPO Indonesia"
+Output:
+{
+  "clean_query": "OPPO A6c 4GB 128GB",
+  "brand": "OPPO",
+  "model": "A6c",
+  "category": "Smartphone",
+  "core_keywords": ["oppo", "a6c"],
+  "banned_terms": ["case", "casing", "tempered glass", "charger", "kabel"],
+  "core_specs": ["4GB", "128GB"]
+}
+
+Example 3:
+Input Title: "Seagate Harddisk Eksternal One Touch 2.5-Inch 4TB Space Gray Free Pouch"
+Output:
+{
+  "clean_query": "Seagate One Touch 4TB",
+  "brand": "Seagate",
+  "model": "One Touch",
+  "category": "Harddisk Eksternal",
+  "core_keywords": ["seagate", "one touch", "4tb"],
+  "banned_terms": ["pouch", "case", "kabel", "enclosure", "caddy"],
+  "core_specs": ["4TB", "2.5-Inch"]
+}
 
 Input Product:
 - Title: "${product?.title || ''}"
 - Marketplace: "${product?.marketplace || product?.source || 'unknown'}"
 - Specifications / Warranty Metadata: ${specsSummary}
-- Description (excerpt): "${(product?.description || '').substring(0, 800)}"
+- Description (excerpt): "${(product?.description || '').substring(0, 600)}"
 
 Instructions:
-1. "clean_query": Natural concise search phrase of 3 to 6 core words ONLY (Brand + Model/Series + Primary Size/Capacity, e.g. "iPhone 13 128GB", "Logitech G102 Lightsync", "Central Kasur Springbed 160x200", "Seagate One Touch 4TB").
+1. "clean_query": Natural concise search phrase of 4 to 5 core words MAXIMUM strictly formatted as Brand + Model + Spek Inti (e.g. "iPhone 13 128GB", "ASUS Vivobook 14 A1404ZA", "Seagate One Touch 4TB").
    - NEVER use boolean minus operators (NO "-minus"), NO quotes, NO excessive punctuation.
    - STRICTLY REMOVE ALL marketing spam ("Promo", "COD", "Free", "Gratis", "Murah", "Original", "Garansi Resmi", "Terlaris", store names, locations).
    - STRICTLY EXCLUDE bonus/freebie clauses (do NOT include "Bonus 2 Bantal", "Free Pouch", "Free Tas").
 2. "brand": Exact brand name if explicitly stated, else null.
 3. "model": Exact model/series identifier if explicitly stated (e.g. "A1404ZA", "One Touch", "IceMint"), else null.
-4. "category": Specific Indonesian product noun (e.g. "Kasur Springbed", "RAM Laptop SODIMM", "Mouse Gaming", "Smartphone", "Harddisk Eksternal"). NEVER use overly broad categories like "Furnitur", "Elektronik", or "Perabot Rumah".
-5. "core_keywords": Array of 2 to 4 lowercase nouns defining the main physical item itself (e.g. for Springbed: ["springbed", "kasur"]; for RAM Laptop: ["ram", "sodimm", "ddr4"]).
-6. "banned_terms": Array of 4 to 8 lowercase negative keywords for accessories or incompatible product types that MUST NEVER be accepted as alternatives.
-   - Example for "Kasur Springbed": ["angin", "tiup", "air mattress", "inflatable", "pompa"] (NOTE: DO NOT ban "bantal", "cover", or "sprei" as they appear as bonus clauses in valid mattress titles).
-   - Example for "Laptop": ["tas", "sleeve", "skin", "stand", "cooler", "charger", "casing"]
-   - Example for "RAM": ["caddy", "enclosure", "longdimm", "desktop", "kabel", "baut"]
-7. "core_specs": Array of verified key specs explicitly present in the input (e.g. ["160x200", "pocket spring"] or ["128GB", "8GB RAM"]), or [] if none.
+4. "category": Specific Indonesian product noun (e.g. "Kasur Springbed", "RAM Laptop SODIMM", "Mouse Gaming", "Smartphone", "Harddisk Eksternal"). NEVER use overly broad categories like "Furnitur" or "Elektronik".
+5. "core_keywords": Array of 2 to 4 lowercase tokens anchored on exact brand + model (e.g. ["oppo", "a6c"], ["seagate", "one touch", "4tb"], ["novilla", "icemint", "kasur"]). Do NOT rely on rigid single category words that sellers spell inconsistently.
+6. "banned_terms": Array of 4 to 8 lowercase negative keywords for accessories or incompatible product types that MUST NEVER be accepted as alternatives (e.g. for "Kasur": ["angin", "tiup", "air mattress", "inflatable", "pompa"]; for "Laptop": ["tas", "sleeve", "skin", "stand", "cooler", "charger", "casing"]).
+7. "core_specs": Array of verified key specs explicitly present in the input (e.g. ["90x200cm"] or ["8GB", "512GB"]), or [] if none.
 
 Return ONLY a valid JSON object matching this schema:
 {
@@ -300,14 +350,14 @@ Return ONLY a valid JSON object matching this schema:
                 .replace(/\s+(?:\+|bonus|gratis|free|hadiah)\b.*$/i, '')
                 .replace(/(?:^|\s)-\w+/g, ' ')
                 .replace(/["'“”]/g, ' ')
-                .replace(/\b(?:promo|cod|free|gratis|murah|diskon|terlaris|asli|ori|original|bonus|hadiah)\b/gi, ' ')
+                .replace(/\b(?:promo|cod|free|gratis|murah|diskon|terlaris|asli|ori|original|bonus|hadiah|garansi|resmi)\b/gi, ' ')
                 .replace(/[^\w\s-]/gi, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
 
             const words = query.split(' ').filter(Boolean);
-            if (words.length > 6) {
-                query = words.slice(0, 6).join(' ');
+            if (words.length > 5) {
+                query = words.slice(0, 5).join(' ');
             }
 
             result.clean_query = query;
@@ -359,7 +409,7 @@ Return ONLY a valid JSON object matching this schema:
         const selectedUrls = new Set([bestPick?.url, cheapPick?.url].filter(Boolean));
         const others = valid
             .filter(c => !selectedUrls.has(c.url))
-            .slice(0, 10)
+            .slice(0, 15)
             .map(c => mapPick(c, 'Alternatif kandidat dari pencarian marketplace'));
 
         return {
@@ -419,7 +469,7 @@ CRITICAL GATEKEEPER & ANTI-FABRICATION RULES:
    - PRICE GUARDRAIL: Do NOT select a candidate as "best_value" if its price is > 15% higher than original price (Rp ${originalPrice}) unless it is a clear spec upgrade; NEVER select > 50% more expensive or < 20% of original price.
 4. "cheapest": Lowest-priced candidate that is a 100% genuine category match with a valid numeric Price >= 100.
 5. "spec_status": Assign one of "EXACT", "UPGRADE", "DOWNGRADE", or "DIFFERENT".
-6. "others": Up to 10 valid category-matching alternatives (may include candidates with price: null if relevant).
+6. "others": Up to 15 valid category-matching alternatives (may include candidates with price: null if relevant).
 7. STRICT LANGUAGE & CONCISENESS RULE (NFR-16):
    - The "reason" field for "best_value", "cheapest", and all items in "others" MUST be written strictly in concise Indonesian (Bahasa Indonesia) with a MAXIMUM of 10 words.
    - You are STRICTLY FORBIDDEN from writing the "reason" field in English.

@@ -64,12 +64,18 @@ async function runDiagnostics() {
             });
             return { ok: res.ok, httpStatus: res.status, detail: res.ok ? 'OK' : `HTTP ${res.status}` };
         }),
-        probe('Gemini API (gemini-2.5-flash)', async () => {
+        probe('Gemini API (gemini-3.5-flash-lite)', async () => {
             if (!keys.gemini) return { ok: false, httpStatus: null, detail: 'GEMINI_API_KEY tidak diset' };
-            const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+            let res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite', {
                 method: 'GET',
                 headers: { 'x-goog-api-key': keys.gemini }
             });
+            if (res.status === 404) {
+                res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash', {
+                    method: 'GET',
+                    headers: { 'x-goog-api-key': keys.gemini }
+                });
+            }
             return { ok: res.ok, httpStatus: res.status, detail: res.ok ? 'OK' : `HTTP ${res.status}` };
         })
     ]);

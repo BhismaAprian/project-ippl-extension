@@ -36,6 +36,12 @@ const _normalizer = typeof require !== 'undefined'
     ? require('../candidate-normalizer.js')
     : (typeof window !== 'undefined' ? window.CandidateNormalizer : null);
 
+const EXCLUDED_JUNK_DOMAINS = [
+    'siplah.blibli.com',
+    'sv.shopee.co.id',
+    'brandwiki.lazada.co.id'
+];
+
 class ExaProvider extends BaseProviderClass {
     /**
      * @param {object} [config={}] - Konfigurasi provider { apiKey, fetchFn, provenance }
@@ -87,12 +93,14 @@ class ExaProvider extends BaseProviderClass {
     }
 
     /**
-     * Helper: Ekstraksi nominal harga IDR dari cuplikan teks snippet & highlights (CR-006: Multi-Pattern Price Parser)
-     * @param {string} text 
+     * Parser harga IDR komprehensif: JSON-LD (price/lowPrice/offered), singkatan rb/jt,
+     * format Rp/IDR bertitik/koma, serta penolakan cicilan (/bln, angsuran, paylater).
+     *
+     * @param {string} text
      * @param {number} [referencePrice=0]
      * @returns {number|null}
      */
-    extractPrice(text, referencePrice = 0) {
+    extractPriceExtended(text, referencePrice = 0) {
         if (!text || typeof text !== 'string') return null;
 
         const parsePriceFn = _normalizer?.parseCandidatePrice || ((val) => {
@@ -102,55 +110,58 @@ class ExaProvider extends BaseProviderClass {
         });
 
         const foundPrices = [];
+        const pushPrice = (price, idx, source) => {
+            if (!Number.isFinite(price) || price < 100 || price > 500000000) return;
+            const matchIdx = idx || 0;
+            const contextAfter = text.slice(matchIdx, matchIdx + 55).toLowerCase();
+            const contextBefore = text.slice(Math.max(0, matchIdx - 35), matchIdx).toLowerCase();
+            const isInstallment = /(?:\/|\bper\s+|\btiap\s+|\bsebulan\b)(?:\s*)(?:bln|bulan|month|minggu)\b/i.test(contextAfter)
+                || /\b(?:cicilan|angsuran|kredit|paylater|x\s*\d+\s*bln)\b/i.test(`${contextBefore} ${contextAfter}`);
+            foundPrices.push({ price: Math.round(price), isInstallment, source });
+        };
 
-        // 1. Pola Mata Uang Rupiah (mendukung NBSP \u00a0 dan spasi biasa)
-        const rupiahMatches = text.matchAll(/(?:Rp\.?|IDR)[\s\u00a0]*(\d{1,3}(?:[.,]\d{3})+)/gi);
-        for (const m of rupiahMatches) {
+        // 1. Pola JSON-LD / Metadata terstruktur (price, lowPrice, highPrice, priceAmount, offered)
+        for (const m of text.matchAll(/"(?:price|lowPrice|highPrice|priceAmount|offered)"\s*:\s*"?(\d{4,9}(?:\.\d{1,2})?)"?/gi)) {
+            if (m && m[1]) {
+                pushPrice(Math.round(parseFloat(m[1])), m.index, 'json-ld');
+            }
+        }
+
+        // 2. Singkatan jt / juta (mis. Rp 2,79jt, IDR 6.5 juta)
+        for (const m of text.matchAll(/(?:Rp\.?|IDR)?[\s\u00a0]*(\d{1,3}(?:[.,]\d{1,3})?)\s*(?:jt|juta)\b/gi)) {
+            if (m && m[1]) {
+                const val = parseFloat(m[1].replace(',', '.'));
+                if (!isNaN(val) && val > 0 && val < 500) {
+                    pushPrice(Math.round(val * 1000000), m.index, 'unit-jt');
+                }
+            }
+        }
+
+        // 3. Singkatan rb / ribu (mis. Rp 950rb, Rp 320 ribu, Rp 1.250rb)
+        for (const m of text.matchAll(/(?:Rp\.?|IDR)?[\s\u00a0]*(\d{1,4}(?:\.\d{3})*|\d{2,4}(?:,\d{1,2})?)\s*(?:rb|ribu)\b/gi)) {
+            if (m && m[1]) {
+                const numStr = m[1];
+                const val = /^\d{1,3}(?:\.\d{3})+$/.test(numStr)
+                    ? parseInt(numStr.replace(/\./g, ''), 10)
+                    : parseFloat(numStr.replace(',', '.'));
+                if (!isNaN(val) && val > 0) {
+                    pushPrice(Math.round(val * 1000), m.index, 'unit-rb');
+                }
+            }
+        }
+
+        // 4. Pola Mata Uang Rupiah/IDR berpemisah ribuan (mendukung NBSP \u00a0 dan spasi biasa)
+        for (const m of text.matchAll(/(?:Rp\.?|IDR)[\s\u00a0]*(\d{1,3}(?:[.,]\d{3})+)/gi)) {
             if (m && m[1]) {
                 const p = parsePriceFn(m[1]);
-                if (p && p >= 100) {
-                    const matchIdx = m.index;
-                    const contextAfter = text.slice(matchIdx, matchIdx + 40).toLowerCase();
-                    const contextBefore = text.slice(Math.max(0, matchIdx - 30), matchIdx).toLowerCase();
-                    const isInstallment = /(?:\/|\bper\s+|\btiap\s+)(?:bln|bulan|month)\b/i.test(contextAfter)
-                        || /\bcicilan\b/i.test(contextBefore);
-
-                    foundPrices.push({
-                        price: p,
-                        isInstallment,
-                        source: 'rupiah'
-                    });
-                }
+                if (p) pushPrice(p, m.index, 'rupiah');
             }
         }
 
-        // 2. Pola JSON-LD / Metadata tersembunyi di teks Exa: /"price"\s*:\s*"?(\d{4,9})"?/i
-        const jsonLdMatches = text.matchAll(/"(?:price|lowPrice)"\s*:\s*"?(\d{4,9})"?/gi);
-        for (const m of jsonLdMatches) {
+        // 5. Pola Rupiah/IDR angka langsung tanpa pemisah ribuan
+        for (const m of text.matchAll(/(?:Rp\.?|IDR)[\s\u00a0]*(\d{4,9})\b/gi)) {
             if (m && m[1]) {
-                const p = parseInt(m[1], 10);
-                if (!isNaN(p) && p >= 100) {
-                    foundPrices.push({
-                        price: p,
-                        isInstallment: false,
-                        source: 'json-ld'
-                    });
-                }
-            }
-        }
-
-        // 3. Pola Rupiah angka langsung tanpa pemisah ribuan
-        const rawRupiahMatches = text.matchAll(/(?:Rp\.?|IDR)[\s\u00a0]*(\d{4,9})/gi);
-        for (const m of rawRupiahMatches) {
-            if (m && m[1]) {
-                const p = parseInt(m[1], 10);
-                if (!isNaN(p) && p >= 100) {
-                    foundPrices.push({
-                        price: p,
-                        isInstallment: false,
-                        source: 'rupiah-raw'
-                    });
-                }
+                pushPrice(parseInt(m[1], 10), m.index, 'rupiah-raw');
             }
         }
 
@@ -162,13 +173,24 @@ class ExaProvider extends BaseProviderClass {
 
         // Jika referencePrice tersedia, prioritaskan harga yang masuk akal (>= 30% referencePrice)
         if (referencePrice && referencePrice > 0) {
-            const plausible = candidates.filter(c => c.price >= referencePrice * 0.30);
+            const floor = referencePrice >= 100000 ? referencePrice * 0.30 : referencePrice * 0.20;
+            const plausible = candidates.filter(c => c.price >= floor);
             if (plausible.length > 0) {
                 return plausible[0].price;
             }
         }
 
         return candidates[0].price;
+    }
+
+    /**
+     * Helper: Ekstraksi nominal harga IDR dari cuplikan teks snippet & highlights
+     * @param {string} text
+     * @param {number} [referencePrice=0]
+     * @returns {number|null}
+     */
+    extractPrice(text, referencePrice = 0) {
+        return this.extractPriceExtended(text, referencePrice);
     }
 
     /**
@@ -236,14 +258,15 @@ class ExaProvider extends BaseProviderClass {
             ? options.includeDomains
             : ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'];
 
-        const numResultsPerDomain = options.numResultsPerDomain || (domainsToSearch.length === 1 ? (options.numResults || 20) : 5);
+        const numResultsPerDomain = options.numResultsPerDomain || (domainsToSearch.length === 1 ? (options.numResults || 20) : 8);
 
         const fetchSingleDomain = async (domain) => {
             const specsHint = Array.isArray(options.aiData?.core_specs) && options.aiData.core_specs.length > 0
                 ? ` (${options.aiData.core_specs.slice(0, 3).join(', ')})`
                 : '';
             const objectiveText = options.objective
-                || `Find Indonesian e-commerce product detail pages (PDP) for "${query}"${specsHint} that include explicit Rupiah (Rp) price, shop name, and rating. Rank matching product listings first and exclude category, search, or accessory pages.`;
+                || `Locate direct Indonesian marketplace product detail pages (PDP) on ${domain} for "${query}"${specsHint} displaying an explicit Rupiah (Rp) selling price, shop name, and rating. Exclude search, /catalog/, /find/, /tag/, SIPLah, and accessory listings.`;
+            const excludeDomains = EXCLUDED_JUNK_DOMAINS.filter(ex => ex.endsWith(domain));
 
             const response = await activeFetch('https://api.exa.ai/search', {
                 method: 'POST',
@@ -256,6 +279,7 @@ class ExaProvider extends BaseProviderClass {
                     type: options.type || 'auto',
                     numResults: numResultsPerDomain,
                     includeDomains: [domain],
+                    ...(excludeDomains.length > 0 ? { excludeDomains } : {}),
                     objective: objectiveText,
                     contents: {
                         highlights: true,
@@ -601,43 +625,61 @@ class ExaProvider extends BaseProviderClass {
         let additionalQueries = [];
         if (typeof queryOrFingerprint === 'object' && _queryBuilder && typeof _queryBuilder.buildQueries === 'function') {
             const qObj = _queryBuilder.buildQueries(queryOrFingerprint);
-            additionalQueries = (qObj.semanticVariants || []).filter(v => v && v !== query).slice(0, 3);
+            additionalQueries = [qObj.tier1, qObj.tier2, ...(qObj.semanticVariants || [])]
+                .filter(Boolean)
+                .filter((v, idx, arr) => v.toLowerCase() !== query.toLowerCase() && arr.indexOf(v) === idx)
+                .slice(0, 3);
         }
 
-        const response = await activeFetch('https://api.exa.ai/search', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${effectiveKey.trim()}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                query: `${query} harga rupiah beli`,
-                type: 'deep-lite',
-                numResults: options.numResults || 8,
-                includeDomains,
-                ...(additionalQueries.length > 0 ? { additionalQueries } : {}),
-                systemPrompt: 'Find exact matching product detail pages (PDP) across Indonesian marketplaces (Shopee, Tokopedia, Lazada, Blibli). Extract exact IDR integer price (priceIdr), seller/shop name, and product rating only when explicitly stated in sources; exclude accessories and search/category pages.',
-                contents: {
-                    highlights: true,
-                    text: { maxCharacters: 1500 }
+        const partitionGroups = options.partitioned === true && !(Array.isArray(options.includeDomains) && options.includeDomains.length > 0)
+            ? [['tokopedia.com', 'blibli.com'], ['lazada.co.id', 'shopee.co.id']]
+            : [includeDomains];
+
+        const runSingleDeepPartition = async (groupDomains) => {
+            const groupExcludes = EXCLUDED_JUNK_DOMAINS.filter(ex => groupDomains.some(inc => ex.endsWith(inc)));
+            const response = await activeFetch('https://api.exa.ai/search', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${effectiveKey.trim()}`,
+                    'Content-Type': 'application/json'
                 },
-                outputSchema
-            })
-        });
+                body: JSON.stringify({
+                    query: `${query} harga rupiah beli`,
+                    type: 'deep-lite',
+                    numResults: options.numResults || 8,
+                    includeDomains: groupDomains,
+                    ...(groupExcludes.length > 0 ? { excludeDomains: groupExcludes } : {}),
+                    ...(additionalQueries.length > 0 ? { additionalQueries } : {}),
+                    systemPrompt: 'Extract Indonesian marketplace product detail pages (PDP) matching the target brand, model, and core specs. Return exact integer priceIdr, shopName, rating, and marketplace only when explicitly grounded in retrieved sources.',
+                    contents: {
+                        highlights: true,
+                        text: { maxCharacters: 1500 }
+                    },
+                    outputSchema
+                })
+            });
 
-        if (!response.ok) {
-            if (response.status === 401 || response.status === 403) {
-                throw new Error('API Key Exa tidak valid. Periksa kembali di menu Settings.');
+            if (!response.ok) {
+                if (response.status === 401 || response.status === 403) {
+                    throw new Error('API Key Exa tidak valid. Periksa kembali di menu Settings.');
+                }
+                if (response.status === 429) {
+                    throw new Error('Batas kuota Exa API tercapai (Rate Limit 429). Coba lagi nanti.');
+                }
+                throw new Error(`Exa Deep Search Error: HTTP ${response.status}`);
             }
-            if (response.status === 429) {
-                throw new Error('Batas kuota Exa API tercapai (Rate Limit 429). Coba lagi nanti.');
-            }
-            throw new Error(`Exa Deep Search Error: HTTP ${response.status}`);
-        }
 
-        const data = await response.json();
-        if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
-            console.warn('[ExaProvider:searchDeep] API warnings:', data.warnings);
+            const data = await response.json();
+            if (Array.isArray(data?.warnings) && data.warnings.length > 0) {
+                console.warn('[ExaProvider:searchDeep] API warnings:', data.warnings);
+            }
+            return data;
+        };
+
+        const settledPartitions = await Promise.allSettled(partitionGroups.map(g => runSingleDeepPartition(g)));
+        const allRejected = settledPartitions.every(s => s.status === 'rejected');
+        if (allRejected && settledPartitions.length > 0) {
+            throw settledPartitions[0].reason;
         }
 
         const classifyUrlFn = _pdpClassifier?.classifyUrl || (() => ({ isPdp: true, marketplace: 'unknown' }));
@@ -646,58 +688,63 @@ class ExaProvider extends BaseProviderClass {
         const origPrice = rawProduct?.price || 0;
         const aiData = options.aiData || null;
 
-        const resultsByUrl = new Map();
-        for (const r of (Array.isArray(data?.results) ? data.results : [])) {
-            if (r && r.url) resultsByUrl.set(r.url, r);
-        }
-
-        const structuredProducts = Array.isArray(data?.output?.content?.products)
-            ? data.output.content.products
-            : [];
-        const grounding = Array.isArray(data?.output?.grounding) ? data.output.grounding : [];
-
         const candidates = [];
         const seenUrls = new Set();
 
-        for (const p of structuredProducts) {
-            if (!p || !p.url || seenUrls.has(p.url)) continue;
-            const classification = classifyUrlFn(p.url);
-            if (!classification.isPdp) continue;
+        for (const s of settledPartitions) {
+            if (s.status !== 'fulfilled' || !s.value) continue;
+            const data = s.value;
 
-            const linkedResult = resultsByUrl.get(p.url);
-            const combinedText = `${linkedResult?.text || ''} ${(Array.isArray(linkedResult?.highlights) ? linkedResult.highlights.join(' ') : '')}`.trim();
-
-            let price = null;
-            if (typeof p.priceIdr === 'number' && !isNaN(p.priceIdr) && p.priceIdr >= 100) {
-                price = Math.round(p.priceIdr);
-            } else if (combinedText) {
-                price = this.extractPrice(combinedText, origPrice);
+            const resultsByUrl = new Map();
+            for (const r of (Array.isArray(data?.results) ? data.results : [])) {
+                if (r && r.url) resultsByUrl.set(r.url, r);
             }
 
-            if (!isCatMatchFn(p.title || linkedResult?.title || '', aiData, rawProduct, price)) {
-                continue;
-            }
+            const structuredProducts = Array.isArray(data?.output?.content?.products)
+                ? data.output.content.products
+                : [];
+            const grounding = Array.isArray(data?.output?.grounding) ? data.output.grounding : [];
 
-            const rating = (typeof p.rating === 'number' && p.rating > 0 && p.rating <= 5) ? p.rating : null;
-            const shopName = (typeof p.shopName === 'string' && p.shopName.trim()) ? p.shopName.trim() : null;
-            let imageUrl = null;
-            if (typeof linkedResult?.image === 'string' && /^https?:\/\//i.test(linkedResult.image.trim())) {
-                imageUrl = linkedResult.image.trim();
-            }
+            for (const p of structuredProducts) {
+                if (!p || !p.url || seenUrls.has(p.url)) continue;
+                const classification = classifyUrlFn(p.url);
+                if (!classification.isPdp) continue;
 
-            seenUrls.add(p.url);
-            candidates.push({
-                title: p.title || linkedResult?.title || 'Tanpa Judul',
-                url: p.url,
-                snippet: combinedText.length > 250 ? combinedText.substring(0, 250) + '...' : combinedText,
-                marketplace: classification.marketplace !== 'unknown' ? classification.marketplace : (p.marketplace || 'unknown'),
-                price,
-                rating,
-                shopName,
-                imageUrl,
-                grounding,
-                raw: p
-            });
+                const linkedResult = resultsByUrl.get(p.url);
+                const combinedText = `${linkedResult?.text || ''} ${(Array.isArray(linkedResult?.highlights) ? linkedResult.highlights.join(' ') : '')}`.trim();
+
+                let price = null;
+                if (typeof p.priceIdr === 'number' && !isNaN(p.priceIdr) && p.priceIdr >= 100) {
+                    price = Math.round(p.priceIdr);
+                } else if (combinedText) {
+                    price = this.extractPriceExtended(combinedText, origPrice);
+                }
+
+                if (!isCatMatchFn(p.title || linkedResult?.title || '', aiData, rawProduct, price)) {
+                    continue;
+                }
+
+                const rating = (typeof p.rating === 'number' && p.rating > 0 && p.rating <= 5) ? p.rating : null;
+                const shopName = (typeof p.shopName === 'string' && p.shopName.trim()) ? p.shopName.trim() : null;
+                let imageUrl = null;
+                if (typeof linkedResult?.image === 'string' && /^https?:\/\//i.test(linkedResult.image.trim())) {
+                    imageUrl = linkedResult.image.trim();
+                }
+
+                seenUrls.add(p.url);
+                candidates.push({
+                    title: p.title || linkedResult?.title || 'Tanpa Judul',
+                    url: p.url,
+                    snippet: combinedText.length > 250 ? combinedText.substring(0, 250) + '...' : combinedText,
+                    marketplace: classification.marketplace !== 'unknown' ? classification.marketplace : (p.marketplace || 'unknown'),
+                    price,
+                    rating,
+                    shopName,
+                    imageUrl,
+                    grounding,
+                    raw: p
+                });
+            }
         }
 
         return candidates;
