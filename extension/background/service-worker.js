@@ -836,7 +836,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             const manifest = request.manifest;
             const marketplace = (manifest?.id || request.marketplace || request.manifestId || 'shopee').toLowerCase();
             (async () => {
-                const searchManifest = manifest || {
+                let searchManifest = manifest || {
                     id: marketplace,
                     name: marketplace,
                     searchUrlTemplate: {

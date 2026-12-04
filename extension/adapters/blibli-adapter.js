@@ -1,29 +1,68 @@
 /**
  * extension/adapters/blibli-adapter.js
- * 
- * Blibli Adapter menggunakan arsitektur bertingkat (Cascade Merge Pattern):
- * - Layer 1: Window State State Hydration (__PRODUCT_DETAIL_INITIAL_STATE__)
- *            Menyimpan data lengkap: nama produk, harga offered/listed, brand, merchant, ulasan.
- * - Layer 2: OpenGraph Meta Tags (og:title, og:image, og:url, og:description)
+ *
+ * Blibli Adapter (IIFE UMD-Lite, bebas tabrakan global BaseClass):
+ * - Layer 1: Window State Hydration (__PRODUCT_DETAIL_INITIAL_STATE__) dengan balanced JSON extractor
+ *            Menyimpan data lengkap: nama produk, harga offered/listed, brand, merchant, ulasan, garansi.
+ * - Layer 2: Schema.org JSON-LD & OpenGraph Meta Tags (dengan guard anti-homepage generik Blibli)
  * - Layer 3: Direct DOM Fallback (data-testid, .pdp__info, #product-info, h1)
- * 
- * Sesuai Ground Truth: ContohProduk-BliBli.html
+ *
+ * Ground Truth: ContohProduk-BliBli.html
  */
+
+(function (root) {
+    'use strict';
 
 const BaseClass = (typeof window !== 'undefined' && window.BaseAdapter)
     ? window.BaseAdapter
-    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : class {});
+    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : (root.BaseAdapter || class {}));
+
+function extractBalancedJson(text, marker) {
+    if (!text || !marker) return null;
+    const idx = text.indexOf(marker);
+    if (idx === -1) return null;
+    const startBrace = text.indexOf('{', idx + marker.length);
+    if (startBrace === -1) return null;
+
+    let depth = 0;
+    let inString = false;
+    let escapeNext = false;
+    for (let i = startBrace; i < text.length; i++) {
+        const ch = text[i];
+        if (escapeNext) {
+            escapeNext = false;
+            continue;
+        }
+        if (ch === '\\' && inString) {
+            escapeNext = true;
+            continue;
+        }
+        if (ch === '"') {
+            inString = !inString;
+            continue;
+        }
+        if (!inString) {
+            if (ch === '{') depth++;
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                    try {
+                        return JSON.parse(text.slice(startBrace, i + 1));
+                    } catch (_) {
+                        return null;
+                    }
+                }
+            }
+        }
+    }
+    return null;
+}
 
 class BlibliAdapter extends BaseClass {
     get marketplaceName() {
         return 'blibli';
     }
 
-    /**
-     * Cek apakah URL merupakan halaman Blibli
-     * @param {string} url 
-     * @returns {boolean}
-     */
     matchesUrl(url) {
         if (!url) return false;
         try {
@@ -34,10 +73,6 @@ class BlibliAdapter extends BaseClass {
         }
     }
 
-    /**
-     * Cek penanda halaman produk di DOM Blibli
-     * @returns {boolean}
-     */
     hasProductMarkers() {
         try {
             const pathname = typeof window !== 'undefined' ? window.location.pathname : '';
@@ -61,13 +96,19 @@ class BlibliAdapter extends BaseClass {
             'meta[property="og:type"][content="product"]'
         ];
 
-        return markers.some(selector => document.querySelector(selector) !== null);
+        if (markers.some(selector => document.querySelector(selector) !== null)) {
+            return true;
+        }
+
+        const scripts = document.querySelectorAll('script');
+        for (const s of scripts) {
+            if ((s.textContent || '').includes('__PRODUCT_DETAIL_INITIAL_STATE__')) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    /**
-     * Ekstraksi detail produk dari halaman Blibli
-     * @returns {object|null}
-     */
     extractProduct() {
         if (!this.hasProductMarkers()) return null;
 
@@ -84,6 +125,7 @@ class BlibliAdapter extends BaseClass {
             brand: null,
             imageUrl: null,
             description: '',
+            systemWarranty: null,
             url: (typeof window !== 'undefined' ? window.location.href : ''),
             observedAt: new Date().toISOString()
         };
@@ -94,20 +136,17 @@ class BlibliAdapter extends BaseClass {
             summary = window.__PRODUCT_DETAIL_INITIAL_STATE__['productDetail.product/summary'];
         }
 
-        // Jika di lingkungan DOM offline / snapshot, cari dari script tag
+        // Di Content Script isolated world, baca dari <script> tag menggunakan balanced JSON parser
         if (!summary && typeof document !== 'undefined') {
             const scripts = document.querySelectorAll('script');
             for (const script of scripts) {
                 const text = script.textContent || '';
                 if (text.includes('__PRODUCT_DETAIL_INITIAL_STATE__')) {
-                    try {
-                        const match = text.match(/__PRODUCT_DETAIL_INITIAL_STATE__\s*=\s*(\{.*?\});/s);
-                        if (match && match[1]) {
-                            const parsed = JSON.parse(match[1]);
-                            summary = parsed['productDetail.product/summary'] || null;
-                            if (summary) break;
-                        }
-                    } catch (e) { }
+                    const parsed = extractBalancedJson(text, '__PRODUCT_DETAIL_INITIAL_STATE__');
+                    if (parsed && parsed['productDetail.product/summary']) {
+                        summary = parsed['productDetail.product/summary'];
+                        break;
+                    }
                 }
             }
         }
@@ -117,7 +156,16 @@ class BlibliAdapter extends BaseClass {
             if (summary.url) productData.url = summary.url;
             if (summary.brand?.name) productData.brand = summary.brand.name;
             if (summary.merchant?.name) productData.seller = summary.merchant.name;
-            if (summary.uniqueSellingPoint) productData.description = String(summary.uniqueSellingPoint).trim();
+            if (summary.uniqueSellingPoint) {
+                productData.description = String(summary.uniqueSellingPoint).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            }
+
+            if (summary.warranty && (summary.warranty.type || summary.warranty.text || summary.warranty.duration)) {
+                productData.systemWarranty = {
+                    type: summary.warranty.type || summary.warranty.text || null,
+                    period: summary.warranty.duration || summary.warranty.text || null
+                };
+            }
 
             if (summary.price) {
                 const offered = summary.price.offered;
@@ -147,11 +195,11 @@ class BlibliAdapter extends BaseClass {
             }
         }
 
-        // --- Layer 2: OpenGraph & Schema.org JSON-LD Fallback ---
+        // --- Layer 2: Schema.org JSON-LD & OpenGraph Fallback (Anti-Homepage Guard) ---
         if (typeof document !== 'undefined') {
             if (!productData.title) {
                 const ogTitle = document.querySelector('meta[property="og:title"]')?.getAttribute('content');
-                if (ogTitle) {
+                if (ogTitle && !/Online Mall Blibli\.com/i.test(ogTitle)) {
                     productData.title = ogTitle.replace(/\s*\|\s*Blibli.*$/i, '').trim();
                 }
             }
@@ -160,7 +208,7 @@ class BlibliAdapter extends BaseClass {
                 const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content')
                     || document.querySelector('meta[property="og:image:secure_url"]')?.getAttribute('content')
                     || document.querySelector('meta[name="twitter:image"]')?.getAttribute('content');
-                if (ogImg && typeof ogImg === 'string' && ogImg.trim()) {
+                if (ogImg && typeof ogImg === 'string' && ogImg.trim() && !ogImg.includes('homepage_fb_rebranding')) {
                     let cImg = ogImg.trim();
                     if (cImg.startsWith('//')) cImg = 'https:' + cImg;
                     if (/^https?:\/\//i.test(cImg)) productData.imageUrl = cImg;
@@ -173,10 +221,11 @@ class BlibliAdapter extends BaseClass {
 
             if (!productData.url || productData.url === 'about:blank') {
                 const ogUrl = document.querySelector('meta[property="og:url"]')?.getAttribute('content');
-                if (ogUrl) productData.url = ogUrl;
+                if (ogUrl && !/^https?:\/\/www\.blibli\.com\/?$/i.test(ogUrl.trim())) {
+                    productData.url = ogUrl;
+                }
             }
 
-            // Schema.org fallback (offers.price / offers.lowPrice & image) (CR-006)
             const jsonLdScripts = document.querySelectorAll('script[type="application/ld+json"]');
             for (const script of jsonLdScripts) {
                 try {
@@ -207,7 +256,6 @@ class BlibliAdapter extends BaseClass {
                 } catch (e) { }
             }
 
-            // OpenGraph price fallback
             if (productData.price === null) {
                 const priceMeta = document.querySelector('meta[property="product:price:amount"]')?.getAttribute('content')
                     || document.querySelector('meta[property="og:price:amount"]')?.getAttribute('content');
@@ -219,21 +267,38 @@ class BlibliAdapter extends BaseClass {
 
             // --- Layer 3: Direct DOM Fallback ---
             if (!productData.title) {
-                const titleEl = document.querySelector('[data-testid="productTitle"]') ||
-                    document.querySelector('.product__title') ||
-                    document.querySelector('h1');
+                const titleEl = document.querySelector('[data-testid="productTitle"]')
+                    || document.querySelector('.product__title')
+                    || document.querySelector('h1');
                 if (titleEl) productData.title = titleEl.textContent.trim();
             }
 
             if (productData.price === null) {
-                const priceEl = document.querySelector('[data-testid="bagRetailContextualDisplayPrice"]') ||
-                    document.querySelector('.pdp-price') ||
-                    document.querySelector('[class*="price"]');
+                const priceEl = document.querySelector('[data-testid="bagRetailContextualDisplayPrice"]')
+                    || document.querySelector('.pdp-price')
+                    || document.querySelector('[class*="price"]');
                 if (priceEl) {
                     const cleanDigits = priceEl.textContent.replace(/[^0-9]/g, '');
                     if (cleanDigits) productData.price = parseInt(cleanDigits, 10);
                 }
             }
+
+            if (!productData.imageUrl) {
+                const imgEl = document.querySelector('[data-testid="productImage"] img')
+                    || document.querySelector('img[data-testid="productImage"]');
+                const src = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src');
+                if (src && /^https?:\/\//i.test(src.trim())) productData.imageUrl = src.trim();
+            }
+        }
+
+        // --- Layer 4: URL Path Slug Fallback ---
+        if (!productData.title && typeof window !== 'undefined' && window.location?.pathname) {
+            try {
+                const segments = window.location.pathname.split('/').filter(Boolean);
+                if (segments[0] === 'p' && segments[1]) {
+                    productData.title = segments[1].replace(/-/g, ' ').trim();
+                }
+            } catch (_) { }
         }
 
         return productData.title ? productData : null;
@@ -243,6 +308,8 @@ class BlibliAdapter extends BaseClass {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { BlibliAdapter };
 }
-if (typeof window !== 'undefined') {
-    window.BlibliAdapter = BlibliAdapter;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.BlibliAdapter = BlibliAdapter;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

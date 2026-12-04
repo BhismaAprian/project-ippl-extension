@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), card selector divSRPProductCard, dan generic extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -82,6 +85,8 @@ const tokopediaManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = tokopediaManifest;
 }
-if (typeof window !== 'undefined') {
-  window.tokopediaManifest = tokopediaManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.tokopediaManifest = tokopediaManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

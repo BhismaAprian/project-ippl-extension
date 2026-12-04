@@ -11,9 +11,12 @@
  * - Smart Recommendations: Ekstraksi 3 produk serupa teratas langsung dari DOM (0 network calls)
  */
 
+(function (root) {
+    'use strict';
+
 const BaseClass = (typeof window !== 'undefined' && window.BaseAdapter)
     ? window.BaseAdapter
-    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : class {});
+    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : (root.BaseAdapter || class {}));
 
 class ShopeeAdapter extends BaseClass {
         get marketplaceName() {
@@ -1216,9 +1219,11 @@ class ShopeeAdapter extends BaseClass {
 }
 
 // Bind ke window object & export UMD-Lite
-if (typeof window !== 'undefined') {
-    window.ShopeeAdapter = ShopeeAdapter;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.ShopeeAdapter = ShopeeAdapter;
 }
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { ShopeeAdapter };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

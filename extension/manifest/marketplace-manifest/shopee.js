@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), Tailwind CSS structure, aria-label, regex innerText, dan hybrid extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -83,6 +86,8 @@ const shopeeManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = shopeeManifest;
 }
-if (typeof window !== 'undefined') {
-  window.shopeeManifest = shopeeManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.shopeeManifest = shopeeManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

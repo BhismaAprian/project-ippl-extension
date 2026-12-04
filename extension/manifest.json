@@ -31,7 +31,9 @@
         "https://blibli.com/*",
         "https://www.blibli.com/cari*",
         "https://api.exa.ai/*",
+        "https://api.magpieiq.com/*",
         "https://api.groq.com/*",
+        "https://generativelanguage.googleapis.com/*",
         "https://*.supabase.co/*",
         "http://localhost:3001/*"
     ],

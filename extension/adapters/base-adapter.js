@@ -8,6 +8,9 @@
  * Tujuan: core logic tidak perlu tahu detail marketplace spesifik.
  */
 
+(function (root) {
+    'use strict';
+
 class BaseAdapter {
     /**
      * Nama marketplace (lowercase, harus match dengan key di SUPPORTED_MARKETPLACES).
@@ -61,6 +64,8 @@ class BaseAdapter {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { BaseAdapter };
 }
-if (typeof window !== 'undefined') {
-    window.BaseAdapter = BaseAdapter;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.BaseAdapter = BaseAdapter;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

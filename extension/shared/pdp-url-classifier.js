@@ -6,6 +6,9 @@
  * Murni URL parsing tanpa dependensi scraping DOM atau jaringan.
  */
 
+(function (root) {
+    'use strict';
+
 const TOKOPEDIA_BLOCKED_FIRST_SEGMENTS = new Set([
     'discovery', 'cart', 'search', 'find', 'help', 'promo', 'hot', 'p',
     'pulsa', 'keuangan', 'mitra', 'user', 'events', 'play', 'login',
@@ -178,11 +181,13 @@ if (typeof module !== 'undefined' && module.exports) {
         detectMarketplaceFromHost
     };
 }
-if (typeof window !== 'undefined') {
-    window.PdpUrlClassifier = {
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.PdpUrlClassifier = {
         classifyUrl,
         isProductUrl,
         normalizeHostname,
         detectMarketplaceFromHost
     };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

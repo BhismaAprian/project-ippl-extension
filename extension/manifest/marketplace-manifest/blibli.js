@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), card selector data-testid productCard, dan generic extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -81,6 +84,8 @@ const blibliManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = blibliManifest;
 }
-if (typeof window !== 'undefined') {
-  window.blibliManifest = blibliManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.blibliManifest = blibliManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

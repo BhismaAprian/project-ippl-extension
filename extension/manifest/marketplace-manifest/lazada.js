@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), card selector data-qa-locator product-item, dan generic extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -82,6 +85,8 @@ const lazadaManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = lazadaManifest;
 }
-if (typeof window !== 'undefined') {
-  window.lazadaManifest = lazadaManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.lazadaManifest = lazadaManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -12,6 +12,9 @@
  * - Mengembalikan kandidat ternormalisasi (Unified Candidate Schema).
  */
 
+(function (root) {
+    'use strict';
+
 const _normalizer = typeof require !== 'undefined'
     ? require('./candidate-normalizer.js')
     : (typeof window !== 'undefined' ? window.CandidateNormalizer : null);
@@ -144,6 +147,8 @@ class NativeSearchProtocol {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { NativeSearchProtocol };
 }
-if (typeof window !== 'undefined') {
-    window.NativeSearchProtocol = NativeSearchProtocol;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.NativeSearchProtocol = NativeSearchProtocol;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
