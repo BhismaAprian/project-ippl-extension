@@ -349,4 +349,81 @@ describe('MagpieProvider — Non-Gated Scraping API & 8s Polling Cap', () => {
         assert.strictEqual(health.httpStatus, 402);
         assert.ok(health.error.includes('402'));
     });
+
+    it('Cascade Union (Resep H) harus menggabungkan Passive HTML <head> rescue, Native Fallback (<2 berharga), dan cache Side Panel 15 kandidat', async () => {
+        const { ProviderRegistry } = require('../extension/shared/provider-registry.js');
+        const { ExaProvider } = require('../extension/shared/providers/exa-provider.js');
+        const { MAX_DISPLAY_CANDIDATES, getCachedProductUnderstanding } = require('../extension/sidepanel/sidepanel.js');
+
+        assert.strictEqual(MAX_DISPLAY_CANDIDATES, 15);
+
+        const registry = new ProviderRegistry();
+        const mockFetch = async (url, init = {}) => {
+            if (String(url).includes('api.exa.ai/search')) {
+                const body = JSON.parse(init.body);
+                if (body.type === 'deep-lite') {
+                    return { ok: true, json: async () => ({ results: [], output: { content: { products: [] } } }) };
+                }
+                if (body.includeDomains[0] === 'blibli.com') {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            results: [{
+                                title: 'ASUS Vivobook 14 A1404ZA Resmi',
+                                url: 'https://www.blibli.com/p/asus-vivobook-14-a1404za/ps--ASU-10001',
+                                text: 'Laptop resmi tanpa nominal harga di indeks'
+                            }]
+                        })
+                    };
+                }
+                return { ok: true, json: async () => ({ results: [] }) };
+            }
+            if (String(url).includes('blibli.com/p/asus-vivobook-14-a1404za')) {
+                return {
+                    ok: true,
+                    text: async () => '<html><head><meta property="og:price:amount" content="6350000"></head></html>'
+                };
+            }
+            return { ok: false, status: 404 };
+        };
+
+        registry.registerProvider(new ExaProvider({ apiKey: 'test-exa-key', fetchFn: mockFetch }));
+        registry.registerProvider({
+            getName: () => 'shopee-native',
+            getPriority: () => 4,
+            isAvailable: async () => true,
+            search: async () => ([
+                { title: 'ASUS Vivobook 14 Native Shopee', url: 'https://shopee.co.id/ASUS-Vivobook-14-i.11.99', price: 6299000 }
+            ])
+        });
+
+        const res = await registry.discoverCrossMarketCandidates(
+            { title: 'ASUS Vivobook 14 A1404ZA', price: 6499000 },
+            {
+                rawProduct: { title: 'ASUS Vivobook 14 A1404ZA', price: 6499000 },
+                fetchFn: mockFetch,
+                enableNativeFallback: true,
+                nativeFallbackMarkets: ['shopee']
+            }
+        );
+
+        const blibliCand = res.candidates.find(c => c.url.includes('blibli.com'));
+        assert.ok(blibliCand);
+        assert.strictEqual(blibliCand.price, 6350000);
+        assert.strictEqual(res.telemetry.passiveHtmlRescued, 1);
+        assert.strictEqual(res.telemetry.nativeFallbackCount, 1);
+
+        let llmCallCount = 0;
+        const fakeAi = {
+            understandProduct: async () => {
+                llmCallCount++;
+                return { clean_query: 'ASUS Vivobook 14 A1404ZA' };
+            }
+        };
+        const p = { url: 'https://www.tokopedia.com/asus/vivobook-14?extParam=src' };
+        const first = await getCachedProductUnderstanding(p, fakeAi, { groqKey: 'k' });
+        const second = await getCachedProductUnderstanding(p, fakeAi, { groqKey: 'k' });
+        assert.strictEqual(llmCallCount, 1);
+        assert.strictEqual(first.clean_query, second.clean_query);
+    });
 });

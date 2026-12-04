@@ -127,6 +127,16 @@ it('Gatekeeper harus menurunkan ambang similarity menjadi 30% dan meloloskan lap
     assert.strictEqual(isCategoryMatch(cand, { category: 'laptop' }, { title: orig, price: 6500000 }, 6400000), true);
 });
 
+it('Gatekeeper stripPromoPrefix harus meloloskan "COD Gratis Bantal Kasur..." namun tetap menolak "Gratis Bantal Hotel" (CR-20261205)', () => {
+    const validMattress = 'COD Gratis Bantal Kasur Lantai Novilla IceMint 25-30cm Spring Bed';
+    const validHdd = 'Free Pouch Seagate One Touch Harddisk Eksternal 4TB Space Gray';
+    const pureAccessory = 'Gratis Bantal Hotel Silicon Hollow Empuk';
+
+    assert.strictEqual(isCategoryMatch(validMattress, kasurAiData, { title: 'Novilla kasur IceMint 90x200cm', price: 950000 }, 940000), true);
+    assert.strictEqual(isCategoryMatch(validHdd, { category: 'Harddisk Eksternal', core_keywords: ['seagate', 'one touch'] }, { title: 'Seagate One Touch 4TB', price: 2799000 }, 2690000), true);
+    assert.strictEqual(isCategoryMatch(pureAccessory, kasurAiData, refKasur, 65000), false);
+});
+
 console.log(`\n========================================`);
 console.log(`HASIL: ${passedTests} / ${totalTests} PENGUJIAN BERHASIL.`);
 console.log(`========================================\n`);

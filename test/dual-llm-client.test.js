@@ -274,4 +274,75 @@ describe('Dual-LLM AIClient (Groq + Gemini) & Exa Deep-Lite Warranty', () => {
         assert.strictEqual(res.clean_query.toLowerCase().includes('bantal'), false);
         assert.strictEqual(res.model, 'Deluxe');
     });
+
+    it('AIClient harus memakai gemini-3.5-flash-lite sebagai default Gemini dan fallback ke gemini-2.5-flash saat HTTP 404', async () => {
+        const calledUrls = [];
+        const ai = new AIClient({
+            fetchFn: async (url) => {
+                calledUrls.push(url);
+                if (url.includes('gemini-3.5-flash-lite')) {
+                    return { ok: false, status: 404, statusText: 'Not Found', text: async () => 'model not found' };
+                }
+                if (url.includes('gemini-2.5-flash')) {
+                    return {
+                        ok: true,
+                        json: async () => ({
+                            candidates: [{ content: { parts: [{ text: JSON.stringify({ best_value: null, cheapest: null, others: [] }) }] } }]
+                        })
+                    };
+                }
+                throw new Error(`Unexpected URL: ${url}`);
+            }
+        });
+
+        assert.strictEqual(ai.geminiModel, 'gemini-3.5-flash-lite');
+        const out = await ai.requestGeminiJson('test prompt', 'test-gemini-key');
+        assert.strictEqual(calledUrls.length, 2);
+        assert.ok(calledUrls[0].includes('gemini-3.5-flash-lite'));
+        assert.ok(calledUrls[1].includes('gemini-2.5-flash'));
+        assert.deepStrictEqual(out.others, []);
+    });
+
+    it('ExaProvider.extractPriceExtended dan searchDeep(partitioned) harus mendukung rb/jt, excludeDomains, dan partisi x2', async () => {
+        const capturedPayloads = [];
+        const exa = new ExaProvider({
+            apiKey: 'test-exa-key',
+            fetchFn: async (url, init) => {
+                const body = JSON.parse(init.body);
+                capturedPayloads.push(body);
+                const isFirst = body.includeDomains.includes('tokopedia.com');
+                return {
+                    ok: true,
+                    json: async () => ({
+                        results: [],
+                        output: {
+                            content: {
+                                products: isFirst
+                                    ? [{ title: 'ASUS Vivobook 14 A1404ZA', url: 'https://www.tokopedia.com/asus/vivobook-14', priceIdr: 6399000, marketplace: 'tokopedia' }]
+                                    : [{ title: 'ASUS Vivobook 14 Lazada', url: 'https://www.lazada.co.id/products/vivobook-14-i1-s2.html', priceIdr: 6450000, marketplace: 'lazada' }]
+                            },
+                            grounding: []
+                        }
+                    })
+                };
+            }
+        });
+
+        assert.strictEqual(exa.extractPriceExtended('Harga Rp 2,79jt cash', 2799000), 2790000);
+        assert.strictEqual(exa.extractPriceExtended('Mulai Rp 950rb', 950000), 950000);
+        assert.strictEqual(exa.extractPriceExtended('{"offered":"2799000"}', 2799000), 2799000);
+        assert.strictEqual(exa.extractPriceExtended('Cicilan Rp 250.000/bln atau Rp 2.799.000', 2799000), 2799000);
+
+        const res = await exa.searchDeep(
+            { brand: 'ASUS', model: 'A1404ZA', category: 'Laptop', title: 'ASUS Vivobook 14 A1404ZA' },
+            { partitioned: true, rawProduct: { title: 'ASUS Vivobook 14 A1404ZA', price: 6499000 } }
+        );
+
+        assert.strictEqual(capturedPayloads.length, 2);
+        assert.deepStrictEqual(capturedPayloads[0].includeDomains, ['tokopedia.com', 'blibli.com']);
+        assert.ok(capturedPayloads[0].excludeDomains.includes('siplah.blibli.com'));
+        assert.deepStrictEqual(capturedPayloads[1].includeDomains, ['lazada.co.id', 'shopee.co.id']);
+        assert.ok(capturedPayloads[1].excludeDomains.includes('sv.shopee.co.id'));
+        assert.strictEqual(res.length, 2);
+    });
 });
