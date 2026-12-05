@@ -151,6 +151,10 @@ class BlibliAdapter extends BaseClass {
             }
         }
 
+        if (summary && this.isStaleSsrState(summary.name ? String(summary.name).trim() : null, summary.url || summary.productCode || null)) {
+            summary = null;
+        }
+
         if (summary) {
             if (summary.name) productData.title = String(summary.name).trim();
             if (summary.url) productData.url = summary.url;

@@ -333,6 +333,12 @@ class ShopeeAdapter extends BaseClass {
 
                 if (!product) continue;
 
+                const jsonTitle = product.name ? String(product.name).trim() : null;
+                const jsonRef = product.url || (Array.isArray(product.offers) ? product.offers[0]?.url : product.offers?.url) || product.productID || null;
+                if (this.isStaleSsrState(jsonTitle, jsonRef)) {
+                    continue;
+                }
+
                 const offer = Array.isArray(product.offers) ? product.offers[0] : (product.offers || {});
                 const rawPrice = offer?.price ?? offer?.lowPrice ?? null;
                 const price = this.normalizePrice(rawPrice);
@@ -907,8 +913,9 @@ class ShopeeAdapter extends BaseClass {
             // Ignore url parsing error
         }
 
-        // Ekstraksi dari masing-masing lapisan
-        const l1 = this.extractFromMfeState() || {};
+        // Ekstraksi dari masing-masing lapisan dengan SPA Stale SSR Guard
+        const rawL1 = this.extractFromMfeState();
+        const l1 = (rawL1 && !this.isStaleSsrState(rawL1.title, rawL1.itemId || rawL1.url)) ? rawL1 : {};
         const l2 = this.extractFromJsonLd() || {};
         const l3 = this.extractFromDom() || {};
 

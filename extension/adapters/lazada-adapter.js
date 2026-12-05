@@ -158,6 +158,9 @@ class LazadaAdapter extends BaseClass {
                     const parsed = JSON.parse(text);
                     const data = findProduct(parsed);
                     if (data) {
+                        if (this.isStaleSsrState(data.name ? String(data.name).trim() : null, data.url || data.sku || null)) {
+                            continue;
+                        }
                         if (data.name) productData.title = String(data.name).trim();
                         if (data.description) productData.description = String(data.description).trim();
                         if (data.image) {

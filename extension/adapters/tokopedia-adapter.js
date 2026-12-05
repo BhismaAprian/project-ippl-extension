@@ -145,6 +145,9 @@ class TokopediaAdapter extends BaseClass {
                     const parsed = JSON.parse(script.textContent);
                     const data = findProduct(parsed);
                     if (data) {
+                        if (this.isStaleSsrState(data.name ? String(data.name).trim() : null, data.url || data.sku || null)) {
+                            continue;
+                        }
                         productData.title = data.name || productData.title;
                         if (data.description && !productData.description) {
                             productData.description = String(data.description).trim();
