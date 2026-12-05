@@ -285,8 +285,41 @@ function getActiveTab() {
         .then((tabs) => (tabs && tabs[0]) ? tabs[0] : null);
 }
 
+function normalizeProductUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    if (typeof window !== 'undefined' && typeof window.canonicalizeUrl === 'function') {
+        return window.canonicalizeUrl(rawUrl);
+    }
+    try {
+        const u = new URL(rawUrl);
+        return (u.origin + u.pathname).replace(/\/+$/, '');
+    } catch (_) {
+        return rawUrl.split('?')[0].replace(/\/+$/, '');
+    }
+}
+
+function extractUrlItemId(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const m = rawUrl.match(/-i\.(\d+)\.(\d+)/i)
+        || rawUrl.match(/\/product\/(\d+)\/(\d+)/i)
+        || rawUrl.match(/-i(\d+)/i)
+        || rawUrl.match(/\/ps--([A-Za-z0-9-]+)/i);
+    return m ? (m[2] || m[1] || '') : '';
+}
+
 function cacheKeyFor(tab) {
-    return 'cache_v2_' + (tab.url || ('tabId_' + tab.id));
+    const normUrl = normalizeProductUrl(tab?.url || '');
+    const itemId = extractUrlItemId(tab?.url || '');
+    if (!normUrl) return `cache_v3_tabId_${tab?.id || 'unknown'}`;
+    return `cache_v3_${normUrl}${itemId ? '_' + itemId : ''}`;
+}
+
+function isCacheValidForTab(cachedData, tab) {
+    if (!cachedData || !cachedData.product || !tab?.url) return false;
+    const cachedNorm = normalizeProductUrl(cachedData.product.url || '');
+    const tabNorm = normalizeProductUrl(tab.url || '');
+    if (!cachedNorm || !tabNorm || cachedNorm !== tabNorm) return false;
+    return Boolean(cachedData.product.title && String(cachedData.product.title).trim().length > 0);
 }
 
 // === Format helpers ===
@@ -1661,6 +1694,60 @@ async function onReanalyze() {
     await analyzeAndCache(tab);
 }
 
+let lastAnalyzedNormUrl = '';
+
+function resetPanelState() {
+    currentAnalysisData = null;
+    currentCandidatesList = [];
+    activeMarketplaceTab = 'all';
+
+    document.querySelectorAll('.marketplace-tab-btn').forEach(b => {
+        const isAll = b.getAttribute('data-source') === 'all';
+        b.classList.toggle('active', isAll);
+        b.setAttribute('aria-selected', isAll ? 'true' : 'false');
+    });
+
+    [
+        els.errorState,
+        els.originalProduct,
+        els.dealCheckerSection,
+        els.reviewSummarySection,
+        els.warrantySection,
+        els.crossMarketSection,
+        els.similarRecsSection,
+        els.bestValueSection,
+        els.cheapestSection,
+        els.otherResultsSection
+    ].forEach(el => hide(el));
+
+    if (els.searchResults) els.searchResults.innerHTML = '';
+    if (els.similarRecsList) els.similarRecsList.innerHTML = '';
+    setLoadingState(true, 'Mendeteksi halaman produk...');
+}
+
+async function handleTabOrUrlChange(tab, { force = false } = {}) {
+    if (!tab || !tab.id) return;
+    const normUrl = normalizeProductUrl(tab.url || '');
+    if (!force && tab.id === currentActiveTabId && normUrl && normUrl === lastAnalyzedNormUrl) {
+        return;
+    }
+
+    currentActiveTabId = tab.id;
+    lastAnalyzedNormUrl = normUrl;
+    resetPanelState();
+
+    const cacheKey = cacheKeyFor(tab);
+    const cached = await chrome.storage.local.get([cacheKey]);
+    if (!force && cached && isCacheValidForTab(cached[cacheKey], tab)) {
+        console.log('[Shopping Intelligence] Strict Cache Hit:', cacheKey);
+        renderAll(cached[cacheKey], tab.id);
+        setLoadingState(false);
+        return;
+    }
+
+    await analyzeAndCache(tab);
+}
+
 // === Lifecycle Init ===
 async function init() {
     await loadKeys();
@@ -1705,24 +1792,31 @@ async function init() {
         });
     });
 
+    // Listener perubahan tab & navigasi URL/SPA (mencegah stale state antar produk)
+    if (typeof chrome !== 'undefined' && chrome.tabs) {
+        if (chrome.tabs.onActivated?.addListener) {
+            chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+                try {
+                    const tab = await chrome.tabs.get(tabId);
+                    if (tab) await handleTabOrUrlChange(tab);
+                } catch (_) { }
+            });
+        }
+        if (chrome.tabs.onUpdated?.addListener) {
+            chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+                if (tabId === currentActiveTabId && (changeInfo.url || changeInfo.status === 'complete')) {
+                    handleTabOrUrlChange(tab);
+                }
+            });
+        }
+    }
+
     const tab = await getActiveTab();
     if (!tab) {
         renderError('Tidak ada tab aktif.');
         return;
     }
-    currentActiveTabId = tab.id;
-
-    // Cek cache
-    const cacheKey = cacheKeyFor(tab);
-    const cached = await chrome.storage.local.get([cacheKey]);
-    if (cached && cached[cacheKey]) {
-        console.log('[Shopping Intelligence] Cache Hit:', cacheKey);
-        renderAll(cached[cacheKey], tab.id);
-        setLoadingState(false);
-        return;
-    }
-
-    await analyzeAndCache(tab);
+    await handleTabOrUrlChange(tab);
 }
 
 const MAX_DISPLAY_CANDIDATES = 15;
@@ -2398,6 +2492,9 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         MAX_DISPLAY_CANDIDATES,
         getCachedProductUnderstanding,
+        normalizeProductUrl,
+        cacheKeyFor,
+        isCacheValidForTab,
         groupCandidatesBySource,
         renderNativeCandidates,
         renderBundleChecklist,
