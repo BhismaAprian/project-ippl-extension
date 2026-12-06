@@ -108,6 +108,7 @@ const els = (typeof document !== 'undefined') ? {
     searchResults: document.getElementById('search-results'),
 
     // Pinned Session Banner & Progressive SRP Collector
+    backToSrpBtn: document.getElementById('backToSrpBtn'),
     otherTabBanner: document.getElementById('otherTabBanner'),
     otherTabLabel: document.getElementById('otherTabLabel'),
     switchToActiveTabBtn: document.getElementById('switchToActiveTabBtn'),
@@ -122,10 +123,24 @@ const els = (typeof document !== 'undefined') ? {
     srpProgressFill: document.getElementById('srpProgressFill'),
     srpNoticeBox: document.getElementById('srpNoticeBox'),
     srpStartBtn: document.getElementById('srpStartBtn'),
+    srpCollect200Btn: document.getElementById('srpCollect200Btn'),
     srpPauseBtn: document.getElementById('srpPauseBtn'),
     srpMoreBtn: document.getElementById('srpMoreBtn'),
     srpRestartBtn: document.getElementById('srpRestartBtn'),
     srpStopBtn: document.getElementById('srpStopBtn'),
+    srpMarketOpportunityCard: document.getElementById('srpMarketOpportunityCard'),
+    srpOppCategory: document.getElementById('srpOppCategory'),
+    srpOppScoreNum: document.getElementById('srpOppScoreNum'),
+    srpOppSubCards: document.getElementById('srpOppSubCards'),
+    srpSummary6Grid: document.getElementById('srpSummary6Grid'),
+    srpValidateExaGeminiBtn: document.getElementById('srpValidateExaGeminiBtn'),
+    srpExaDiagBox: document.getElementById('srpExaDiagBox'),
+    srpGeminiStrategyBox: document.getElementById('srpGeminiStrategyBox'),
+    srpChartsCard: document.getElementById('srpChartsCard'),
+    srpMetricSelect: document.getElementById('srpMetricSelect'),
+    srpAgeChart: document.getElementById('srpAgeChart'),
+    srpPriceChart: document.getElementById('srpPriceChart'),
+    chartTooltip: document.getElementById('chartTooltip'),
     srpSummaryGrid: document.getElementById('srpSummaryGrid'),
     srpStatCount: document.getElementById('srpStatCount'),
     srpStatMin: document.getElementById('srpStatMin'),
@@ -138,6 +153,7 @@ const els = (typeof document !== 'undefined') ? {
     srpExportCsvBtn: document.getElementById('srpExportCsvBtn'),
     srpCopyJsonBtn: document.getElementById('srpCopyJsonBtn'),
     srpHistoryWrap: document.getElementById('srpHistoryWrap'),
+    srpHistoryTitle: document.getElementById('srpHistoryTitle'),
     srpHistoryChips: document.getElementById('srpHistoryChips'),
     srpResultsList: document.getElementById('srpResultsList'),
 
@@ -221,11 +237,14 @@ let srpState = {
     marketplace: '',
     keyword: '',
     pageUrl: '',
+    currentPage: 1,
+    autoPaginate: false,
     status: 'idle',
-    targetCount: 30,
-    estimatedTotal: 60,
+    targetCount: 40,
+    estimatedTotal: 80,
     notice: '',
     items: [],
+    excludedIds: [],
     minimized: false,
     filters: {
         official: false,
@@ -233,8 +252,49 @@ let srpState = {
         gatekeeper: false
     },
     pendingDeleteKey: null,
+    activeSessionId: null,
+    exaCrossMarket: [],
+    geminiInsight: null,
     history: []
 };
+let lastSrpContext = null;
+
+function setSidePanelContextMode(mode) {
+    if (mode === 'SRP' || mode === 'HOME') {
+        show(els.srpCollectorSection);
+        hide(els.buyerWorkspace);
+        hide(els.originalProduct);
+        hide(els.quickActionsBar);
+        hide(els.backToSrpBtn);
+        hide(els.copilotSection);
+        hide(els.errorState);
+    } else {
+        hide(els.srpCollectorSection);
+        show(els.buyerWorkspace);
+        show(els.copilotSection);
+        if (els.backToSrpBtn) {
+            if (lastSrpContext && lastSrpContext.url && lastSrpContext.keyword) {
+                els.backToSrpBtn.textContent = `← Kembali ke Riset "${lastSrpContext.keyword}"`;
+                show(els.backToSrpBtn);
+            } else {
+                hide(els.backToSrpBtn);
+            }
+        }
+    }
+}
+
+function formatShortRupiah(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return '-';
+    if (n >= 1000000) {
+        const jt = (n / 1000000).toFixed(n >= 10000000 ? 1 : 2).replace(/\.0+$/, '').replace(/(\.\d*[1-9])0+$/, '$1').replace('.', ',');
+        return `Rp ${jt} jt`;
+    }
+    if (n >= 1000) {
+        return `Rp ${Math.round(n / 1000).toLocaleString('id-ID')} rb`;
+    }
+    return `Rp ${Math.round(n).toLocaleString('id-ID')}`;
+}
 
 // === State Helpers ===
 function show(el) {
@@ -441,12 +501,14 @@ const CONTENT_SCRIPTS_TO_INJECT = [
 
 const SRP_SCRIPTS_TO_INJECT = [
     'shared/pdp-url-classifier.js',
+    'shared/keyword-research-store.js',
     'manifest/marketplace-manifest/shopee.js',
     'manifest/marketplace-manifest/tokopedia.js',
     'manifest/marketplace-manifest/lazada.js',
     'manifest/marketplace-manifest/blibli.js',
     'content/native-search-parser.js',
-    'content/srp-collector.js'
+    'content/srp-collector.js',
+    'content/srp-inpage-overlay.js'
 ];
 
 async function ensureSrpCollectorInjected(tabId) {
@@ -1622,25 +1684,88 @@ async function analyze(tab, runId = currentRunId) {
     const isStaleRun = () => runId !== currentRunId;
     currentActiveTabId = tab.id;
 
-    // Fast-path: halaman non-marketplace (chrome://, about:, situs lain) langsung berhenti tanpa spinner panjang
+    // Fast-path: halaman non-marketplace (chrome://, about:, situs lain) -> tampilkan Keyword Terakhir (N) jika ada
     if (tab.url && !isSupportedMarketplaceUrl(tab.url)) {
+        if (typeof window.KeywordResearchStore?.getRecentKeywords === 'function') {
+            const recent = await window.KeywordResearchStore.getRecentKeywords(12).catch(() => []);
+            if (recent.length > 0) {
+                srpState.history = recent;
+                srpState.status = 'completed';
+                srpState.items = recent[0].items || [];
+                srpState.keyword = recent[0].keyword || '';
+                srpState.marketplace = recent[0].marketplace || 'shopee';
+                srpState.pageUrl = recent[0].url || '';
+                srpState.activeSessionId = recent[0].id;
+                srpState.currentPage = 1;
+                setGlobalLoading(false);
+                setSidePanelContextMode('HOME');
+                renderSrpSection();
+                return { pageType: 'SRP_HISTORY_HOME', tab };
+            }
+        }
+        setSidePanelContextMode('PDP');
         throw new Error('Buka halaman produk atau pencarian di Shopee, Tokopedia, Lazada, atau Blibli untuk mulai menganalisis.');
     }
 
+    // Fast-path klasifikasi URL SRP sebelum menunggu IPC agar halaman pencarian langsung terdeteksi (v1.2.0)
+    const preClassify = (typeof window.PdpUrlClassifier?.classifyPageType === 'function' && tab.url)
+        ? window.PdpUrlClassifier.classifyPageType(tab.url)
+        : null;
+
     // 1. Deteksi Halaman (Hard Timeout 2500ms)
     console.log('[SI:Pipeline] Step 1: Deteksi halaman marketplace...');
-    setGlobalLoading(true, 'Mendeteksi halaman produk...');
+    setGlobalLoading(true, 'Mendeteksi halaman...');
     let detection = null;
     try {
         detection = await sendMessage(tab.id, { action: 'DETECT_PAGE' }, 2500);
     } catch (e) {
-        console.error('[SI:Pipeline] DETECT_PAGE error:', e);
-        throw e;
+        if (preClassify && preClassify.pageType === 'SRP') {
+            detection = {
+                isProduct: false,
+                isSrp: true,
+                pageType: 'SRP',
+                marketplace: preClassify.marketplace,
+                keyword: preClassify.keyword || '',
+                url: tab.url
+            };
+        } else {
+            console.error('[SI:Pipeline] DETECT_PAGE error:', e);
+            throw e;
+        }
     }
     if (isStaleRun()) return null;
 
+    if ((!detection || (!detection.isProduct && !detection.isSrp && detection.pageType !== 'SRP')) && preClassify?.pageType === 'SRP') {
+        detection = {
+            isProduct: false,
+            isSrp: true,
+            pageType: 'SRP',
+            marketplace: preClassify.marketplace,
+            keyword: preClassify.keyword || '',
+            url: tab.url
+        };
+    }
+
     if (!detection || (!detection.isProduct && !detection.isSrp && detection.pageType !== 'SRP')) {
-        const reason = (detection && detection.reason) ? detection.reason : 'Buka halaman produk di Shopee, Tokopedia, Lazada, atau Blibli.';
+        // Jika berada di beranda marketplace tapi punya sesi riset tersimpan, tampilkan Keyword Terakhir (N)
+        if (typeof window.KeywordResearchStore?.getRecentKeywords === 'function') {
+            const recent = await window.KeywordResearchStore.getRecentKeywords(12).catch(() => []);
+            if (recent.length > 0) {
+                srpState.history = recent;
+                srpState.status = 'completed';
+                srpState.items = recent[0].items || [];
+                srpState.keyword = recent[0].keyword || '';
+                srpState.marketplace = recent[0].marketplace || 'shopee';
+                srpState.pageUrl = recent[0].url || '';
+                srpState.activeSessionId = recent[0].id;
+                srpState.currentPage = 1;
+                setGlobalLoading(false);
+                setSidePanelContextMode('HOME');
+                renderSrpSection();
+                return { pageType: 'SRP_HISTORY_HOME', tab };
+            }
+        }
+        const reason = (detection && detection.reason) ? detection.reason : 'Buka halaman produk atau pencarian di Shopee, Tokopedia, Lazada, atau Blibli.';
         throw new Error(reason);
     }
 
@@ -1652,6 +1777,8 @@ async function analyze(tab, runId = currentRunId) {
             tab
         };
     }
+
+    setSidePanelContextMode('PDP');
 
     pinnedSession = {
         tabId: tab.id,
@@ -2205,6 +2332,7 @@ async function analyzeActiveProduct(force = false, explicitTab = null) {
             if (cached && isCacheValidForTab(cached[cacheKey], tab)) {
                 console.log('[Shopping Intelligence] Strict Cache Hit:', cacheKey);
                 renderAll(cached[cacheKey], tab.id);
+                setSidePanelContextMode('PDP');
                 pinnedSession = {
                     tabId: tab.id,
                     url: tab.url || '',
@@ -2223,10 +2351,15 @@ async function analyzeActiveProduct(force = false, explicitTab = null) {
         }
 
         if (data.pageType === 'SRP') {
-            enterSrpMode(tab, data.detection);
+            await enterSrpMode(tab, data.detection);
             return { skipped: false, pageType: 'SRP', runId };
         }
 
+        if (data.pageType === 'SRP_HISTORY_HOME') {
+            return { skipped: false, pageType: 'SRP_HISTORY_HOME', runId };
+        }
+
+        setSidePanelContextMode('PDP');
         renderAll(data, tab.id);
         pinnedSession = {
             tabId: tab.id,
@@ -2364,13 +2497,13 @@ function isTemporaryNativeSearchUrl(rawUrl) {
 
 function scheduleDebouncedTabAnalysis(tab, delayMs = 550) {
     if (tabChangeDebounceTimer) clearTimeout(tabChangeDebounceTimer);
-    tabChangeDebounceTimer = setTimeout(() => {
+    tabChangeDebounceTimer = setTimeout(async () => {
         tabChangeDebounceTimer = null;
         if (!tab || !tab.id) return;
+        if (await isEphemeralTab(tab.id, tab.url || '')) return;
         const normUrl = normalizeProductUrl(tab.url || '');
         if (!normUrl || normUrl === lastAnalyzedUrl) return;
-        if (!isSupportedMarketplaceUrl(tab.url || '')) return;
-        if (isTemporaryNativeSearchUrl(tab.url || '') && isAnalyzing) return;
+        if (deepSearchControl.active && isTemporaryNativeSearchUrl(tab.url || '')) return;
         analyzeActiveProduct(false, tab);
     }, delayMs);
 }
@@ -2404,8 +2537,8 @@ async function handleActivatedTab(tabId) {
         return;
     }
 
-    // Guard 2: Abaikan tab non-marketplace atau tab pencarian sementara agar tidak memicu loop
-    if (!isSupportedMarketplaceUrl(tab.url || '') || isTemporaryNativeSearchUrl(tab.url || '')) {
+    // Guard 2: Hanya abaikan tab pencarian sementara saat DeepSearch sedang aktif; tab SRP pengguna tetap masuk Mode Riset Keyword!
+    if (deepSearchControl.active && isTemporaryNativeSearchUrl(tab.url || '')) {
         return;
     }
 
@@ -2491,13 +2624,24 @@ async function init() {
             });
         }
         if (chrome.tabs.onUpdated?.addListener) {
-            chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+            chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
                 if (tabId !== currentActiveTabId) return;
                 if (!changeInfo.url) return; // Hanya bereaksi saat URL benar-benar berubah, bukan setiap status ping
+                if (await isEphemeralTab(tabId, tab?.url || '')) return;
+                if (deepSearchControl.active && isTemporaryNativeSearchUrl(tab?.url || '')) return;
                 const normNewUrl = normalizeProductUrl(tab?.url || '');
                 if (!normNewUrl || normNewUrl === lastAnalyzedUrl) return;
-                if (!isSupportedMarketplaceUrl(tab?.url || '') || isTemporaryNativeSearchUrl(tab?.url || '')) return;
                 if (isAnalyzing && tabId === pinnedSession.tabId && normNewUrl === pinnedSession.normUrl) {
+                    return;
+                }
+                // Jika sedang dalam job auto-pagination SRP di tab & keyword yang sama, jangan reset panel
+                const cls = typeof window.PdpUrlClassifier?.classifyPageType === 'function'
+                    ? window.PdpUrlClassifier.classifyPageType(tab?.url || '')
+                    : null;
+                if (cls?.pageType === 'SRP' && srpState.autoPaginate && (srpState.status === 'collecting' || srpState.status === 'paginating')
+                    && cls.marketplace === srpState.marketplace
+                    && cls.keyword.toLowerCase() === String(srpState.keyword || '').toLowerCase()) {
+                    srpState.pageUrl = tab.url || srpState.pageUrl;
                     return;
                 }
                 scheduleDebouncedTabAnalysis(tab, 550);
@@ -3176,6 +3320,58 @@ function initWebCommandCenterSync() {
             if (changes.activeBundleChecklist?.newValue) {
                 renderBundleChecklist(changes.activeBundleChecklist.newValue);
             }
+            // Sinkronisasi UI-only dari in-page Shadow DOM overlay ke Side Panel saat mode SRP aktif.
+            // DILARANG memanggil analyzeActiveProduct() di sini (Anti-Loop Guard 2).
+            const isSrpVisible = els.srpCollectorSection && !els.srpCollectorSection.classList.contains('hidden');
+            if (isSrpVisible && changes.si_keyword_research_v1?.newValue) {
+                const rawMap = changes.si_keyword_research_v1.newValue;
+                const sessionsMap = (rawMap && typeof rawMap === 'object' && !Array.isArray(rawMap)) ? rawMap : {};
+                srpState.history = Object.values(sessionsMap)
+                    .filter((s) => s && s.id && s.keyword)
+                    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+                    .slice(0, 12)
+                    .map((s) => ({
+                        id: s.id,
+                        key: s.id,
+                        keyword: s.keyword,
+                        marketplace: s.marketplace,
+                        url: s.url || s.pageUrl || '',
+                        count: Array.isArray(s.items) ? s.items.length : 0,
+                        updatedAt: s.updatedAt
+                    }));
+                if (srpState.activeSessionId && sessionsMap[srpState.activeSessionId]) {
+                    const updatedSession = sessionsMap[srpState.activeSessionId];
+                    if (Array.isArray(updatedSession.items)) {
+                        srpState.items = updatedSession.items;
+                    }
+                    srpState.excludedIds = Array.isArray(updatedSession.excludedIds)
+                        ? updatedSession.excludedIds
+                        : [];
+                }
+                renderSrpSection();
+            }
+            if (isSrpVisible && changes.si_seller_keyword_research_v1?.newValue && srpState.activeSessionId) {
+                const snap = changes.si_seller_keyword_research_v1.newValue[srpState.activeSessionId];
+                if (snap) {
+                    if (Array.isArray(snap.excludedIds)) {
+                        srpState.excludedIds = snap.excludedIds;
+                    }
+                    if (Array.isArray(snap.exaCrossMarket)) {
+                        srpState.exaCrossMarket = snap.exaCrossMarket;
+                    }
+                    if (snap.geminiInsight) {
+                        srpState.geminiInsight = snap.geminiInsight;
+                        if (els.srpGeminiStrategyBox) {
+                            show(els.srpGeminiStrategyBox);
+                            const recPriceLine = snap.geminiInsight.recommendedPrice > 0
+                                ? ` (Rekomendasi harga masuk: ${formatSrpRupiah(snap.geminiInsight.recommendedPrice)})`
+                                : '';
+                            els.srpGeminiStrategyBox.innerHTML = `<strong>Strategi Masuk Pasar AI${recPriceLine}:</strong> ${escapeHtml(snap.geminiInsight.summary || '-')}`;
+                        }
+                    }
+                    renderSrpSection();
+                }
+            }
         });
     }
 }
@@ -3315,29 +3511,45 @@ async function persistSrpHistory() {
 
 function renderSrpHistoryChips() {
     if (!els.srpHistoryWrap || !els.srpHistoryChips) return;
-    if (!srpState.history || srpState.history.length === 0) {
+    const list = Array.isArray(srpState.history) ? srpState.history : [];
+    if (els.srpHistoryTitle) {
+        els.srpHistoryTitle.textContent = `Keyword terakhir (${list.length})`;
+    }
+    if (list.length === 0) {
         hide(els.srpHistoryWrap);
         els.srpHistoryChips.innerHTML = '';
         return;
     }
 
     show(els.srpHistoryWrap);
-    els.srpHistoryChips.innerHTML = srpState.history.map((h) => {
-        const escapedKey = escapeHtml(h.key);
+    const activeId = srpState.activeSessionId || (srpState.keyword ? `${(srpState.marketplace || 'shopee').toLowerCase()}::${srpState.keyword.toLowerCase()}` : '');
+    const ordered = [...list].sort((a, b) => {
+        const aId = a.id || a.key || '';
+        const bId = b.id || b.key || '';
+        if (aId === activeId && bId !== activeId) return -1;
+        if (bId === activeId && aId !== activeId) return 1;
+        return 0;
+    });
+
+    els.srpHistoryChips.innerHTML = ordered.map((h) => {
+        const chipId = h.id || h.key || '';
+        const escapedKey = escapeHtml(chipId);
         const label = escapeHtml(`${h.keyword} (${h.marketplace})`);
-        if (srpState.pendingDeleteKey === h.key) {
+        const isActive = chipId && chipId === activeId;
+        if (srpState.pendingDeleteKey === chipId) {
             return `
-                <span class="srp-chip" data-chip-key="${escapedKey}">
-                    <span class="srp-chip-btn">${label}</span>
-                    <button type="button" class="srp-chip-confirm-yes" data-action="confirm-del" data-key="${escapedKey}" aria-label="Konfirmasi hapus">Hapus ✓</button>
-                    <button type="button" class="srp-chip-confirm-no" data-action="cancel-del" data-key="${escapedKey}" aria-label="Batal hapus">✕</button>
+                <span class="srp-history-chip-wrap ${isActive ? 'active' : ''}" data-chip-key="${escapedKey}">
+                    <span class="srp-history-confirm">Hapus?
+                        <button type="button" class="srp-history-confirm-btn yes" data-action="confirm-del" data-key="${escapedKey}" aria-label="Konfirmasi hapus">✓</button>
+                        <button type="button" class="srp-history-confirm-btn" data-action="cancel-del" data-key="${escapedKey}" aria-label="Batal hapus">✕</button>
+                    </span>
                 </span>
             `;
         }
         return `
-            <span class="srp-chip" data-chip-key="${escapedKey}">
-                <button type="button" class="srp-chip-btn" data-action="open-history" data-url="${escapeHtml(h.url || '')}">${label}</button>
-                <button type="button" class="srp-chip-del" data-action="ask-del" data-key="${escapedKey}" aria-label="Hapus riwayat ${escapeHtml(h.keyword)}">×</button>
+            <span class="srp-history-chip-wrap ${isActive ? 'active' : ''}" data-chip-key="${escapedKey}">
+                <button type="button" class="srp-history-chip-btn" data-action="open-history" data-id="${escapedKey}" data-url="${escapeHtml(h.url || '')}">${label}</button>
+                <button type="button" class="srp-history-chip-del" data-action="ask-del" data-key="${escapedKey}" aria-label="Hapus riwayat ${escapeHtml(h.keyword)}">×</button>
             </span>
         `;
     }).join('');
@@ -3355,11 +3567,20 @@ function renderSrpSection() {
     }
 
     const totalCount = srpState.items.length;
-    const denom = Math.max(srpState.estimatedTotal || 60, totalCount, srpState.targetCount || 30, 1);
+    const denom = Math.max(srpState.estimatedTotal || 80, totalCount, srpState.targetCount || 40, 1);
     const pct = totalCount === 0 ? 0 : Math.min(100, Math.round((totalCount / denom) * 100));
 
     if (els.srpProgressCount) {
-        els.srpProgressCount.textContent = `${totalCount} / ±${srpState.estimatedTotal || 60}`;
+        const pageSuffix = srpState.currentPage > 1 || srpState.autoPaginate
+            ? ` · Halaman ${srpState.currentPage || 1}`
+            : '';
+        if (srpState.status === 'completed') {
+            els.srpProgressCount.textContent = `${totalCount} produk terkumpul${pageSuffix}`;
+        } else if (srpState.targetCount >= 200) {
+            els.srpProgressCount.textContent = `${totalCount} / 200+ produk${pageSuffix}`;
+        } else {
+            els.srpProgressCount.textContent = `${totalCount} / ±${srpState.estimatedTotal || 80} produk terkumpul${pageSuffix}`;
+        }
     }
     if (els.srpProgressFill) {
         els.srpProgressFill.style.width = `${pct}%`;
@@ -3369,17 +3590,21 @@ function renderSrpSection() {
     }
 
     const statusMap = {
-        idle: 'Siap mengumpulkan kandidat dari halaman ini',
-        collecting: 'Mengumpulkan kandidat secara bertahap...',
+        idle: 'Siap mengumpulkan produk dari halaman ini',
+        collecting: 'Mengumpulkan produk secara bertahap...',
+        paginating: `Berpindah ke Halaman ${(srpState.currentPage || 1) + 1}...`,
         waiting: 'Menunggu pemuatan kartu produk...',
         paused: 'Koleksi dijeda sementara',
-        rate_limited_paused: 'Dijeda otomatis (indikasi rate-limit halaman)',
+        paused_rate_limit: 'Dijeda sebentar...',
+        rate_limited_paused: 'Dijeda sebentar...',
         completed: 'Koleksi tahap ini selesai',
         blocked: 'Dihentikan karena tantangan keamanan halaman',
         stopped: 'Koleksi dihentikan'
     };
     if (els.srpStatusText) {
-        els.srpStatusText.textContent = statusMap[srpState.status] || statusMap.idle;
+        els.srpStatusText.textContent = srpState.notice && srpState.status === 'paginating'
+            ? srpState.notice
+            : (statusMap[srpState.status] || statusMap.idle);
     }
 
     if (els.srpNoticeBox) {
@@ -3391,21 +3616,40 @@ function renderSrpSection() {
         }
     }
 
-    const isCollecting = srpState.status === 'collecting' || srpState.status === 'waiting';
-    const isPaused = srpState.status === 'paused' || srpState.status === 'rate_limited_paused';
+    const isCollecting = srpState.status === 'collecting' || srpState.status === 'waiting' || srpState.status === 'paginating';
+    const isRateLimited = srpState.status === 'paused_rate_limit' || srpState.status === 'rate_limited_paused';
+    const isPaused = srpState.status === 'paused' || isRateLimited;
     const hasItems = totalCount > 0;
+    const maxCapReached = totalCount >= 240;
 
     if (els.srpStartBtn) els.srpStartBtn.classList.toggle('hidden', isCollecting || isPaused || hasItems);
+    if (els.srpCollect200Btn) els.srpCollect200Btn.classList.toggle('hidden', isCollecting || isPaused || totalCount >= 200);
     if (els.srpPauseBtn) {
         els.srpPauseBtn.classList.toggle('hidden', !isCollecting && !isPaused);
-        els.srpPauseBtn.textContent = isPaused ? 'Lanjut' : 'Jeda';
+        els.srpPauseBtn.textContent = isPaused ? 'Lanjutkan' : 'Jeda';
     }
-    if (els.srpMoreBtn) els.srpMoreBtn.classList.toggle('hidden', isCollecting || (!hasItems && srpState.status !== 'completed'));
+    if (els.srpMoreBtn) {
+        els.srpMoreBtn.classList.toggle('hidden', isCollecting || (!hasItems && srpState.status !== 'completed'));
+        els.srpMoreBtn.disabled = isRateLimited || maxCapReached;
+        els.srpMoreBtn.textContent = isRateLimited
+            ? 'Dijeda sebentar...'
+            : (maxCapReached ? 'Batas aman sesi tercapai (240)' : '+ Muat Lebih Banyak (+40)');
+    }
     if (els.srpRestartBtn) els.srpRestartBtn.classList.toggle('hidden', !hasItems && !isPaused);
     if (els.srpStopBtn) els.srpStopBtn.classList.toggle('hidden', !isCollecting && !isPaused);
 
     const visibleItems = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
     const stats = computeSrpStats(visibleItems);
+    const summary = typeof window.KeywordResearchStore?.computeMarketSummary === 'function'
+        ? window.KeywordResearchStore.computeMarketSummary(visibleItems)
+        : {
+            totalProducts: stats.count,
+            minPrice: stats.min,
+            maxPrice: stats.max,
+            medianPrice: stats.median,
+            officialRatioPct: stats.count ? Math.round((visibleItems.filter(i => i.isOfficial).length / stats.count) * 100) : 0,
+            avgRating: null
+        };
 
     if (els.srpSummaryGrid) els.srpSummaryGrid.classList.toggle('hidden', srpState.minimized || !hasItems);
     if (els.srpToolbar) els.srpToolbar.classList.toggle('hidden', srpState.minimized || !hasItems);
@@ -3414,10 +3658,74 @@ function renderSrpSection() {
         els.srpToggleMinimizeBtn.textContent = srpState.minimized ? 'Tampilkan' : 'Sembunyikan';
     }
 
-    if (els.srpStatCount) els.srpStatCount.textContent = String(stats.count);
-    if (els.srpStatMin) els.srpStatMin.textContent = formatSrpRupiah(stats.min);
-    if (els.srpStatMedian) els.srpStatMedian.textContent = formatSrpRupiah(stats.median);
-    if (els.srpStatMax) els.srpStatMax.textContent = formatSrpRupiah(stats.max);
+    if (els.srpStatCount) els.srpStatCount.textContent = String(summary.totalProducts);
+    if (els.srpStatMin) {
+        els.srpStatMin.textContent = summary.minPrice > 0
+            ? `${formatSrpRupiah(summary.minPrice)} - ${formatSrpRupiah(summary.maxPrice)}`
+            : '-';
+    }
+    if (els.srpStatMedian) els.srpStatMedian.textContent = formatSrpRupiah(summary.medianPrice);
+    if (els.srpStatMax) {
+        els.srpStatMax.textContent = summary.avgRating
+            ? `${summary.officialRatioPct}% · ★ ${summary.avgRating}`
+            : `${summary.officialRatioPct}%`;
+    }
+
+    // Bagian 5 & 6: Market Size, Opportunity Score (0-100) & Dual Interactive Bar Charts
+    if (els.srpMarketOpportunityCard && els.srpChartsCard) {
+        const showAnalytics = !srpState.minimized && visibleItems.length > 0 && typeof window.KeywordResearchStore?.computeMarketOpportunity === 'function';
+        els.srpMarketOpportunityCard.classList.toggle('hidden', !showAnalytics);
+        els.srpChartsCard.classList.toggle('hidden', !showAnalytics);
+
+        if (showAnalytics) {
+            const opp = window.KeywordResearchStore.computeMarketOpportunity(visibleItems, srpState.excludedIds);
+            if (els.srpOppScoreNum) els.srpOppScoreNum.textContent = String(opp.score);
+            if (els.srpOppCategory) {
+                els.srpOppCategory.textContent = opp.excludedCount > 0
+                    ? `${opp.categoryLabel} · ${opp.excludedCount} dikecualikan`
+                    : opp.categoryLabel;
+            }
+            if (els.srpOppSubCards) {
+                els.srpOppSubCards.innerHTML = opp.subCards.map((sc) => `
+                    <div class="srp-opp-subcard ${sc.status}">
+                        <div class="srp-stat-label">${escapeHtml(sc.label)}</div>
+                        <div class="srp-stat-val">${escapeHtml(sc.valueText)}</div>
+                    </div>
+                `).join('');
+            }
+            if (els.srpSummary6Grid) {
+                const s6 = opp.summary6;
+                els.srpSummary6Grid.innerHTML = `
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Produk dianalisis</div><div class="srp-stat-val">${s6.totalProducts}</div></div>
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Rentang harga</div><div class="srp-stat-val">${formatSrpRupiah(s6.minPrice)}–${formatSrpRupiah(s6.maxPrice)}</div></div>
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Market size (est.)</div><div class="srp-stat-val">~${formatSrpRupiah(s6.marketSizeEst30d)}</div></div>
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Rata-rata omzet/bln</div><div class="srp-stat-val">~${formatSrpRupiah(s6.avgRevenueEst30d)}</div></div>
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Terjual/bln (pasar)</div><div class="srp-stat-val">~${s6.monthlySoldEst.toLocaleString('id-ID')}</div></div>
+                    <div class="srp-sum6-box"><div class="srp-stat-label">Umur listing</div><div class="srp-stat-val">${escapeHtml(s6.ageRangeLabel)}</div></div>
+                `;
+            }
+
+            const metricKey = els.srpMetricSelect?.value || 'revenue_30d';
+            const renderBars = (container, buckets) => {
+                if (!container) return;
+                const maxVal = Math.max(1, ...buckets.map((b) => Number(b.value) || 0));
+                container.innerHTML = buckets.map((b) => {
+                    const pctH = Math.max(8, Math.round(((Number(b.value) || 0) / maxVal) * 100));
+                    const valLabel = metricKey === 'revenue_30d' ? formatSrpRupiah(b.value) : `${Number(b.value || 0).toLocaleString('id-ID')}`;
+                    return `
+                        <div class="bar-col" tabindex="0" data-tip="${escapeHtml(b.label)}: ${escapeHtml(valLabel)} (${b.count} produk)">
+                            <div class="bar-track-v">
+                                <div class="bar-fill" style="height: ${pctH}%;"></div>
+                            </div>
+                            <div class="bar-label">${escapeHtml(b.label)}</div>
+                        </div>
+                    `;
+                }).join('');
+            };
+            renderBars(els.srpAgeChart, window.KeywordResearchStore.buildListingAgeBuckets(visibleItems, metricKey, srpState.excludedIds));
+            renderBars(els.srpPriceChart, window.KeywordResearchStore.buildPriceRangeBuckets(visibleItems, metricKey, srpState.excludedIds, 8));
+        }
+    }
 
     if (els.srpResultsList && !srpState.minimized) {
         if (visibleItems.length === 0) {
@@ -3425,23 +3733,25 @@ function renderSrpSection() {
                 ? '<div class="empty-note">Tidak ada kandidat yang cocok dengan filter aktif.</div>'
                 : '';
         } else {
-            els.srpResultsList.innerHTML = visibleItems.map((it, idx) => `
-                <div class="srp-item-row">
-                    <div class="srp-item-main">
-                        <a href="${escapeHtml(it.url || '#')}" target="_blank" rel="noopener noreferrer" class="srp-item-title">${escapeHtml(it.title)}</a>
-                        <div class="srp-item-meta">
-                            <span>${escapeHtml((it.marketplace || srpState.marketplace || '').toUpperCase())}</span>
-                            ${it.rating ? `<span>Rating ${escapeHtml(String(it.rating))}</span>` : ''}
-                            ${it.sold ? `<span>${escapeHtml(it.sold)}</span>` : ''}
-                            ${it.isOfficial ? '<span class="srp-badge-official">Official</span>' : ''}
+            els.srpResultsList.innerHTML = visibleItems.map((it, idx) => {
+                const priceDisplay = (it.hasPriceRange && it.priceMax > it.priceMin)
+                    ? `${formatShortRupiah(it.priceMin)} - ${formatShortRupiah(it.priceMax)}`
+                    : formatSrpRupiah(it.price);
+                return `
+                <div class="compact-product-card srp-item-row">
+                    ${it.imageUrl ? `<img src="${escapeHtml(it.imageUrl)}" alt="${escapeHtml(it.title)}" class="srp-product-thumb" data-fallback-thumb="1" />` : `<div class="compact-card-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`}
+                    <div class="compact-card-body srp-item-main">
+                        <a href="${escapeHtml(it.url || '#')}" target="_blank" rel="noopener noreferrer" class="compact-card-title srp-item-title">${escapeHtml(it.title)}</a>
+                        <div class="compact-card-meta-row srp-item-meta">
+                            <span class="compact-card-price srp-item-price tabular-nums">${escapeHtml(priceDisplay)}</span>
+                            ${it.isOfficial ? '<span class="status-badge green">Mall/Official</span>' : ''}
+                            ${it.rating ? `<span class="similar-rating-tag">★ ${escapeHtml(String(it.rating))}</span>` : ''}
                         </div>
                     </div>
-                    <div class="srp-item-right">
-                        <div class="srp-item-price tabular-nums">${formatSrpRupiah(it.price)}</div>
-                        <button type="button" class="btn btn-secondary btn-xs" data-srp-basket-idx="${idx}">+ Basket</button>
-                    </div>
+                    <button type="button" class="compact-card-cta" data-srp-audit-url="${escapeHtml(it.url || '')}" data-srp-basket-idx="${idx}">Audit</button>
                 </div>
-            `).join('');
+            `;
+            }).join('');
         }
     }
 
@@ -3458,17 +3768,51 @@ async function sendSrpCommand(action, extra = {}) {
         marketplace: srpState.marketplace,
         ...extra
     };
+    const shouldInjectRetry = (resp, err) => {
+        if (resp && resp.ok !== undefined) return false;
+        if (!err) return true; // Tidak ada listener srp-collector di tab SPA -> perlu injeksi!
+        const msg = String(err?.message || '');
+        return msg.includes('Receiving end') || msg.includes('port closed') || msg.includes('TIMEOUT');
+    };
     try {
-        return await sendRawMessage(tabId, payload);
-    } catch (err) {
-        if (String(err?.message || '').includes('Receiving end does not exist')) {
-            const injected = await ensureSrpCollectorInjected(tabId);
-            if (injected) {
-                return await sendRawMessage(tabId, payload);
-            }
+        const res = await sendRawMessage(tabId, payload, 5000);
+        if (!shouldInjectRetry(res, null)) {
+            return res;
         }
-        throw err;
+    } catch (err) {
+        if (!shouldInjectRetry(null, err)) {
+            throw err;
+        }
     }
+    const injected = await ensureSrpCollectorInjected(tabId);
+    if (injected) {
+        return await sendRawMessage(tabId, payload, 5000);
+    }
+    return null;
+}
+
+async function persistSellerResearchData(items) {
+    if (!srpState.keyword || !Array.isArray(items) || items.length === 0) return;
+    if (typeof window.KeywordResearchStore?.saveSellerResearchSnapshot !== 'function') return;
+    const id = window.KeywordResearchStore.buildSessionId(srpState.marketplace || 'shopee', srpState.keyword);
+    const opp = window.KeywordResearchStore.computeMarketOpportunity(items, srpState.excludedIds);
+    const metricKey = els.srpMetricSelect?.value || 'revenue_30d';
+    const ageBuckets = window.KeywordResearchStore.buildListingAgeBuckets(items, metricKey, srpState.excludedIds);
+    const priceBuckets = window.KeywordResearchStore.buildPriceRangeBuckets(items, metricKey, srpState.excludedIds, 8);
+    await window.KeywordResearchStore.saveSellerResearchSnapshot({
+        id,
+        keyword: srpState.keyword,
+        marketplace: srpState.marketplace || 'shopee',
+        url: srpState.pageUrl || '',
+        items,
+        excludedIds: srpState.excludedIds || [],
+        opportunityScore: opp,
+        marketSummary: opp.summary6,
+        ageBuckets,
+        priceBuckets,
+        exaCrossMarket: srpState.exaCrossMarket || [],
+        geminiInsight: srpState.geminiInsight || null
+    }).catch(() => false);
 }
 
 async function handleSrpProgress(payload) {
@@ -3480,19 +3824,40 @@ async function handleSrpProgress(payload) {
     srpState.keyword = payload.keyword || srpState.keyword;
     srpState.targetCount = payload.targetCount || srpState.targetCount;
     srpState.estimatedTotal = payload.estimatedTotal || srpState.estimatedTotal;
-    srpState.notice = payload.notice || '';
+    if (payload.currentPage) srpState.currentPage = Number(payload.currentPage) || 1;
+    if (typeof payload.autoPaginate === 'boolean') srpState.autoPaginate = payload.autoPaginate;
+    srpState.notice = payload.notice || payload.statusMessage || '';
     if (Array.isArray(payload.items)) {
         srpState.items = payload.items;
     }
 
     if ((srpState.status === 'completed' || srpState.items.length > 0) && srpState.keyword) {
-        srpState.history = saveSrpHistoryEntry(srpState.history, {
-            keyword: srpState.keyword,
-            marketplace: srpState.marketplace,
-            url: srpState.pageUrl,
-            count: srpState.items.length
-        });
-        await persistSrpHistory();
+        if (typeof window.KeywordResearchStore?.upsertKeywordBatch === 'function') {
+            const session = await window.KeywordResearchStore.upsertKeywordBatch({
+                marketplace: srpState.marketplace || 'shopee',
+                keyword: srpState.keyword,
+                pageUrl: srpState.pageUrl || '',
+                items: srpState.items,
+                excludedIds: srpState.excludedIds || [],
+                replace: false
+            }).catch(() => null);
+            if (session) {
+                srpState.activeSessionId = session.id;
+                srpState.excludedIds = Array.isArray(session.excludedIds) ? session.excludedIds : [];
+                srpState.history = await window.KeywordResearchStore.getRecentKeywords(12).catch(() => srpState.history);
+            }
+            if (srpState.status === 'completed') {
+                await persistSellerResearchData(srpState.items);
+            }
+        } else {
+            srpState.history = saveSrpHistoryEntry(srpState.history, {
+                keyword: srpState.keyword,
+                marketplace: srpState.marketplace,
+                url: srpState.pageUrl,
+                count: srpState.items.length
+            });
+            await persistSrpHistory();
+        }
     }
 
     renderSrpSection();
@@ -3500,31 +3865,117 @@ async function handleSrpProgress(payload) {
 
 async function enterSrpMode(tab, detection) {
     setLoadingState(false);
-    hide(els.errorState);
-    await loadSrpHistory();
+    setSidePanelContextMode('SRP');
 
-    const sameTabSameUrl = srpState.tabId === tab.id && srpState.pageUrl === (tab.url || '');
-    srpState.tabId = tab.id;
-    srpState.marketplace = detection?.marketplace || srpState.marketplace || 'unknown';
-    srpState.keyword = detection?.keyword || '';
-    srpState.pageUrl = tab.url || '';
-    if (!sameTabSameUrl) {
-        srpState.status = 'idle';
-        srpState.items = [];
-        srpState.notice = '';
-        srpState.targetCount = 30;
-        srpState.estimatedTotal = 60;
+    if (typeof window.KeywordResearchStore?.getRecentKeywords === 'function') {
+        srpState.history = await window.KeywordResearchStore.getRecentKeywords(12).catch(() => []);
+    } else {
+        await loadSrpHistory();
     }
 
+    const marketplace = detection?.marketplace || srpState.marketplace || 'shopee';
+    const keyword = (detection?.keyword || '').trim();
+    const sessionId = (keyword && typeof window.KeywordResearchStore?.buildSessionId === 'function')
+        ? window.KeywordResearchStore.buildSessionId(marketplace, keyword)
+        : null;
+
+    srpState.tabId = tab.id;
+    srpState.marketplace = marketplace;
+    srpState.keyword = keyword;
+    srpState.pageUrl = tab.url || '';
+    srpState.activeSessionId = sessionId;
+    srpState.exaCrossMarket = [];
+    srpState.geminiInsight = null;
+    hide(els.srpExaDiagBox);
+    hide(els.srpGeminiStrategyBox);
+
+    // 1. Cek apakah ada job auto-pagination aktif di si_active_srp_job_v1 (pindah Halaman 1 -> 2 -> 3 -> 4)
+    let activeJob = null;
+    try {
+        const storedJob = await chrome.storage.local.get(['si_active_srp_job_v1']);
+        const job = storedJob?.si_active_srp_job_v1;
+        if (job && job.active && (Date.now() - (job.updatedAt || 0) < 180000)
+            && job.marketplace === marketplace
+            && (!keyword || String(job.keyword || '').toLowerCase() === keyword.toLowerCase())) {
+            activeJob = job;
+        }
+    } catch (_) { }
+
+    if (activeJob) {
+        srpState.items = Array.isArray(activeJob.items) ? activeJob.items : [];
+        srpState.currentPage = Number(activeJob.currentPage) || 2;
+        srpState.targetCount = Number(activeJob.targetCount) || 200;
+        srpState.autoPaginate = true;
+        srpState.status = 'collecting';
+        srpState.notice = `Melanjutkan koleksi di Halaman ${srpState.currentPage}...`;
+        renderSrpSection();
+        try {
+            await sendSrpCommand('SRP_START_COLLECT', {
+                reset: false,
+                seedItems: srpState.items,
+                targetBatch: srpState.targetCount,
+                maxSessionItems: 240,
+                autoPaginate: true,
+                currentPage: srpState.currentPage
+            });
+        } catch (_) { }
+        return;
+    }
+
+    // 2. Cek apakah keyword ini sudah tersimpan di KeywordResearchStore
+    const existingSession = (sessionId && typeof window.KeywordResearchStore?.getKeywordSession === 'function')
+        ? await window.KeywordResearchStore.getKeywordSession(sessionId).catch(() => null)
+        : null;
+
+    if (existingSession && Array.isArray(existingSession.items) && existingSession.items.length > 0) {
+        srpState.items = existingSession.items;
+        srpState.excludedIds = Array.isArray(existingSession.excludedIds) ? existingSession.excludedIds : [];
+        srpState.status = 'completed';
+        srpState.currentPage = 1;
+        srpState.autoPaginate = false;
+        srpState.notice = '';
+        renderSrpSection();
+        return;
+    }
+
+    // 3. Keyword baru -> mulai batch pertama (40 produk) secara otomatis agar langsung hidup tanpa kotak cari tambahan
+    srpState.status = 'collecting';
+    srpState.items = [];
+    srpState.excludedIds = [];
+    srpState.currentPage = 1;
+    srpState.autoPaginate = false;
+    srpState.targetCount = 40;
+    srpState.estimatedTotal = 80;
+    srpState.notice = 'Memindai halaman pencarian...';
     renderSrpSection();
+
+    try {
+        await sendSrpCommand('SRP_START_COLLECT', { targetBatch: 40, maxSessionItems: 240, autoPaginate: false });
+    } catch (err) {
+        srpState.status = 'idle';
+        srpState.notice = 'Klik Mulai Riset Keyword atau Kumpulkan 200+ Produk untuk memulai.';
+        renderSrpSection();
+    }
 }
 
 function initSrpControls() {
     if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
         chrome.runtime.onMessage.addListener((msg) => {
-            if (msg?.action === 'SRP_COLLECT_PROGRESS') {
+            if (msg?.action === 'SRP_COLLECT_PROGRESS' || msg?.action === 'SRP_COLLECTION_PROGRESS') {
                 handleSrpProgress(msg);
             }
+        });
+    }
+
+    if (els.backToSrpBtn) {
+        els.backToSrpBtn.addEventListener('click', async () => {
+            if (!lastSrpContext?.url) return;
+            const targetTabId = lastSrpContext.tabId || currentActiveTabId;
+            try {
+                if (targetTabId && chrome.tabs?.update) {
+                    await chrome.tabs.update(targetTabId, { url: lastSrpContext.url });
+                }
+            } catch (_) { }
         });
     }
 
@@ -3532,10 +3983,13 @@ function initSrpControls() {
         els.srpStartBtn.addEventListener('click', async () => {
             try {
                 srpState.status = 'collecting';
-                srpState.notice = '';
+                srpState.targetCount = 40;
+                srpState.autoPaginate = false;
+                srpState.currentPage = 1;
+                srpState.notice = 'Memindai halaman pencarian...';
                 renderSrpSection();
-                const res = await sendSrpCommand('SRP_COLLECT_START', { targetCount: 30 });
-                if (res?.state) await handleSrpProgress(res.state);
+                const res = await sendSrpCommand('SRP_START_COLLECT', { targetBatch: 40, maxSessionItems: 240, autoPaginate: false });
+                if (res?.state && !res.started) await handleSrpProgress(res.state);
             } catch (e) {
                 srpState.notice = 'Gagal memulai koleksi. Muat ulang halaman pencarian dan coba lagi.';
                 srpState.status = 'idle';
@@ -3544,9 +3998,137 @@ function initSrpControls() {
         });
     }
 
+    if (els.srpCollect200Btn) {
+        els.srpCollect200Btn.addEventListener('click', async () => {
+            try {
+                srpState.status = 'collecting';
+                srpState.targetCount = 200;
+                srpState.autoPaginate = true;
+                srpState.notice = 'Mengumpulkan hingga 200+ produk lintas halaman...';
+                renderSrpSection();
+                const res = await sendSrpCommand('SRP_START_COLLECT', {
+                    reset: srpState.items.length === 0,
+                    seedItems: srpState.items,
+                    targetBatch: 200,
+                    maxSessionItems: 240,
+                    autoPaginate: true,
+                    currentPage: srpState.currentPage || 1
+                });
+                if (res?.state && !res.started) await handleSrpProgress(res.state);
+            } catch (e) {
+                srpState.notice = 'Gagal memulai koleksi 200+. Muat ulang halaman pencarian lalu coba lagi.';
+                srpState.status = 'idle';
+                renderSrpSection();
+            }
+        });
+    }
+
+    if (els.srpMetricSelect) {
+        els.srpMetricSelect.addEventListener('change', () => renderSrpSection());
+    }
+
+    [els.srpAgeChart, els.srpPriceChart].forEach((chartEl) => {
+        if (!chartEl || !els.chartTooltip) return;
+        const showTip = (e) => {
+            const col = e.target.closest('.bar-col');
+            if (!col) return;
+            els.chartTooltip.textContent = col.getAttribute('data-tip') || '';
+            show(els.chartTooltip);
+        };
+        chartEl.addEventListener('mouseover', showTip);
+        chartEl.addEventListener('focusin', showTip);
+        chartEl.addEventListener('mouseout', () => hide(els.chartTooltip));
+        chartEl.addEventListener('focusout', () => hide(els.chartTooltip));
+    });
+
+    if (els.srpValidateExaGeminiBtn) {
+        els.srpValidateExaGeminiBtn.addEventListener('click', async () => {
+            const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
+            if (!srpState.keyword || items.length === 0) return;
+            els.srpValidateExaGeminiBtn.disabled = true;
+            if (els.srpExaDiagBox) {
+                show(els.srpExaDiagBox);
+                els.srpExaDiagBox.textContent = 'Menghubungi Exa API lintas marketplace...';
+            }
+            try {
+                const { exaKey, geminiKey } = await chrome.storage.local.get(['exaKey', 'geminiKey']);
+                let exaResults = [];
+                let exaMs = 0;
+                let exaErrMsg = null;
+
+                if (exaKey && typeof window.ExaProvider === 'function') {
+                    const t0 = Date.now();
+                    try {
+                        const exaProv = new window.ExaProvider({ apiKey: exaKey });
+                        exaResults = await withTimeout(
+                            exaProv.search(srpState.keyword, { numResultsPerDomain: 3, useGeneralQuery: true }),
+                            12000,
+                            'Exa Cross-Market'
+                        );
+                    } catch (err) {
+                        exaErrMsg = err?.message || 'Gagal menghubungi Exa API';
+                    }
+                    exaMs = Date.now() - t0;
+                    srpState.exaCrossMarket = exaResults;
+
+                    if (els.srpExaDiagBox) {
+                        show(els.srpExaDiagBox);
+                        if (exaErrMsg) {
+                            els.srpExaDiagBox.innerHTML = `<strong>Diagnostik Exa API:</strong> Gagal (${exaMs} ms) - ${escapeHtml(exaErrMsg)}`;
+                        } else {
+                            const linksHtml = exaResults.slice(0, 4).map((r) => {
+                                const mLabel = escapeHtml(r.marketplace || 'Marketplace');
+                                const pLabel = r.price ? ` · ${formatSrpRupiah(r.price)}` : '';
+                                return `<li><a href="${escapeHtml(r.url || '#')}" target="_blank" rel="noopener noreferrer">[${mLabel}] ${escapeHtml((r.title || 'Produk').slice(0, 58))}${pLabel}</a></li>`;
+                            }).join('');
+                            els.srpExaDiagBox.innerHTML = `
+                                <div><strong>Diagnostik Exa API:</strong> Terhubung (${exaMs} ms) · ${exaResults.length} referensi lintas marketplace</div>
+                                ${linksHtml ? `<ul class="exa-diag-links">${linksHtml}</ul>` : '<div class="srp-stat-label">Belum ada tautan lintas marketplace yang lolos filter.</div>'}
+                            `;
+                        }
+                    }
+                } else if (els.srpExaDiagBox) {
+                    show(els.srpExaDiagBox);
+                    els.srpExaDiagBox.textContent = 'Isi Exa API Key di ikon Pengaturan (⚙️) untuk validasi lintas marketplace nyata.';
+                }
+
+                if (typeof window.AIClient === 'function' && typeof window.KeywordResearchStore?.computeMarketOpportunity === 'function') {
+                    const opp = window.KeywordResearchStore.computeMarketOpportunity(items, srpState.excludedIds);
+                    const metricKey = els.srpMetricSelect?.value || 'revenue_30d';
+                    const buckets = {
+                        ageBuckets: window.KeywordResearchStore.buildListingAgeBuckets(items, metricKey, srpState.excludedIds),
+                        priceBuckets: window.KeywordResearchStore.buildPriceRangeBuckets(items, metricKey, srpState.excludedIds, 8)
+                    };
+                    const ai = new window.AIClient();
+                    const strategy = await withTimeout(
+                        ai.analyzeMarketEntryStrategy(opp.summary6, buckets, exaResults, { geminiKey }),
+                        8000,
+                        'Strategi Masuk Pasar AI'
+                    ).catch(() => ({
+                        status: 'FALLBACK_LOCAL',
+                        recommendedPrice: opp.summary6.minPrice,
+                        summary: 'Masuk di sekitar median harga pasar dan fokus pada varian dengan keluhan kompetitor tinggi.'
+                    }));
+                    srpState.geminiInsight = strategy;
+                    if (els.srpGeminiStrategyBox) {
+                        show(els.srpGeminiStrategyBox);
+                        const recPriceLine = strategy.recommendedPrice > 0
+                            ? ` (Rekomendasi harga masuk: ${formatSrpRupiah(strategy.recommendedPrice)})`
+                            : '';
+                        els.srpGeminiStrategyBox.innerHTML = `<strong>Strategi Masuk Pasar AI${recPriceLine}:</strong> ${escapeHtml(strategy.summary || '-')}`;
+                    }
+                    await persistSellerResearchData(items);
+                }
+            } finally {
+                els.srpValidateExaGeminiBtn.disabled = false;
+            }
+        });
+    }
+
     if (els.srpPauseBtn) {
         els.srpPauseBtn.addEventListener('click', async () => {
-            const action = (srpState.status === 'paused' || srpState.status === 'rate_limited_paused') ? 'SRP_COLLECT_RESUME' : 'SRP_COLLECT_PAUSE';
+            const isPausedNow = srpState.status === 'paused' || srpState.status === 'paused_rate_limit' || srpState.status === 'rate_limited_paused';
+            const action = isPausedNow ? 'SRP_COLLECT_RESUME' : 'SRP_COLLECT_PAUSE';
             try {
                 const res = await sendSrpCommand(action);
                 if (res?.state) await handleSrpProgress(res.state);
@@ -3558,9 +4140,11 @@ function initSrpControls() {
         els.srpMoreBtn.addEventListener('click', async () => {
             try {
                 srpState.status = 'collecting';
+                srpState.autoPaginate = true;
+                srpState.notice = 'Memuat +40 produk berikutnya...';
                 renderSrpSection();
-                const res = await sendSrpCommand('SRP_COLLECT_MORE', { additionalCount: 30 });
-                if (res?.state) await handleSrpProgress(res.state);
+                const res = await sendSrpCommand('SRP_LOAD_MORE', { increment: 40, maxSessionItems: 240, autoPaginate: true });
+                if (res?.state && !res.started) await handleSrpProgress(res.state);
             } catch (_) { }
         });
     }
@@ -3568,11 +4152,20 @@ function initSrpControls() {
     if (els.srpRestartBtn) {
         els.srpRestartBtn.addEventListener('click', async () => {
             try {
+                if (srpState.activeSessionId && typeof window.KeywordResearchStore?.resetKeywordSession === 'function') {
+                    await window.KeywordResearchStore.resetKeywordSession(srpState.activeSessionId).catch(() => null);
+                }
+                try { await chrome.storage.local.remove(['si_active_srp_job_v1']); } catch (_) { }
                 srpState.items = [];
+                srpState.excludedIds = [];
+                srpState.currentPage = 1;
+                srpState.autoPaginate = false;
+                srpState.targetCount = 40;
                 srpState.status = 'collecting';
+                srpState.notice = 'Memindai ulang dari posisi atas...';
                 renderSrpSection();
-                const res = await sendSrpCommand('SRP_COLLECT_RESTART', { targetCount: 30 });
-                if (res?.state) await handleSrpProgress(res.state);
+                const res = await sendSrpCommand('SRP_RESTART', { targetBatch: 40, maxSessionItems: 240, autoPaginate: false });
+                if (res?.state && !res.started) await handleSrpProgress(res.state);
             } catch (_) { }
         });
     }
@@ -3609,7 +4202,14 @@ function initSrpControls() {
         els.srpExportCsvBtn.addEventListener('click', () => {
             const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
             if (!items.length) return;
-            const csv = buildSrpCsv(items);
+            const csv = typeof window.KeywordResearchStore?.buildMarketCsv === 'function'
+                ? window.KeywordResearchStore.buildMarketCsv({
+                    keyword: srpState.keyword,
+                    marketplace: srpState.marketplace,
+                    items,
+                    excludedIds: srpState.excludedIds
+                })
+                : buildSrpCsv(items);
             const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -3651,12 +4251,32 @@ function initSrpControls() {
             }
             if (action === 'confirm-del' && key) {
                 srpState.pendingDeleteKey = null;
-                srpState.history = deleteSrpHistoryEntry(srpState.history, key);
-                await persistSrpHistory();
+                if (typeof window.KeywordResearchStore?.deleteKeywordSession === 'function') {
+                    await window.KeywordResearchStore.deleteKeywordSession(key).catch(() => false);
+                    srpState.history = await window.KeywordResearchStore.getRecentKeywords(12).catch(() => []);
+                } else {
+                    srpState.history = deleteSrpHistoryEntry(srpState.history, key);
+                    await persistSrpHistory();
+                }
                 renderSrpHistoryChips();
                 return;
             }
             if (action === 'open-history') {
+                const sessionId = btn.getAttribute('data-id');
+                if (sessionId && typeof window.KeywordResearchStore?.getKeywordSession === 'function') {
+                    const session = await window.KeywordResearchStore.getKeywordSession(sessionId).catch(() => null);
+                    if (session) {
+                        srpState.activeSessionId = session.id;
+                        srpState.keyword = session.keyword;
+                        srpState.marketplace = session.marketplace;
+                        srpState.items = session.items || [];
+                        srpState.excludedIds = Array.isArray(session.excludedIds) ? session.excludedIds : [];
+                        srpState.status = 'completed';
+                        srpState.notice = '';
+                        renderSrpSection();
+                        return;
+                    }
+                }
                 const targetUrl = btn.getAttribute('data-url');
                 if (targetUrl && currentActiveTabId && chrome.tabs?.update) {
                     try {
@@ -3669,6 +4289,25 @@ function initSrpControls() {
 
     if (els.srpResultsList) {
         els.srpResultsList.addEventListener('click', async (event) => {
+            const auditBtn = event.target.closest('button[data-srp-audit-url]');
+            if (auditBtn) {
+                const targetUrl = auditBtn.getAttribute('data-srp-audit-url');
+                if (targetUrl) {
+                    lastSrpContext = {
+                        tabId: srpState.tabId || currentActiveTabId,
+                        url: srpState.pageUrl,
+                        keyword: srpState.keyword,
+                        marketplace: srpState.marketplace
+                    };
+                    const tabId = srpState.tabId || currentActiveTabId;
+                    if (tabId && chrome.tabs?.update) {
+                        try {
+                            await chrome.tabs.update(tabId, { url: targetUrl });
+                        } catch (_) { }
+                    }
+                }
+                return;
+            }
             const btn = event.target.closest('button[data-srp-basket-idx]');
             if (!btn || !window.ProjectBasket) return;
             const idx = parseInt(btn.getAttribute('data-srp-basket-idx'), 10);

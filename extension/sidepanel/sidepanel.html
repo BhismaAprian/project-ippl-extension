@@ -24,7 +24,7 @@
                 </span>
                 <div class="brand-text-group">
                     <span class="brand-name">Shopping Intelligence</span>
-                    <span class="version-tag" id="version">v1.1.3</span>
+                    <span class="version-tag" id="version">v1.2.0</span>
                 </div>
             </div>
             <div class="header-actions">
@@ -57,6 +57,11 @@
                     <button id="dismissOtherTabBtn" type="button" class="btn btn-secondary btn-sm" aria-label="Tutup pemberitahuan">Tutup</button>
                 </div>
             </div>
+
+            <!-- Tombol Kembali ke Riset Keyword (saat masuk PDP dari daftar SRP) -->
+            <button id="backToSrpBtn" type="button" class="btn btn-secondary btn-sm back-to-srp-btn hidden">
+                ← Kembali ke Riset
+            </button>
 
             <!-- Kartu Produk Aktif Ringkas + Aksi Cepat -->
             <section id="originalProduct" class="card card-hero hidden" aria-label="Produk Aktif"></section>
@@ -93,7 +98,7 @@
                 <div class="srp-progress-wrap">
                     <div class="srp-progress-top">
                         <span id="srpStatusText" class="srp-status-text">Siap mengumpulkan kandidat dari halaman ini</span>
-                        <span id="srpProgressCount" class="srp-progress-count tabular-nums">0 / ±60</span>
+                        <span id="srpProgressCount" class="srp-progress-count tabular-nums">0 / ±40</span>
                     </div>
                     <div class="metric-track srp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="srpProgressBar">
                         <div id="srpProgressFill" class="metric-fill srp-fill" style="width: 0%"></div>
@@ -102,28 +107,69 @@
                 </div>
 
                 <div class="srp-controls">
-                    <button id="srpStartBtn" type="button" class="btn btn-primary btn-sm">Kumpulkan Kandidat</button>
+                    <button id="srpStartBtn" type="button" class="btn btn-primary btn-sm">Mulai Riset Keyword</button>
+                    <button id="srpCollect200Btn" type="button" class="btn btn-secondary btn-sm">Kumpulkan 200+ Produk</button>
                     <button id="srpPauseBtn" type="button" class="btn btn-secondary btn-sm hidden">Jeda</button>
-                    <button id="srpMoreBtn" type="button" class="btn btn-secondary btn-sm hidden">Muat +30</button>
+                    <button id="srpMoreBtn" type="button" class="btn btn-primary btn-sm hidden">+ Muat Lebih Banyak (+40)</button>
                     <button id="srpRestartBtn" type="button" class="btn btn-secondary btn-sm hidden">Restart</button>
                     <button id="srpStopBtn" type="button" class="btn btn-secondary btn-sm hidden">Berhenti</button>
                 </div>
 
+                <!-- Bagian 5: Market Size & Skor Peluang (0-100) -->
+                <div id="srpMarketOpportunityCard" class="srp-opportunity-card hidden">
+                    <div class="srp-opp-head">
+                        <div>
+                            <div class="srp-opp-title">Skor Peluang Pasar</div>
+                            <div id="srpOppCategory" class="srp-opp-cat">Layak</div>
+                        </div>
+                        <div class="srp-opp-score-badge"><span id="srpOppScoreNum">0</span>/100</div>
+                    </div>
+                    <div id="srpOppSubCards" class="srp-opp-subgrid"></div>
+                    <div id="srpSummary6Grid" class="srp-summary6-grid"></div>
+                    <div class="srp-ai-validate-row">
+                        <button id="srpValidateExaGeminiBtn" type="button" class="btn btn-primary btn-sm btn-full">Validasi Lintas Market (Exa + Gemini)</button>
+                    </div>
+                    <div id="srpExaDiagBox" class="diag-box hidden"></div>
+                    <div id="srpGeminiStrategyBox" class="diag-box hidden"></div>
+                </div>
+
+                <!-- Bagian 6: Dua Diagram Batang Interaktif -->
+                <div id="srpChartsCard" class="srp-charts-card hidden">
+                    <div class="srp-charts-head">
+                        <span class="srp-charts-title">Distribusi Pasar</span>
+                        <select id="srpMetricSelect" class="srp-metric-select" aria-label="Tampilkan data menurut">
+                            <option value="revenue_30d">Omzet 30 Hari Terakhir (est.)</option>
+                            <option value="competitor_count">Jumlah Kompetitor</option>
+                            <option value="total_sold">Penjualan Total</option>
+                            <option value="monthly_sold">Penjualan 30 Hari (est.)</option>
+                        </select>
+                    </div>
+                    <div class="srp-chart-block">
+                        <div class="srp-chart-label">Distribusi berdasarkan Umur Listing</div>
+                        <div id="srpAgeChart" class="srp-bar-chart"></div>
+                    </div>
+                    <div class="srp-chart-block">
+                        <div class="srp-chart-label">Distribusi berdasarkan Rentang Harga</div>
+                        <div id="srpPriceChart" class="srp-bar-chart"></div>
+                    </div>
+                    <div id="chartTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+                </div>
+
                 <div id="srpSummaryGrid" class="srp-summary-grid hidden">
                     <div class="srp-stat-box">
-                        <div class="srp-stat-label">Kandidat Valid</div>
+                        <div class="srp-stat-label">Total Produk</div>
                         <div id="srpStatCount" class="srp-stat-val tabular-nums">0</div>
                     </div>
                     <div class="srp-stat-box">
-                        <div class="srp-stat-label">Harga Termurah</div>
+                        <div class="srp-stat-label">Rentang Harga</div>
                         <div id="srpStatMin" class="srp-stat-val tabular-nums">-</div>
                     </div>
                     <div class="srp-stat-box">
-                        <div class="srp-stat-label">Median Pasar</div>
+                        <div class="srp-stat-label">Median Harga</div>
                         <div id="srpStatMedian" class="srp-stat-val tabular-nums">-</div>
                     </div>
                     <div class="srp-stat-box">
-                        <div class="srp-stat-label">Harga Termahal</div>
+                        <div class="srp-stat-label">Official / Mall</div>
                         <div id="srpStatMax" class="srp-stat-val tabular-nums">-</div>
                     </div>
                 </div>
@@ -141,7 +187,7 @@
                 </div>
 
                 <div id="srpHistoryWrap" class="srp-history-wrap hidden">
-                    <div class="srp-history-label">Riwayat kata kunci:</div>
+                    <div id="srpHistoryTitle" class="srp-history-label">Keyword terakhir (0)</div>
                     <div id="srpHistoryChips" class="srp-history-chips"></div>
                 </div>
 
@@ -467,7 +513,7 @@
                 <input id="inputGeminiKey" type="password" placeholder="Masukkan Gemini API Key..." autocomplete="off">
                 <div class="btn-row">
                     <button id="saveKeysBtn" type="button" class="btn btn-primary btn-save">Simpan 4 Kunci API</button>
-                    <button id="testApisBtn" type="button" class="btn btn-secondary">Uji Koneksi 4 API</button>
+                    <button id="testApisBtn" type="button" class="btn btn-secondary">Tes Koneksi Exa &amp; Gemini</button>
                 </div>
                 <small id="keyStatus" aria-live="polite"></small>
                 <div id="apiDiagResults" class="diag-box hidden" aria-live="polite"></div>
@@ -489,6 +535,7 @@
     <script src="../shared/ai-client.js"></script>
     <script src="../shared/variant-review-analyzer.js"></script>
     <script src="../shared/price-history-store.js"></script>
+    <script src="../shared/keyword-research-store.js"></script>
     <script src="../shared/project-basket.js"></script>
     <script src="../shared/gatekeeper.js"></script>
     <script src="../shared/candidate-normalizer.js"></script>
