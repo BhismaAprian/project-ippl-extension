@@ -596,8 +596,270 @@ const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
 const LOCAL_WATCHLIST_ALARM_NAME = 'si-local-watchlist-check';
 const LOCAL_WATCHLIST_STORAGE_KEY = 'si_local_watchlist_v1';
 const LOCAL_HISTORY_STORAGE_KEY = 'si_price_history_v1';
+const SELLER_RESEARCH_STORAGE_KEY = 'si_seller_keyword_research_v1';
 const WATCHLIST_ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEV_LOCAL_BYPASS_TOKEN = 'dev-local-bypass-token';
+
+/**
+ * Helper parsing harga Rupiah realistis dari snippet teks Exa (v1.2.0).
+ */
+function extractRupiahFromSnippet(text) {
+    if (!text || typeof text !== 'string') return null;
+    const match = text.match(/Rp\.?\s*([0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,9})/i);
+    if (!match || !match[1]) return null;
+    const digits = match[1].replace(/[^\d]/g, '');
+    const val = parseInt(digits, 10);
+    if (!Number.isFinite(val) || val < 1000 || val > 500000000) return null;
+    return val;
+}
+
+function detectMarketplaceLabel(url) {
+    const u = String(url || '').toLowerCase();
+    if (u.includes('shopee.co.id')) return 'Shopee';
+    if (u.includes('tokopedia.com')) return 'Tokopedia';
+    if (u.includes('lazada.co.id')) return 'Lazada';
+    if (u.includes('blibli.com')) return 'Blibli';
+    return 'Marketplace';
+}
+
+async function fetchJsonWithTimeout(fetchFn, url, init, timeoutMs = 8000) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const res = await fetchFn(url, { ...init, signal: controller?.signal });
+        let data = null;
+        try {
+            data = await res.json();
+        } catch (_) { }
+        return { ok: Boolean(res?.ok), status: res?.status || 0, data };
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+/**
+ * Pengujian koneksi Exa API langsung dari Service Worker (CORS-safe, MV3).
+ */
+async function testExaConnection(deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    let exaKey = deps.exaKey || '';
+    if (!exaKey && storage?.get) {
+        try {
+            const stored = await storage.get(['exaKey']);
+            exaKey = String(stored?.exaKey || '').trim();
+        } catch (_) { }
+    }
+    if (!exaKey) {
+        return { ok: false, status: null, latencyMs: 0, error: 'Exa API Key kosong.' };
+    }
+    if (!fetchFn) {
+        return { ok: false, status: null, latencyMs: 0, error: 'Fetch API tidak tersedia.' };
+    }
+    const t0 = Date.now();
+    try {
+        const res = await fetchJsonWithTimeout(fetchFn, 'https://api.exa.ai/search', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': exaKey
+            },
+            body: JSON.stringify({
+                query: 'kasur busa',
+                numResults: 1,
+                type: 'auto'
+            })
+        }, 6000);
+        const latencyMs = Date.now() - t0;
+        return {
+            ok: res.ok,
+            status: res.status,
+            latencyMs,
+            error: res.ok ? null : (res.data?.error || `HTTP ${res.status}`)
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            status: null,
+            latencyMs: Date.now() - t0,
+            error: err?.name === 'AbortError' ? 'Timeout koneksi Exa API' : (err?.message || 'Gagal menghubungi Exa API')
+        };
+    }
+}
+
+/**
+ * Validasi lintas marketplace (Exa 4 domain) + Strategi Masuk Pasar AI (Gemini / fallback lokal).
+ * Dijalankan di Service Worker agar aman dari pembatasan CORS halaman Shopee (v1.2.0 / ADR-23).
+ */
+async function runExaGeminiMarketValidation(payload = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    const keyword = String(payload.keyword || '').trim();
+    const sessionId = String(payload.sessionId || '').trim();
+    const marketSummary = payload.marketSummary || {};
+    const buckets = payload.buckets || {};
+
+    let exaKey = deps.exaKey || '';
+    let geminiKey = deps.geminiKey || '';
+    if ((!exaKey || !geminiKey) && storage?.get) {
+        try {
+            const stored = await storage.get(['exaKey', 'geminiKey']);
+            if (!exaKey) exaKey = String(stored?.exaKey || '').trim();
+            if (!geminiKey) geminiKey = String(stored?.geminiKey || '').trim();
+        } catch (_) { }
+    }
+
+    let exaResults = [];
+    let exaLatencyMs = 0;
+    let exaStatus = 'Exa API Key belum diisi di Pengaturan';
+
+    if (exaKey && keyword && fetchFn) {
+        const domains = ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'];
+        const t0 = Date.now();
+        const settled = await Promise.allSettled(domains.map((domain) =>
+            fetchJsonWithTimeout(fetchFn, 'https://api.exa.ai/search', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-api-key': exaKey
+                },
+                body: JSON.stringify({
+                    query: keyword,
+                    includeDomains: [domain],
+                    numResults: 3,
+                    type: 'auto',
+                    contents: { text: { maxCharacters: 400 } }
+                })
+            }, 8000)
+        ));
+        exaLatencyMs = Date.now() - t0;
+
+        const seenUrls = new Set();
+        let anyOk = false;
+        let firstErr = null;
+        for (const outcome of settled) {
+            if (outcome.status === 'fulfilled' && outcome.value?.ok) {
+                anyOk = true;
+                const list = Array.isArray(outcome.value.data?.results) ? outcome.value.data.results : [];
+                for (const r of list) {
+                    const url = String(r?.url || '').trim();
+                    if (!url || !/^https?:\/\//i.test(url)) continue;
+                    const norm = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
+                    if (seenUrls.has(norm)) continue;
+                    seenUrls.add(norm);
+                    exaResults.push({
+                        title: String(r?.title || 'Produk Marketplace').trim(),
+                        url,
+                        marketplace: detectMarketplaceLabel(url),
+                        price: extractRupiahFromSnippet(`${r?.title || ''} ${r?.text || ''}`)
+                    });
+                }
+            } else if (!firstErr) {
+                if (outcome.status === 'fulfilled') {
+                    firstErr = outcome.value?.data?.error || `HTTP ${outcome.value?.status || 0}`;
+                } else {
+                    firstErr = outcome.reason?.message || 'Gagal koneksi Exa';
+                }
+            }
+        }
+        exaStatus = anyOk
+            ? `Terhubung (${exaResults.length} hasil)`
+            : `Gagal Exa (${firstErr || 'Kesalahan jaringan'})`;
+    }
+
+    const fallbackPrice = Number(marketSummary.medianPrice || marketSummary.minPrice || 0);
+    let geminiInsight = {
+        status: 'FALLBACK_LOCAL',
+        recommendedPrice: fallbackPrice,
+        summary: 'Mode lokal: Masuk di sekitar median harga pasar dan fokus pada varian dengan keluhan kompetitor tertinggi.'
+    };
+
+    if (geminiKey && fetchFn) {
+        const prompt = `Anda adalah analis strategi pasar e-commerce Indonesia. Berikan ringkasan strategi masuk pasar singkat (maksimal 3 kalimat Bahasa Indonesia faktual tanpa kata promosi berlebihan) berdasarkan data berikut:
+Kata kunci: ${keyword}
+Ringkasan Pasar: ${JSON.stringify(marketSummary)}
+Distribusi Umur & Harga: ${JSON.stringify(buckets)}
+Referensi Lintas Marketplace Exa (${exaResults.length} item): ${JSON.stringify(exaResults.slice(0, 6))}
+Kembalikan HANYA JSON valid: { "recommendedPrice": number, "summary": "string" }`;
+
+        const tryGeminiModel = async (modelName) => {
+            return fetchJsonWithTimeout(
+                fetchFn,
+                `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': geminiKey
+                    },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: prompt }] }],
+                        generationConfig: {
+                            temperature: 0.2,
+                            responseMimeType: 'application/json'
+                        }
+                    })
+                },
+                8000
+            );
+        };
+
+        try {
+            let gRes = await tryGeminiModel('gemini-2.5-flash');
+            if (gRes.status === 404) {
+                gRes = await tryGeminiModel('gemini-3.5-flash-lite');
+            }
+            if (gRes.ok) {
+                const rawText = gRes.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                const cleaned = String(rawText).replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+                const parsed = JSON.parse(cleaned);
+                if (parsed && typeof parsed.summary === 'string' && parsed.summary.trim()) {
+                    geminiInsight = {
+                        status: 'SUCCESS',
+                        recommendedPrice: Number(parsed.recommendedPrice) > 0 ? Math.round(Number(parsed.recommendedPrice)) : fallbackPrice,
+                        summary: parsed.summary.trim()
+                    };
+                }
+            }
+        } catch (err) {
+            console.warn('[ServiceWorker:ExaGemini] Gemini gagal, menggunakan fallback lokal:', err?.message);
+        }
+    }
+
+    if (storage?.get && storage?.set && sessionId) {
+        try {
+            const current = await storage.get([SELLER_RESEARCH_STORAGE_KEY]);
+            const map = (current?.[SELLER_RESEARCH_STORAGE_KEY] && typeof current[SELLER_RESEARCH_STORAGE_KEY] === 'object')
+                ? { ...current[SELLER_RESEARCH_STORAGE_KEY] }
+                : {};
+            const prev = map[sessionId] || {
+                id: sessionId,
+                keyword,
+                marketplace: payload.marketplace || 'shopee',
+                items: Array.isArray(payload.items) ? payload.items : [],
+                excludedIds: Array.isArray(payload.excludedIds) ? payload.excludedIds : []
+            };
+            map[sessionId] = {
+                ...prev,
+                marketSummary: Object.keys(marketSummary).length ? marketSummary : (prev.marketSummary || {}),
+                ageBuckets: buckets.ageBuckets || prev.ageBuckets || [],
+                priceBuckets: buckets.priceBuckets || prev.priceBuckets || [],
+                exaCrossMarket: exaResults,
+                geminiInsight,
+                updatedAt: new Date().toISOString()
+            };
+            await storage.set({ [SELLER_RESEARCH_STORAGE_KEY]: map });
+        } catch (_) { }
+    }
+
+    return {
+        ok: true,
+        exaStatus,
+        exaLatencyMs,
+        exaResults,
+        geminiInsight
+    };
+}
 
 /**
  * Ekstraksi harga pasif dari metadata HTML publik (JSON-LD / OpenGraph) tanpa mutasi/bypass (ADR-08).
@@ -1139,6 +1401,37 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
+        if (request.action === 'OPEN_SIDE_PANEL') {
+            (async () => {
+                try {
+                    const tabId = request.tabId || sender?.tab?.id;
+                    if (chrome.sidePanel && typeof chrome.sidePanel.open === 'function' && tabId) {
+                        await chrome.sidePanel.open({ tabId });
+                        sendResponse({ ok: true, opened: true });
+                        return;
+                    }
+                    sendResponse({ ok: false, error: 'Side Panel API tidak tersedia untuk tab ini.' });
+                } catch (err) {
+                    sendResponse({ ok: false, error: err?.message || 'Gagal membuka Side Panel' });
+                }
+            })();
+            return true;
+        }
+
+        if (request.action === 'TEST_EXA_CONNECTION') {
+            testExaConnection()
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, status: null, latencyMs: 0, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'RUN_EXA_GEMINI_MARKET_VALIDATION') {
+            runExaGeminiMarketValidation(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
         if (request.action === 'CANCEL_NATIVE_SEARCH') {
             console.log('[Shopping Intelligence] CANCEL_NATIVE_SEARCH diterima.');
             cleanupLeftoverTabs().then(() => {
@@ -1168,7 +1461,9 @@ if (typeof module !== 'undefined' && module.exports) {
         LOCAL_WATCHLIST_ALARM_NAME,
         extractPassivePriceFromHtml,
         ensureLocalWatchlistAlarm,
-        checkLocalWatchlistPrices
+        checkLocalWatchlistPrices,
+        testExaConnection,
+        runExaGeminiMarketValidation
     };
 }
 
