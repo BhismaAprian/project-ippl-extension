@@ -3,7 +3,7 @@
  * 
  * Controller utama untuk Chrome Side Panel "Shopping Intelligence Companion":
  * - Render Hero Product (Judul, Harga, Seller, Badges)
- * - Section 1: Ultimate Deal Checker (BUY / CHECK / WAIT, 40-40-20 weighted score)
+ * - Section 1: Weighted Deal Checker (BUY / CHECK / WAIT, 40-40-20 weighted score)
  * - Section 2: Deep Review Analysis (Interactive click-to-scroll ke ulasan asli di Shopee)
  * - Section 3: Warranty Intelligence (Audit Garansi Sistem vs Deskripsi)
  * - Section 4: Smart Alternatives (3 Rekomendasi serupa DOM + Timbangan Harga Exa/Groq)
@@ -57,10 +57,15 @@ const els = (typeof document !== 'undefined') ? {
     verifyWarrantyDeepBtn: document.getElementById('verifyWarrantyDeepBtn'),
     warrantyDeepResult: document.getElementById('warrantyDeepResult'),
 
-    // Smart Cross-Market Deals (Exa Cloud + Groq)
+    // Smart Cross-Market Deals (Exa Cloud + Groq + DeepSearch 30s)
     crossMarketSection: document.getElementById('crossMarketSection'),
     crossMarketCountBadge: document.getElementById('crossMarketCountBadge'),
     crossMarketLoading: document.getElementById('crossMarketLoading'),
+    deepSearchTimerText: document.getElementById('deepSearchTimerText'),
+    deepSearchStopBtn: document.getElementById('deepSearchStopBtn'),
+    deepSearchProgressBar: document.getElementById('deepSearchProgressBar'),
+    deepSearchProgressFill: document.getElementById('deepSearchProgressFill'),
+    deepSearchStageText: document.getElementById('deepSearchStageText'),
     crossMarketEmpty: document.getElementById('crossMarketEmpty'),
     crossMarketEmptyText: document.getElementById('crossMarketEmptyText'),
     bestValueSection: document.getElementById('bestValueSection'),
@@ -100,7 +105,81 @@ const els = (typeof document !== 'undefined') ? {
     searchBlocked: document.getElementById('search-blocked'),
     manualOpenLink: document.getElementById('manual-open-link'),
     marketplaceTabs: document.getElementById('marketplace-tabs'),
-    searchResults: document.getElementById('search-results')
+    searchResults: document.getElementById('search-results'),
+
+    // Pinned Session Banner & Progressive SRP Collector
+    otherTabBanner: document.getElementById('otherTabBanner'),
+    otherTabLabel: document.getElementById('otherTabLabel'),
+    switchToActiveTabBtn: document.getElementById('switchToActiveTabBtn'),
+    dismissOtherTabBtn: document.getElementById('dismissOtherTabBtn'),
+    srpCollectorSection: document.getElementById('srpCollectorSection'),
+    srpMarketBadge: document.getElementById('srpMarketBadge'),
+    srpKeywordLabel: document.getElementById('srpKeywordLabel'),
+    srpToggleMinimizeBtn: document.getElementById('srpToggleMinimizeBtn'),
+    srpStatusText: document.getElementById('srpStatusText'),
+    srpProgressCount: document.getElementById('srpProgressCount'),
+    srpProgressBar: document.getElementById('srpProgressBar'),
+    srpProgressFill: document.getElementById('srpProgressFill'),
+    srpNoticeBox: document.getElementById('srpNoticeBox'),
+    srpStartBtn: document.getElementById('srpStartBtn'),
+    srpPauseBtn: document.getElementById('srpPauseBtn'),
+    srpMoreBtn: document.getElementById('srpMoreBtn'),
+    srpRestartBtn: document.getElementById('srpRestartBtn'),
+    srpStopBtn: document.getElementById('srpStopBtn'),
+    srpSummaryGrid: document.getElementById('srpSummaryGrid'),
+    srpStatCount: document.getElementById('srpStatCount'),
+    srpStatMin: document.getElementById('srpStatMin'),
+    srpStatMedian: document.getElementById('srpStatMedian'),
+    srpStatMax: document.getElementById('srpStatMax'),
+    srpToolbar: document.getElementById('srpToolbar'),
+    srpFilterOfficial: document.getElementById('srpFilterOfficial'),
+    srpFilterRating: document.getElementById('srpFilterRating'),
+    srpFilterGatekeeper: document.getElementById('srpFilterGatekeeper'),
+    srpExportCsvBtn: document.getElementById('srpExportCsvBtn'),
+    srpCopyJsonBtn: document.getElementById('srpCopyJsonBtn'),
+    srpHistoryWrap: document.getElementById('srpHistoryWrap'),
+    srpHistoryChips: document.getElementById('srpHistoryChips'),
+    srpResultsList: document.getElementById('srpResultsList'),
+
+    // v1.1.2 - Buyer-Only Workspace, Settings Drawer, Quick Actions & Copilot
+    settingsDrawerToggleBtn: document.getElementById('settingsDrawerToggleBtn'),
+    apiStatusDot: document.getElementById('apiStatusDot'),
+    settingsDrawerOverlay: document.getElementById('settingsDrawerOverlay'),
+    settingsDrawer: document.getElementById('settingsDrawer'),
+    settingsDrawerCloseBtn: document.getElementById('settingsDrawerCloseBtn'),
+    quickActionsBar: document.getElementById('quickActionsBar'),
+    quickWatchlistBtn: document.getElementById('quickWatchlistBtn'),
+    quickProjectBtn: document.getElementById('quickProjectBtn'),
+    buyerWorkspace: document.getElementById('buyer-workspace'),
+    buyerSubTabs: document.getElementById('buyerSubTabs'),
+    copilotSection: document.getElementById('copilotSection'),
+    copilotAnswerWrap: document.getElementById('copilotAnswerWrap'),
+    copilotCloseAnswerBtn: document.getElementById('copilotCloseAnswerBtn'),
+    copilotModeBadge: document.getElementById('copilotModeBadge'),
+    copilotQuickChips: document.getElementById('copilotQuickChips'),
+    copilotInput: document.getElementById('copilotInput'),
+    copilotAskBtn: document.getElementById('copilotAskBtn'),
+    copilotAnswerBox: document.getElementById('copilotAnswerBox'),
+    variantReviewSection: document.getElementById('variantReviewSection'),
+    variantReviewBadge: document.getElementById('variantReviewBadge'),
+    variantReviewList: document.getElementById('variantReviewList'),
+    priceHistoryWatchlistSection: document.getElementById('priceHistoryWatchlistSection'),
+    fakeDiscountBadge: document.getElementById('fakeDiscountBadge'),
+    priceHistorySvgWrap: document.getElementById('priceHistorySvgWrap'),
+    fakeDiscountDesc: document.getElementById('fakeDiscountDesc'),
+    watchlistTargetInput: document.getElementById('watchlistTargetInput'),
+    addLocalWatchlistBtn: document.getElementById('addLocalWatchlistBtn'),
+    checkWatchlistNowBtn: document.getElementById('checkWatchlistNowBtn'),
+    localWatchlistNotice: document.getElementById('localWatchlistNotice'),
+    localWatchlistList: document.getElementById('localWatchlistList'),
+    projectBasketSection: document.getElementById('projectBasketSection'),
+    basketSummaryLine: document.getElementById('basketSummaryLine'),
+    basketProjectInput: document.getElementById('basketProjectInput'),
+    addCurrentToBasketBtn: document.getElementById('addCurrentToBasketBtn'),
+    basketExportCsvBtn: document.getElementById('basketExportCsvBtn'),
+    basketCopyJsonBtn: document.getElementById('basketCopyJsonBtn'),
+    projectBasketNotice: document.getElementById('projectBasketNotice'),
+    projectBasketList: document.getElementById('projectBasketList')
 } : {};
 
 // Versi Manifest
@@ -108,10 +187,54 @@ try {
     if (els.version) els.version.textContent = 'v' + chrome.runtime.getManifest().version;
 } catch (e) { }
 
-// State Mutex Flag & Cached Analysis Data
+// State Mutex Flag, Single-Flight Anti-Loop Guard (v1.1.2), Pinned Session & SRP State
 let isProcessing = false;
+let isAnalyzing = false;
+let currentRunId = 0;
+let lastAnalyzedUrl = '';
+let analyzeRunCount = 0;
+let tabChangeDebounceTimer = null;
+const DEEPSEARCH_TIMEOUT_MS = 30000;
+let deepSearchControl = {
+    active: false,
+    cancelled: false,
+    runId: 0,
+    timerId: null,
+    startedAt: 0,
+    collected: [],
+    product: null
+};
 let currentActiveTabId = null;
 let currentAnalysisData = null;
+let pendingOtherTab = null;
+let pinnedSession = {
+    tabId: null,
+    url: '',
+    normUrl: '',
+    product: null,
+    analysis: null,
+    isLocked: false
+};
+const SRP_HISTORY_STORAGE_KEY = 'si_srp_history';
+let srpState = {
+    tabId: null,
+    marketplace: '',
+    keyword: '',
+    pageUrl: '',
+    status: 'idle',
+    targetCount: 30,
+    estimatedTotal: 60,
+    notice: '',
+    items: [],
+    minimized: false,
+    filters: {
+        official: false,
+        ratingHigh: false,
+        gatekeeper: false
+    },
+    pendingDeleteKey: null,
+    history: []
+};
 
 // === State Helpers ===
 function show(el) {
@@ -122,15 +245,15 @@ function hide(el) {
     if (el) el.classList.add('hidden');
 }
 
-function setLoadingState(isLoading, message = 'Menganalisis...') {
-    isProcessing = isLoading;
+function setGlobalLoading(isLoading, message = 'Menganalisis...') {
+    isProcessing = Boolean(isLoading);
 
     if (els.reanalyzeBtn) {
-        els.reanalyzeBtn.disabled = isLoading;
-        els.reanalyzeBtn.classList.toggle('disabled', isLoading);
+        els.reanalyzeBtn.disabled = Boolean(isLoading);
+        els.reanalyzeBtn.classList.toggle('disabled', Boolean(isLoading));
     }
     if (els.saveKeysBtn) {
-        els.saveKeysBtn.disabled = isLoading;
+        els.saveKeysBtn.disabled = Boolean(isLoading);
     }
 
     if (isLoading) {
@@ -139,6 +262,119 @@ function setLoadingState(isLoading, message = 'Menganalisis...') {
         hide(els.errorState);
     } else {
         hide(els.loadingState);
+        // Guard 5 (v1.1.2): Pastikan seluruh skeleton loading ikut disembunyikan saat loading selesai
+        hide(els.reviewLoadingIndicator);
+        stopDeepSearchProgress();
+        hide(els.similarRecsLoading);
+        hide(els.searchProgress);
+    }
+}
+
+function updateDeepSearchProgress(stageLabel, pct = 15) {
+    if (els.deepSearchStageText && stageLabel) {
+        els.deepSearchStageText.textContent = stageLabel;
+    }
+    const clamped = Math.max(5, Math.min(100, Math.round(pct)));
+    if (els.deepSearchProgressFill) {
+        els.deepSearchProgressFill.style.width = `${clamped}%`;
+    }
+    if (els.deepSearchProgressBar) {
+        els.deepSearchProgressBar.setAttribute('aria-valuenow', String(clamped));
+    }
+}
+
+function startDeepSearchProgress(runId, product, initialStage = '1/4 Menyaring query umum...') {
+    stopDeepSearchProgress();
+    deepSearchControl = {
+        active: true,
+        cancelled: false,
+        runId,
+        timerId: null,
+        startedAt: Date.now(),
+        collected: [],
+        product: product || null
+    };
+    show(els.crossMarketSection);
+    show(els.crossMarketLoading);
+    hide(els.crossMarketEmpty);
+    updateDeepSearchProgress(initialStage, 15);
+    if (els.deepSearchTimerText) {
+        els.deepSearchTimerText.textContent = 'Memindai lintas marketplace... 0d / maks 30d';
+    }
+    if (els.deepSearchStopBtn) {
+        els.deepSearchStopBtn.disabled = false;
+    }
+    deepSearchControl.timerId = setInterval(() => {
+        if (!deepSearchControl.active || deepSearchControl.cancelled) return;
+        const elapsedSec = Math.min(30, Math.floor((Date.now() - deepSearchControl.startedAt) / 1000));
+        if (els.deepSearchTimerText) {
+            els.deepSearchTimerText.textContent = `Memindai lintas marketplace... ${elapsedSec}d / maks 30d`;
+        }
+    }, 500);
+}
+
+function stopDeepSearchProgress() {
+    if (deepSearchControl.timerId) {
+        clearInterval(deepSearchControl.timerId);
+        deepSearchControl.timerId = null;
+    }
+    deepSearchControl.active = false;
+    hide(els.crossMarketLoading);
+}
+
+function onStopDeepSearchClick() {
+    if (!deepSearchControl.active) {
+        hide(els.crossMarketLoading);
+        return;
+    }
+    deepSearchControl.cancelled = true;
+    if (els.deepSearchStopBtn) els.deepSearchStopBtn.disabled = true;
+    try {
+        chrome.runtime?.sendMessage?.({ action: 'CANCEL_NATIVE_SEARCH', reason: 'user_stop_deepsearch' });
+    } catch (_) { }
+    const partial = Array.isArray(deepSearchControl.collected) ? [...deepSearchControl.collected] : [];
+    const origPrice = deepSearchControl.product?.price || 0;
+    stopDeepSearchProgress();
+    if (partial.length > 0) {
+        renderCrossMarketDeals(null, partial, origPrice);
+        renderNativeCandidates(partial);
+    } else if (els.crossMarketEmptyText) {
+        els.crossMarketEmptyText.textContent = 'DeepSearch dihentikan oleh pengguna sebelum kandidat ditemukan.';
+        show(els.crossMarketEmpty);
+    }
+}
+
+const setLoadingState = setGlobalLoading;
+
+/**
+ * Helper hard timeout agar tidak ada Promise IPC / API yang menggantung selamanya (v1.1.1).
+ */
+function withTimeout(promise, timeoutMs, label = 'Operasi') {
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+            const err = new Error(`${label} melebihi batas waktu (${timeoutMs} ms).`);
+            err.isTimeout = true;
+            reject(err);
+        }, timeoutMs);
+    });
+    return Promise.race([Promise.resolve(promise), timeoutPromise]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
+}
+
+function isSupportedMarketplaceUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    try {
+        const u = new URL(rawUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        return h.includes('shopee.co.id')
+            || h.includes('tokopedia.com')
+            || h.includes('lazada.co.id')
+            || h.includes('blibli.com');
+    } catch (_) {
+        return false;
     }
 }
 
@@ -193,6 +429,7 @@ function renderError(message, isConnectionError = false) {
 // === Content Script Injektor & Message Helper ===
 const CONTENT_SCRIPTS_TO_INJECT = [
     'shared/constant.js',
+    'shared/pdp-url-classifier.js',
     'adapters/base-adapter.js',
     'adapters/shopee-adapter.js',
     'adapters/tokopedia-adapter.js',
@@ -201,6 +438,33 @@ const CONTENT_SCRIPTS_TO_INJECT = [
     'shared/ai-client.js',
     'content/marketplace-detector.js'
 ];
+
+const SRP_SCRIPTS_TO_INJECT = [
+    'shared/pdp-url-classifier.js',
+    'manifest/marketplace-manifest/shopee.js',
+    'manifest/marketplace-manifest/tokopedia.js',
+    'manifest/marketplace-manifest/lazada.js',
+    'manifest/marketplace-manifest/blibli.js',
+    'content/native-search-parser.js',
+    'content/srp-collector.js'
+];
+
+async function ensureSrpCollectorInjected(tabId) {
+    if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') {
+        return false;
+    }
+    try {
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            files: SRP_SCRIPTS_TO_INJECT
+        });
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return true;
+    } catch (e) {
+        console.warn(`[SI:SrpInject] Gagal menyuntikkan srp-collector ke tab ${tabId}:`, e);
+        return false;
+    }
+}
 
 /**
  * Fallback auto-inject jika Content Script belum berjalan di tab
@@ -228,56 +492,83 @@ async function ensureContentScriptInjected(tabId) {
 }
 
 /**
- * Raw wrapper chrome.tabs.sendMessage dengan pengecekan chrome.runtime.lastError
+ * Guard 3 (v1.1.2): Hard Promise.race timeout untuk chrome.tabs.sendMessage.
+ * Selalu me-resolve { ok: false, error: 'TIMEOUT' | lastError } agar pipeline mustahil menggantung.
  */
-function sendRawMessage(tabId, message) {
-    return new Promise((resolve, reject) => {
+function sendTabMessageWithTimeout(tabId, payload, timeoutMs = 4000) {
+    let timer = null;
+    const msgPromise = new Promise((resolve) => {
         try {
-            chrome.tabs.sendMessage(tabId, message, (response) => {
-                if (chrome.runtime.lastError) {
-                    reject(new Error(chrome.runtime.lastError.message));
+            chrome.tabs.sendMessage(tabId, payload, (response) => {
+                if (chrome.runtime?.lastError) {
+                    resolve({ ok: false, error: chrome.runtime.lastError.message || 'RUNTIME_ERROR' });
                     return;
                 }
-                resolve(response);
+                resolve({ ok: true, data: response });
             });
         } catch (callErr) {
-            reject(callErr);
+            resolve({ ok: false, error: callErr?.message || 'SEND_ERROR' });
         }
+    });
+
+    const timeoutPromise = new Promise((resolve) => {
+        timer = setTimeout(() => {
+            resolve({ ok: false, error: 'TIMEOUT' });
+        }, timeoutMs);
+    });
+
+    return Promise.race([msgPromise, timeoutPromise]).finally(() => {
+        if (timer) clearTimeout(timer);
     });
 }
 
 /**
- * Resilient sendMessage:
- * Jika error "Receiving end does not exist" terjadi, coba Auto-Inject lalu retry sekali lagi.
- * Jika tetap gagal, lemparkan error yang ramah pengguna.
+ * Raw wrapper berbasis sendTabMessageWithTimeout
  */
-async function sendMessage(tabId, message) {
-    try {
-        return await sendRawMessage(tabId, message);
-    } catch (err) {
-        const errMsg = err?.message || '';
-        const isConnErr = errMsg.includes('Receiving end does not exist') ||
-            errMsg.includes('Could not establish connection');
-
-        if (isConnErr) {
-            console.warn(`[SI:Message] Content script tidak terdeteksi di tab ${tabId} (${errMsg}). Mencoba Auto-Inject...`);
-            const injected = await ensureContentScriptInjected(tabId);
-            if (injected) {
-                try {
-                    console.log(`[SI:Message] Mencoba kembali kirim pesan ke tab ${tabId}...`);
-                    return await sendRawMessage(tabId, message);
-                } catch (retryErr) {
-                    console.error('[SI:Message] Retry sendMessage setelah Auto-Inject tetap gagal:', retryErr);
-                }
-            }
-
-            const friendlyError = new Error('Harap refresh (F5) halaman Shopee, lalu coba lagi.');
-            friendlyError.isConnectionError = true;
-            throw friendlyError;
-        }
-
+async function sendRawMessage(tabId, message, timeoutMs = 4000) {
+    const res = await sendTabMessageWithTimeout(tabId, message, timeoutMs);
+    if (!res.ok) {
+        const err = new Error(res.error || 'TIMEOUT');
+        if (res.error === 'TIMEOUT') err.isTimeout = true;
         throw err;
     }
+    return res.data;
+}
+
+/**
+ * Resilient sendMessage (v1.1.2):
+ * Jika error "Receiving end does not exist" terjadi, coba Auto-Inject 1x lalu retry.
+ * Selalu terikat hard timeout Promise.race agar tidak pernah mengalami infinite loading.
+ */
+async function sendMessage(tabId, message, timeoutMs = 4000) {
+    const first = await sendTabMessageWithTimeout(tabId, message, timeoutMs);
+    if (first.ok) {
+        return first.data;
+    }
+
+    const errMsg = String(first.error || '');
+    const isConnErr = errMsg.includes('Receiving end does not exist') ||
+        errMsg.includes('Could not establish connection');
+
+    if (isConnErr) {
+        console.warn(`[SI:Message] Content script tidak terdeteksi di tab ${tabId} (${errMsg}). Mencoba Auto-Inject...`);
+        const injected = await ensureContentScriptInjected(tabId);
+        if (injected) {
+            const retry = await sendTabMessageWithTimeout(tabId, message, timeoutMs);
+            if (retry.ok) {
+                return retry.data;
+            }
+            console.error('[SI:Message] Retry sendMessage setelah Auto-Inject gagal:', retry.error);
+        }
+
+        const friendlyError = new Error('Harap refresh (F5) halaman marketplace, lalu coba lagi.');
+        friendlyError.isConnectionError = true;
+        throw friendlyError;
+    }
+
+    const err = new Error(errMsg || 'TIMEOUT');
+    if (errMsg === 'TIMEOUT') err.isTimeout = true;
+    throw err;
 }
 
 function getActiveTab() {
@@ -355,7 +646,18 @@ function getMarketplaceBadge(marketplace) {
     return { cls: 'badge-other', label: marketplace || 'Marketplace' };
 }
 
-// === API Keys ===
+// === API Keys & Status Dot ===
+function updateApiStatusDot(keysObj = {}) {
+    if (!els.apiStatusDot) return;
+    const count = ['exaKey', 'magpieKey', 'groqKey', 'geminiKey']
+        .filter((k) => Boolean(String(keysObj[k] || '').trim())).length;
+    els.apiStatusDot.classList.toggle('ok', count > 0);
+    els.apiStatusDot.classList.toggle('warn', count === 0);
+    els.apiStatusDot.title = count > 0
+        ? `${count}/4 Kunci API tersimpan secara lokal`
+        : 'Belum ada API Key aktif (mode lokal deterministik)';
+}
+
 async function loadKeys() {
     try {
         const { exaKey, magpieKey, groqKey, geminiKey } = await chrome.storage.local.get([
@@ -365,6 +667,7 @@ async function loadKeys() {
         if (els.inputMagpieKey) els.inputMagpieKey.value = magpieKey || '';
         if (els.inputGroqKey) els.inputGroqKey.value = groqKey || '';
         if (els.inputGeminiKey) els.inputGeminiKey.value = geminiKey || '';
+        updateApiStatusDot({ exaKey, magpieKey, groqKey, geminiKey });
     } catch (e) {
         console.error('[Shopping Intelligence] gagal baca API keys:', e);
     }
@@ -372,19 +675,21 @@ async function loadKeys() {
 
 async function saveKeys() {
     try {
-        await chrome.storage.local.set({
+        const nextKeys = {
             exaKey: els.inputExaKey ? els.inputExaKey.value.trim() : '',
             magpieKey: els.inputMagpieKey ? els.inputMagpieKey.value.trim() : '',
             groqKey: els.inputGroqKey ? els.inputGroqKey.value.trim() : '',
             geminiKey: els.inputGeminiKey ? els.inputGeminiKey.value.trim() : ''
-        });
+        };
+        await chrome.storage.local.set(nextKeys);
+        updateApiStatusDot(nextKeys);
         if (els.keyStatus) {
-            els.keyStatus.textContent = '✅ 4 API Keys tersimpan di penyimpanan lokal!';
+            els.keyStatus.textContent = '4 API Keys tersimpan di penyimpanan lokal.';
             setTimeout(() => { if (els.keyStatus) els.keyStatus.textContent = ''; }, 3000);
         }
     } catch (e) {
         console.error('[Shopping Intelligence] gagal simpan API keys:', e);
-        if (els.keyStatus) els.keyStatus.textContent = '❌ Gagal menyimpan keys.';
+        if (els.keyStatus) els.keyStatus.textContent = 'Gagal menyimpan keys.';
     }
 }
 
@@ -546,7 +851,7 @@ function renderOriginalProduct(product, marketplace = 'Shopee') {
 }
 
 /**
- * 2. Render Ultimate Deal Checker (BUY / CHECK / WAIT)
+ * 2. Render Weighted Deal Checker (BUY / CHECK / WAIT)
  */
 function renderDealChecker(deal) {
     if (!els.dealCheckerSection || !deal) return;
@@ -697,18 +1002,23 @@ function renderReviewSummary(summary, tabId, rawReviews = []) {
         }
     }
 
-    // Helper untuk membuat elemen ulasan interaktif yang bisa diklik
+    // Helper untuk membuat elemen ulasan interaktif yang bisa diklik (mendukung lintas tab bintang 1-2)
     const createClickableLi = (item) => {
         const li = document.createElement('li');
         li.textContent = item.text || String(item);
         li.title = 'Klik untuk otomatis scroll ke ulasan asli di Shopee';
+        const matchedRaw = actualRaw.find((r) => (item.ref_id && r.cmtId === item.ref_id) || (item.index !== undefined && r.index === item.index));
+        const starRating = item.starRating || matchedRaw?.starRating || matchedRaw?.rating || null;
+        const starBucket = item.starBucket || matchedRaw?.starBucket || (starRating && starRating <= 2 ? `${starRating}_star` : 'all');
 
         li.addEventListener('click', () => {
             if (!tabId) return;
             sendMessage(tabId, {
                 action: 'SCROLL_TO_REVIEW',
-                cmtId: item.ref_id,
+                cmtId: item.ref_id || matchedRaw?.cmtId || null,
                 reviewIndex: item.index,
+                starRating,
+                starBucket,
                 textSnippet: (item.text || '').substring(0, 35)
             }).then((res) => {
                 if (res && res.success) {
@@ -821,12 +1131,17 @@ function renderRawReviewsFallback(rawReviews, tabId) {
         li.appendChild(iconSpan);
         li.appendChild(contentSpan);
 
+        const starRating = typeof item === 'object' ? (item.starRating || item.rating || 5) : 5;
+        const starBucket = typeof item === 'object' ? (item.starBucket || (starRating <= 2 ? `${starRating}_star` : 'all')) : 'all';
+
         li.addEventListener('click', () => {
             if (!tabId) return;
             sendMessage(tabId, {
                 action: 'SCROLL_TO_REVIEW',
                 cmtId: cmtId,
                 reviewIndex: typeof item === 'object' && item.index !== undefined ? item.index : idx,
+                starRating,
+                starBucket,
                 textSnippet: text.substring(0, 35)
             }).then((res) => {
                 if (res && res.success) {
@@ -842,7 +1157,7 @@ function renderRawReviewsFallback(rawReviews, tabId) {
 
 /**
  * 5. Render Smart Recommendations (Produk "Kamu Mungkin Juga Suka" di Shopee Native)
- * Menggunakan kartu Neo-Brutalist dengan thumbnail 64x64, badge Shopee Native, rating, dan CTA tactile
+ * Compact Horizontal List Card (v1.1.3): 64x64 kiri, judul 2 baris + harga + badge tengah, tombol Lihat kanan.
  */
 function renderSimilarRecs(recs = []) {
     hide(els.similarRecsLoading);
@@ -859,63 +1174,76 @@ function renderSimilarRecs(recs = []) {
     hide(els.similarRecsEmpty);
     els.similarRecsList.innerHTML = '';
 
-    recs.slice(0, 4).forEach(rec => {
-        const card = document.createElement('a');
-        card.className = 'similar-card';
-        card.href = rec.url;
-        card.target = '_blank';
-        card.rel = 'noopener noreferrer';
+    recs.slice(0, 6).forEach(rec => {
+        let safePrice = Number(rec.price);
+        if (!Number.isFinite(safePrice) || safePrice <= 0) safePrice = null;
+        if (safePrice !== null && safePrice > 100000000) {
+            safePrice = Math.round(safePrice / 100000);
+        }
+
+        const card = document.createElement('div');
+        card.className = 'compact-product-card similar-card';
 
         if (rec.imageUrl) {
             const img = document.createElement('img');
-            img.className = 'similar-thumb';
+            img.className = 'compact-card-thumb similar-thumb';
             img.src = rec.imageUrl;
             img.alt = rec.title || 'Produk';
-            img.addEventListener('error', () => img.remove());
+            img.dataset.fallbackThumb = '1';
             card.appendChild(img);
+
+            const fallbackThumb = document.createElement('div');
+            fallbackThumb.className = 'compact-card-thumb-placeholder';
+            fallbackThumb.style.display = 'none';
+            fallbackThumb.innerHTML = PRODUCT_FALLBACK_SVG;
+            card.appendChild(fallbackThumb);
+        } else {
+            const fallbackThumb = document.createElement('div');
+            fallbackThumb.className = 'compact-card-thumb-placeholder';
+            fallbackThumb.innerHTML = PRODUCT_FALLBACK_SVG;
+            card.appendChild(fallbackThumb);
         }
 
-        const meta = document.createElement('div');
-        meta.className = 'similar-meta';
+        const center = document.createElement('div');
+        center.className = 'compact-card-body similar-meta';
 
-        // Baris Atas: Badge Shopee Native + Rating Tag
-        const tagRow = document.createElement('div');
-        tagRow.className = 'similar-tag-row';
+        const title = document.createElement('div');
+        title.className = 'compact-card-title similar-title';
+        title.textContent = rec.title || '-';
+        title.title = rec.title || '';
+        center.appendChild(title);
+
+        const priceRow = document.createElement('div');
+        priceRow.className = 'compact-card-meta-row similar-bottom';
+
+        const price = document.createElement('span');
+        price.className = 'compact-card-price similar-price';
+        price.textContent = safePrice ? formatPrice(safePrice) : (rec.rawPrice || 'Cek Toko');
+        priceRow.appendChild(price);
 
         const badge = document.createElement('span');
         badge.className = 'badge-marketplace badge-shopee';
         badge.textContent = 'Shopee Native';
-        tagRow.appendChild(badge);
+        priceRow.appendChild(badge);
 
         if (rec.rating) {
             const rating = document.createElement('span');
             rating.className = 'similar-rating-tag';
-            rating.textContent = `Rating ${rec.rating}`;
-            tagRow.appendChild(rating);
+            rating.textContent = `${rec.rating}`;
+            priceRow.appendChild(rating);
         }
 
-        meta.appendChild(tagRow);
+        center.appendChild(priceRow);
+        card.appendChild(center);
 
-        const title = document.createElement('div');
-        title.className = 'similar-title';
-        title.textContent = rec.title || '-';
-        meta.appendChild(title);
-
-        const bottom = document.createElement('div');
-        bottom.className = 'similar-bottom';
-
-        const price = document.createElement('div');
-        price.className = 'similar-price';
-        price.textContent = rec.rawPrice || (rec.price ? formatPrice(rec.price) : 'Cek Toko');
-        bottom.appendChild(price);
-
-        const actionBtn = document.createElement('span');
-        actionBtn.className = 'similar-card-btn';
+        const actionBtn = document.createElement('a');
+        actionBtn.className = 'compact-card-cta similar-card-btn';
+        actionBtn.href = rec.url || '#';
+        actionBtn.target = '_blank';
+        actionBtn.rel = 'noopener noreferrer';
         actionBtn.textContent = 'Lihat';
-        bottom.appendChild(actionBtn);
+        card.appendChild(actionBtn);
 
-        meta.appendChild(bottom);
-        card.appendChild(meta);
         els.similarRecsList.appendChild(card);
     });
 }
@@ -1062,31 +1390,29 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
         const specInfo = specMap[specStatus || candidate.spec_status || candidate.specStatus] || null;
 
         const imgHtml = candidate.imageUrl
-            ? `<img src="${candidate.imageUrl}" alt="${candidate.title || 'Produk'}" class="deal-card-thumb" data-fallback-thumb="1" /><div class="deal-card-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
-            : `<div class="deal-card-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
+            ? `<img src="${candidate.imageUrl}" alt="${candidate.title || 'Produk'}" class="compact-card-thumb deal-card-thumb" data-fallback-thumb="1" /><div class="compact-card-thumb-placeholder deal-card-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+            : `<div class="compact-card-thumb-placeholder deal-card-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
         container.innerHTML = `
             <div class="deal-card-header">
-                <div style="display: flex; align-items: center; gap: 6px;">
+                <div class="deal-card-badges">
                     <span class="status-badge ${dealType === 'best' ? 'green' : 'yellow'}">${kindBadge}</span>
-                    <span class="badge-marketplace ${market.cls}">${market.label}</span>
+                    ${specInfo ? `<span class="status-badge ${specInfo.cls}">${specInfo.text}</span>` : ''}
                 </div>
-                ${specInfo ? `<span class="status-badge ${specInfo.cls}">${specInfo.text}</span>` : ''}
+                ${savingsText ? `<span class="deal-card-savings">${savingsText}</span>` : ''}
             </div>
-            <div style="display: flex; gap: 10px; align-items: flex-start; margin-top: 8px;">
+            <div class="compact-product-card compact-product-card-inline">
                 ${imgHtml}
-                <div style="flex: 1; min-width: 0;">
-                    <div class="deal-card-title">${candidate.title}</div>
-                    <div class="deal-card-price-row">
-                        <span class="deal-card-price">${formatPrice(priceNum)}</span>
-                        ${savingsText ? `<span class="deal-card-savings">${savingsText}</span>` : ''}
+                <div class="compact-card-body">
+                    <div class="compact-card-title deal-card-title" title="${candidate.title || ''}">${candidate.title}</div>
+                    <div class="compact-card-meta-row deal-card-price-row">
+                        <span class="compact-card-price deal-card-price">${formatPrice(priceNum)}</span>
+                        <span class="badge-marketplace ${market.cls}">${market.label}</span>
                     </div>
                     ${reason ? `<div class="deal-card-reason">${reason}</div>` : ''}
                 </div>
+                <a href="${candidate.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
             </div>
-            <a href="${candidate.url || '#'}" target="_blank" rel="noopener noreferrer" class="deal-card-link-btn">
-                Buka di ${market.label || 'Toko'}
-            </a>
         `;
         show(container);
     };
@@ -1143,34 +1469,25 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
                         const imgOtherHtml = o.imageUrl
-                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" data-fallback-thumb="1" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
-                            : `<div class="other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
+                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="compact-card-thumb other-deal-thumb" data-fallback-thumb="1" /><div class="compact-card-thumb-placeholder other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+                            : `<div class="compact-card-thumb-placeholder other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
                         const hasPrice = o.price && o.price >= 100;
                         const priceDisplay = hasPrice
-                            ? `<span class="other-deal-price">${formatPrice(o.price)}</span>`
-                            : `<span class="deal-card-check-price">Lihat Harga di Toko</span>`;
+                            ? `<span class="compact-card-price other-deal-price">${formatPrice(o.price)}</span>`
+                            : `<span class="deal-card-check-price">Cek Harga</span>`;
 
                         return `
-                            <div class="other-deal-item">
-                                <div style="display: flex; gap: 10px; align-items: flex-start;">
-                                    ${imgOtherHtml}
-                                    <div style="flex: 1; min-width: 0;">
-                                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-                                            <div style="display: flex; align-items: center; gap: 6px;">
-                                                <span class="badge-marketplace ${m.cls}">${m.label}</span>
-                                                <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
-                                            </div>
-                                            ${priceDisplay}
-                                        </div>
-                                        <div class="other-deal-title" style="margin-top: 4px;">
-                                            ${o.title}
-                                        </div>
-                                        ${o.reason ? `<div class="other-deal-reason">${o.reason}</div>` : ''}
-                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
-                                            Kunjungi Toko
-                                        </a>
+                            <div class="compact-product-card other-deal-item">
+                                ${imgOtherHtml}
+                                <div class="compact-card-body">
+                                    <div class="compact-card-title other-deal-title" title="${o.title || ''}">${o.title}</div>
+                                    <div class="compact-card-meta-row">
+                                        ${priceDisplay}
+                                        <span class="badge-marketplace ${m.cls}">${m.label}</span>
+                                        <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                     </div>
                                 </div>
+                                <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
                             </div>
                         `;
                     }).join('')}
@@ -1227,33 +1544,25 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
                         const imgOtherHtml = o.imageUrl
-                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="other-deal-thumb" data-fallback-thumb="1" /><div class="other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
-                            : `<div class="other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
+                            ? `<img src="${o.imageUrl}" alt="${o.title || 'Produk'}" class="compact-card-thumb other-deal-thumb" data-fallback-thumb="1" /><div class="compact-card-thumb-placeholder other-deal-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+                            : `<div class="compact-card-thumb-placeholder other-deal-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
                         const hasPrice = o.price && o.price >= 100;
                         const priceDisplay = hasPrice
-                            ? `<span class="other-deal-price">${formatPrice(o.price)}</span>`
-                            : `<span class="deal-card-check-price">Lihat Harga di Toko</span>`;
+                            ? `<span class="compact-card-price other-deal-price">${formatPrice(o.price)}</span>`
+                            : `<span class="deal-card-check-price">Cek Harga</span>`;
 
                         return `
-                            <div class="other-deal-item">
-                                <div style="display: flex; gap: 10px; align-items: flex-start;">
-                                    ${imgOtherHtml}
-                                    <div style="flex: 1; min-width: 0;">
-                                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
-                                            <div style="display: flex; align-items: center; gap: 6px;">
-                                                <span class="badge-marketplace ${m.cls}">${m.label}</span>
-                                                <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
-                                            </div>
-                                            ${priceDisplay}
-                                        </div>
-                                        <div class="other-deal-title" style="margin-top: 4px;">
-                                            ${o.title}
-                                        </div>
-                                        <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
-                                            Kunjungi Toko
-                                        </a>
+                            <div class="compact-product-card other-deal-item">
+                                ${imgOtherHtml}
+                                <div class="compact-card-body">
+                                    <div class="compact-card-title other-deal-title" title="${o.title || ''}">${o.title}</div>
+                                    <div class="compact-card-meta-row">
+                                        ${priceDisplay}
+                                        <span class="badge-marketplace ${m.cls}">${m.label}</span>
+                                        <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                     </div>
                                 </div>
+                                <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
                             </div>
                         `;
                     }).join('')}
@@ -1275,6 +1584,7 @@ function renderAll(data, tabId) {
     const { marketplace, product, reviewSummary, evaluation, searchResults, ultimateDeal } = data;
 
     renderOriginalProduct(product, marketplace);
+    show(els.quickActionsBar);
 
     if (product.warrantyAudit) {
         renderWarrantyInfo(product.warrantyAudit);
@@ -1296,47 +1606,76 @@ function renderAll(data, tabId) {
     if (ultimateDeal) {
         renderDealChecker(ultimateDeal);
     }
+
+    // v1.1.2: Sinkronisasi Buyer Workspace (Variant Pain Points & Riwayat Harga)
+    updateBuyerWorkspaceFromAnalysis(data, tabId);
 }
 
 // =========================================================================
-// PIPELINE ANALISIS UTAMA
+// PIPELINE ANALISIS UTAMA (v1.1.1 PROGRESSIVE STREAMING + HARD TIMEOUTS)
 // =========================================================================
 
-async function analyze(tab) {
+async function analyze(tab, runId = currentRunId) {
     if (!tab || !tab.id) {
         throw new Error('Tidak ada tab aktif.');
     }
+    const isStaleRun = () => runId !== currentRunId;
     currentActiveTabId = tab.id;
 
-    // 1. Deteksi Halaman
+    // Fast-path: halaman non-marketplace (chrome://, about:, situs lain) langsung berhenti tanpa spinner panjang
+    if (tab.url && !isSupportedMarketplaceUrl(tab.url)) {
+        throw new Error('Buka halaman produk atau pencarian di Shopee, Tokopedia, Lazada, atau Blibli untuk mulai menganalisis.');
+    }
+
+    // 1. Deteksi Halaman (Hard Timeout 2500ms)
     console.log('[SI:Pipeline] Step 1: Deteksi halaman marketplace...');
-    setLoadingState(true, 'Mendeteksi halaman produk...');
+    setGlobalLoading(true, 'Mendeteksi halaman produk...');
     let detection = null;
     try {
-        detection = await sendMessage(tab.id, { action: 'DETECT_PAGE' });
+        detection = await sendMessage(tab.id, { action: 'DETECT_PAGE' }, 2500);
     } catch (e) {
         console.error('[SI:Pipeline] DETECT_PAGE error:', e);
         throw e;
     }
+    if (isStaleRun()) return null;
 
-    if (!detection || !detection.isProduct) {
-        const reason = (detection && detection.reason) ? detection.reason : 'Buka halaman produk di Shopee, Tokopedia, atau Lazada.';
+    if (!detection || (!detection.isProduct && !detection.isSrp && detection.pageType !== 'SRP')) {
+        const reason = (detection && detection.reason) ? detection.reason : 'Buka halaman produk di Shopee, Tokopedia, Lazada, atau Blibli.';
         throw new Error(reason);
     }
+
+    if (detection.isSrp || detection.pageType === 'SRP') {
+        setGlobalLoading(false);
+        return {
+            pageType: 'SRP',
+            detection,
+            tab
+        };
+    }
+
+    pinnedSession = {
+        tabId: tab.id,
+        url: tab.url || '',
+        normUrl: normalizeProductUrl(tab.url || ''),
+        product: null,
+        analysis: null,
+        isLocked: true
+    };
 
     const marketplace = detection.marketplace || 'Shopee';
     console.log(`[SI:Pipeline] Halaman produk terdeteksi di: ${marketplace}`);
 
-    // 2. Ekstraksi Data Produk (Layer 1-3 God-Level Scraper)
+    // 2. Ekstraksi Data Produk Inti (Hard Timeout 3000ms)
     console.log('[SI:Pipeline] Step 2: Ekstraksi data produk...');
-    setLoadingState(true, `Mengekstrak data produk dari ${marketplace}...`);
+    setGlobalLoading(true, `Mengekstrak data produk dari ${marketplace}...`);
     let extraction = null;
     try {
-        extraction = await sendMessage(tab.id, { action: 'EXTRACT_PRODUCT' });
+        extraction = await sendMessage(tab.id, { action: 'EXTRACT_PRODUCT' }, 3000);
     } catch (e) {
         console.error('[SI:Pipeline] EXTRACT_PRODUCT error:', e);
         throw e;
     }
+    if (isStaleRun()) return null;
 
     if (!extraction || !extraction.success || !extraction.product) {
         const errDetail = (extraction && extraction.error) ? extraction.error : `Gagal membaca informasi produk dari ${marketplace}.`;
@@ -1344,20 +1683,40 @@ async function analyze(tab) {
     }
 
     const product = extraction.product;
-    console.log('[SI:Pipeline] Produk berhasil diekstrak:', {
+    console.log('[SI:Pipeline] Produk berhasil diekstrak (First Paint <500ms):', {
         title: product.title,
         price: product.price,
         rating: product.rating,
-        reviewsCount: product.reviewCount,
-        hasInitialSimilar: (product.similarRecommendations || []).length
+        reviewsCount: product.reviewCount
     });
 
-    // Segera tampilkan Hero dan Warranty
+    // === PROGRESSIVE FIRST PAINT: Langsung matikan spinner utama & render Hero + Skor Awal ===
+    hide(els.loadingState);
     renderOriginalProduct(product, marketplace);
+    show(els.quickActionsBar);
     if (product.warrantyAudit) renderWarrantyInfo(product.warrantyAudit);
 
+    // Hitung & tampilkan skor deterministik awal seketika
+    let initialDeal = null;
+    try {
+        const aiInit = new window.AIClient();
+        initialDeal = await aiInit.evaluateUltimateDeal(product, product.similarRecommendations || [], null, null);
+        if (!isStaleRun()) renderDealChecker(initialDeal);
+    } catch (_) { }
+
+    currentAnalysisData = {
+        marketplace,
+        product,
+        reviewSummary: null,
+        aiData: null,
+        searchResults: [],
+        evaluation: null,
+        ultimateDeal: initialDeal
+    };
+    updateBuyerWorkspaceFromAnalysis(currentAnalysisData, tab.id);
+
     // =====================================================================
-    // Branch A: Review Intelligence (Force Render & Wait + Groq AI)
+    // Jalur 1 (Paralel Non-Blocking): Ulasan & Varian (Hard Timeout 3200ms + AI 6000ms, maxRetries = 1)
     // =====================================================================
     show(els.reviewSummarySection);
     show(els.reviewLoadingIndicator);
@@ -1368,20 +1727,11 @@ async function analyze(tab) {
     const reviewPromise = (async () => {
         let reviews = [];
         try {
-            console.log('[SI:Reviews] Memulai ekstraksi ulasan pembeli via Content Script...');
-            let reviewRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS' });
+            const reviewRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS', multiStar: true }, 3200);
+            if (isStaleRun()) return null;
             reviews = (reviewRes && Array.isArray(reviewRes.reviews)) ? reviewRes.reviews : [];
-            console.log(`[SI:Reviews] Ekstraksi tahap 1: ditemukan ${reviews.length} ulasan.`);
-
-            // Two-Stage Retry: Jika ulasan masih 0, tunggu 1.2 detik lalu ulangi sekali lagi
-            // guna mengantisipasi delay IntersectionObserver dan dynamic render Shopee
-            if (reviews.length === 0) {
-                console.log('[SI:Reviews] Ulasan 0 di tahap 1, menunggu 1.2s untuk Two-Stage Retry...');
-                await new Promise(resolve => setTimeout(resolve, 1200));
-                reviewRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS' });
-                reviews = (reviewRes && Array.isArray(reviewRes.reviews)) ? reviewRes.reviews : [];
-                console.log(`[SI:Reviews] Ekstraksi tahap 2 (Retry): ditemukan ${reviews.length} ulasan.`);
-            }
+            product.reviews = reviews;
+            renderVariantPainPoints(reviews, tab.id);
 
             if (reviews.length === 0) {
                 const emptyData = {
@@ -1390,26 +1740,27 @@ async function analyze(tab) {
                     cons: [],
                     risks: [],
                     confidence: 'LOW',
-                    message: 'Belum ada ulasan pembeli yang dapat dianalisis untuk produk ini.'
+                    message: 'Belum ada ulasan teks cukup yang dapat dianalisis untuk produk ini.'
                 };
                 renderReviewSummary(emptyData, tab.id, []);
                 return emptyData;
             }
 
-            console.log(`[SI:Reviews] Mengirim ${reviews.length} ulasan ke Groq AI untuk dianalisis...`);
             let summary = null;
             try {
                 const ai = new window.AIClient();
-                summary = await ai.summarizeReviews(product.title, reviews);
-                console.log('[SI:Reviews] Ringkasan ulasan Groq sukses:', summary);
+                summary = await withTimeout(
+                    ai.summarizeReviews(product.title, reviews),
+                    6000,
+                    'Ringkasan AI Ulasan'
+                );
             } catch (aiErr) {
-                console.warn('[SI:Reviews] Groq summarizeReviews gagal:', aiErr);
+                console.warn('[SI:Reviews] AI summarizeReviews gagal/timeout, memakai fallback ulasan asli:', aiErr.message);
                 summary = null;
             }
+            if (isStaleRun()) return null;
 
-            // Jika AI gagal mengembalikan hasil (null/error) atau pros & cons kosong padahal ulasan mentah ada
             if (!summary || summary.status !== 'SUCCESS' || (!summary.pros?.length && !summary.cons?.length)) {
-                console.warn('[SI:Reviews] AI gagal menghasilkan ringkasan. Mengaktifkan fallback ulasan asli.');
                 const fallbackData = {
                     status: 'FALLBACK_RAW',
                     rawReviews: reviews,
@@ -1417,7 +1768,7 @@ async function analyze(tab) {
                     cons: [],
                     risks: [],
                     confidence: reviews.length >= 5 ? 'MEDIUM' : 'LOW',
-                    fallbackMessage: 'AI gagal merangkum, tetapi berikut adalah ulasan asli dari pembeli:'
+                    fallbackMessage: 'Menampilkan ulasan asli dari pembeli (mode fallback lokal):'
                 };
                 renderReviewSummary(fallbackData, tab.id, reviews);
                 return fallbackData;
@@ -1426,9 +1777,8 @@ async function analyze(tab) {
             renderReviewSummary(summary, tab.id, reviews);
             return summary;
         } catch (err) {
-            console.warn('[SI:Reviews] Review Intelligence error:', err);
-            // Fallback juga jika terjadi exception tak terduga, selama ulasan mentah ada
-            if (reviews && Array.isArray(reviews) && reviews.length > 0) {
+            console.warn('[SI:Reviews] Jalur ulasan timeout/error:', err.message);
+            if (!isStaleRun() && reviews.length > 0) {
                 const fallbackData = {
                     status: 'FALLBACK_RAW',
                     rawReviews: reviews,
@@ -1436,198 +1786,350 @@ async function analyze(tab) {
                     cons: [],
                     risks: [],
                     confidence: reviews.length >= 5 ? 'MEDIUM' : 'LOW',
-                    fallbackMessage: 'AI gagal merangkum, tetapi berikut adalah ulasan asli dari pembeli:'
+                    fallbackMessage: 'Menampilkan ulasan asli dari pembeli:'
                 };
                 renderReviewSummary(fallbackData, tab.id, reviews);
                 return fallbackData;
             }
-            hide(els.reviewLoadingIndicator);
-            show(els.reviewEmptyMessage);
-            if (els.reviewEmptyMessage) {
-                els.reviewEmptyMessage.textContent = `Analisis ulasan terkendala: ${err.message || 'Gagal memproses ulasan'}`;
+            if (!isStaleRun()) {
+                show(els.reviewEmptyMessage);
+                if (els.reviewEmptyMessage) {
+                    els.reviewEmptyMessage.textContent = 'Belum ada ulasan teks cukup yang termuat di halaman ini.';
+                }
             }
             return null;
+        } finally {
+            hide(els.reviewLoadingIndicator);
         }
     })();
 
     // =====================================================================
-    // Branch B: Native Recommendations ("Kamu Mungkin Juga Suka")
+    // Jalur 2 (Paralel Non-Blocking): Rekomendasi Native di Halaman (Hard Timeout 2500ms)
     // =====================================================================
-    show(els.similarRecsSection);
-    show(els.similarRecsLoading);
-    hide(els.similarRecsEmpty);
-
     const nativeRecsPromise = (async () => {
         let recs = Array.isArray(product.similarRecommendations) && product.similarRecommendations.length > 0
             ? product.similarRecommendations
             : [];
 
         if (recs.length === 0) {
-            console.log('[SI:Native] Rekomendasi di hero kosong, mencoba asinkron EXTRACT_SIMILAR_RECS...');
             try {
                 const recRes = await sendMessage(tab.id, {
                     action: 'EXTRACT_SIMILAR_RECS',
                     product: { title: product.title, price: product.price }
-                });
-                if (recRes && Array.isArray(recRes.recommendations) && recRes.recommendations.length > 0) {
+                }, 2500);
+                if (!isStaleRun() && recRes && Array.isArray(recRes.recommendations) && recRes.recommendations.length > 0) {
                     recs = recRes.recommendations;
                 }
-            } catch (e) {
-                console.warn('[SI:Native] Async EXTRACT_SIMILAR_RECS error:', e);
-            }
+            } catch (_) { }
         }
 
-        console.log(`[SI:Native] Rekomendasi native diperoleh: ${recs.length} item.`);
-        renderSimilarRecs(recs);
-        product.similarRecommendations = recs;
+        if (!isStaleRun()) {
+            renderSimilarRecs(recs);
+            product.similarRecommendations = recs;
+        }
         return recs;
     })();
 
     // =====================================================================
-    // Branch C: Cross-Market Deals melalui ProviderRegistry (Exa + Magpie)
+    // Jalur 3 (Paralel Non-Blocking): DeepSearch Lintas Marketplace (Timeout 30.000 ms, 4 Tahap + Stop)
     // =====================================================================
-    show(els.crossMarketSection);
-    show(els.crossMarketLoading);
-    hide(els.crossMarketEmpty);
-
     const crossMarketPromise = (async () => {
         const crossMarketStartedAt = Date.now();
+        const remainingMs = () => Math.max(0, DEEPSEARCH_TIMEOUT_MS - (Date.now() - crossMarketStartedAt));
+        const isCancelledOrStale = () => isStaleRun() || (deepSearchControl.runId === runId && deepSearchControl.cancelled);
+
+        const initialGeneral = (typeof window.QueryBuilder?.buildGeneralQueries === 'function')
+            ? window.QueryBuilder.buildGeneralQueries(product)
+            : { tier1: product.title || 'produk', tier2: product.title || 'produk', tier2Variants: [] };
+
+        startDeepSearchProgress(runId, product, `1/4 Menyaring query umum: "${initialGeneral.tier1}"...`);
+
         const { exaKey, magpieKey, groqKey, geminiKey } = await chrome.storage.local.get([
             'exaKey', 'magpieKey', 'groqKey', 'geminiKey'
         ]);
+        if (isCancelledOrStale()) return { aiData: null, searchResults: [], evaluation: null };
 
         let aiData = null;
-        try {
-            console.log('[SI:AI] Menjalankan understandProduct (cache per URL + Groq -> Gemini failover)...');
-            const ai = new window.AIClient();
-            aiData = await getCachedProductUnderstanding(product, ai, { groqKey, geminiKey });
-            console.log('[SI:AI] understandProduct sukses:', aiData);
-        } catch (e) {
-            console.warn('[SI:AI] understandProduct gagal, menggunakan fallback title:', e);
+        if (groqKey || geminiKey) {
+            try {
+                const ai = new window.AIClient();
+                aiData = await withTimeout(
+                    getCachedProductUnderstanding(product, ai, { groqKey, geminiKey }),
+                    Math.min(3500, remainingMs()),
+                    'Pemahaman Produk AI'
+                );
+            } catch (e) {
+                console.warn('[SI:AI] understandProduct timeout/gagal, memakai General Query Distiller:', e.message);
+            }
         }
+        if (isCancelledOrStale()) return { aiData: null, searchResults: [], evaluation: null };
 
-        let searchResults = [];
-        const searchClient = new window.SearchClient();
-        const searchQuery = aiData?.clean_query || aiData?.search_query || product.title || '';
+        const generalQueries = (typeof window.QueryBuilder?.buildGeneralQueries === 'function')
+            ? window.QueryBuilder.buildGeneralQueries(product, { aiData })
+            : initialGeneral;
+        updateDeepSearchProgress(`1/4 Menyaring query umum: "${generalQueries.tier1}"...`, 20);
 
-        try {
-            if (!exaKey && !magpieKey) {
-                if (els.crossMarketEmptyText) {
-                    els.crossMarketEmptyText.textContent = 'Isi Exa API Key atau Magpie API Key di menu Settings untuk mencari alternatif lintas marketplace.';
-                }
+        const collectedMap = new Map();
+        const syncCollectedList = () => {
+            const list = Array.from(collectedMap.values());
+            if (deepSearchControl.runId === runId) {
+                deepSearchControl.collected = list;
+            }
+            return list;
+        };
+        const getMarketKey = (cand) => {
+            const raw = `${cand?.source || ''} ${cand?.marketplace || ''} ${cand?.url || ''}`.toLowerCase();
+            if (raw.includes('blibli')) return 'blibli';
+            if (raw.includes('lazada')) return 'lazada';
+            if (raw.includes('tokopedia') || raw.includes('tokped')) return 'tokopedia';
+            if (raw.includes('shopee')) return 'shopee';
+            return 'other';
+        };
+        const countByMarket = (mKey) => {
+            let count = 0;
+            for (const c of collectedMap.values()) {
+                if (getMarketKey(c) === mKey) count++;
+            }
+            return count;
+        };
+        const mergeCandidate = (rawItem, fallbackMarket, provenance) => {
+            if (!rawItem || !rawItem.url) return;
+            const norm = typeof window.CandidateNormalizer?.normalizeCandidate === 'function'
+                ? window.CandidateNormalizer.normalizeCandidate(rawItem, rawItem.marketplace || rawItem.source || fallbackMarket, provenance, { allowNullPrice: true })
+                : rawItem;
+            if (!norm || !norm.url) return;
+            const canon = typeof window.canonicalizeUrl === 'function'
+                ? window.canonicalizeUrl(norm.url)
+                : norm.url.split('?')[0];
+            if (!canon) return;
+            const existing = collectedMap.get(canon);
+            if (!existing) {
+                collectedMap.set(canon, { ...norm, canonicalUrl: canon });
             } else {
-                const registry = new window.ProviderRegistry();
-                const exaProvider = new window.ExaProvider({ apiKey: exaKey || null });
-                registry.registerProvider(exaProvider);
-
-                if (typeof window.MagpieProvider === 'function') {
-                    registry.registerProvider(new window.MagpieProvider({ apiKey: magpieKey || null }));
-                }
-                if (typeof window.ShopeeNativeProvider === 'function') {
-                    registry.registerProvider(new window.ShopeeNativeProvider(window.shopeeManifest || null));
-                }
-                if (typeof window.TokopediaNativeProvider === 'function') {
-                    registry.registerProvider(new window.TokopediaNativeProvider(window.tokopediaManifest || null));
-                }
-                if (typeof window.LazadaNativeProvider === 'function') {
-                    registry.registerProvider(new window.LazadaNativeProvider(window.lazadaManifest || null));
-                }
-                if (typeof window.BlibliNativeProvider === 'function') {
-                    registry.registerProvider(new window.BlibliNativeProvider(window.blibliManifest || null));
-                }
-
-                const remainingForDiscovery = Math.max(4000, 15000 - (Date.now() - crossMarketStartedAt));
-                const discovery = await registry.discoverCrossMarketCandidates(product, {
-                    aiData,
-                    rawProduct: product,
-                    fingerprint: aiData,
-                    maxShopeeHydrate: 3,
-                    partitioned: true,
-                    numResultsPerDomain: 8,
-                    enablePassiveHtmlRescue: true,
-                    enableNativeFallback: true,
-                    nativeFallbackMarkets: ['blibli', 'shopee'],
-                    totalBudgetMs: remainingForDiscovery
+                const betterPrice = (existing.price && existing.price >= 100) ? existing.price : norm.price;
+                collectedMap.set(canon, {
+                    ...existing,
+                    price: betterPrice,
+                    imageUrl: existing.imageUrl || norm.imageUrl || null,
+                    rating: existing.rating || norm.rating || null,
+                    shopName: existing.shopName || norm.shopName || null
                 });
-                searchResults = (Array.isArray(discovery?.candidates) ? discovery.candidates : []).slice(0, MAX_DISPLAY_CANDIDATES);
-                console.log('[SI:Discovery] Hasil Cascade Union (Resep H):', discovery?.telemetry);
-
-                if (searchResults.length > 0
-                    && searchResults.some(c => c.price === null || !c.imageUrl)
-                    && (Date.now() - crossMarketStartedAt) < 12000) {
-                    try {
-                        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-                            const enrichRes = await new Promise((resolve) => {
-                                chrome.runtime.sendMessage({
-                                    action: 'ENRICH_MISSING_DATA',
-                                    candidates: searchResults
-                                }, (res) => resolve(res));
-                            });
-                            if (enrichRes && enrichRes.success && Array.isArray(enrichRes.candidates)) {
-                                searchResults = enrichRes.candidates.slice(0, MAX_DISPLAY_CANDIDATES);
-                            }
-                        }
-                    } catch (enrichErr) {
-                        console.warn('[SI:Discovery] Deep Enrichment fallback error:', enrichErr);
-                    }
-                }
             }
-        } catch (e) {
-            console.error('[SI:Discovery] Search alternatives error:', e);
-            if (els.crossMarketEmptyText) {
-                els.crossMarketEmptyText.textContent = `Pencarian alternatif gagal: ${e.message}`;
-            }
-        }
-
-        // Telemetry Debug Audit
-        const countByMarket = (items, filterFn = () => true) => {
-            const counts = { shopee: 0, tokopedia: 0, lazada: 0, blibli: 0 };
-            for (const it of items) {
-                if (!filterFn(it)) continue;
-                const m = (it.marketplace || it.source || (it.url ? searchClient.getMarketplace(it.url) : '')).toLowerCase();
-                for (const k of Object.keys(counts)) {
-                    if (m.includes(k)) counts[k]++;
-                }
-            }
-            return counts;
+            syncCollectedList();
         };
 
-        console.info('[ShoppingIntel:SearchAudit]', {
-            tier: 'four-api-standalone',
-            query: searchQuery,
-            tierQueries: [searchQuery],
-            rawPerMarketplace: countByMarket(searchResults),
-            pdpFilterPassed: countByMarket(searchResults, it => it.isDirectProduct !== false),
-            gatekeeperPassed: countByMarket(searchResults),
-            afterDeepEnrichment: countByMarket(searchResults, it => it.price !== null || it.imageUrl)
-        });
+        let searchResults = [];
+        let registry = null;
+        try {
+            registry = new window.ProviderRegistry();
+            if (exaKey) registry.registerProvider(new window.ExaProvider({ apiKey: exaKey }));
+            if (typeof window.MagpieProvider === 'function' && magpieKey) {
+                registry.registerProvider(new window.MagpieProvider({ apiKey: magpieKey }));
+            }
+            if (typeof window.ShopeeNativeProvider === 'function') {
+                registry.registerProvider(new window.ShopeeNativeProvider(window.shopeeManifest || null));
+            }
+            if (typeof window.TokopediaNativeProvider === 'function') {
+                registry.registerProvider(new window.TokopediaNativeProvider(window.tokopediaManifest || null));
+            }
+            if (typeof window.LazadaNativeProvider === 'function') {
+                registry.registerProvider(new window.LazadaNativeProvider(window.lazadaManifest || null));
+            }
+            if (typeof window.BlibliNativeProvider === 'function') {
+                registry.registerProvider(new window.BlibliNativeProvider(window.blibliManifest || null));
+            }
+
+            if (!exaKey && !magpieKey) {
+                if (els.crossMarketEmptyText) {
+                    els.crossMarketEmptyText.textContent = 'Isi Exa atau Magpie API Key di ikon Pengaturan (⚙️) untuk DeepSearch otomatis lintas marketplace.';
+                }
+            } else {
+                // Tahap 2/4: Jalur A (Exa 4 Domain + Magpie) & Jalur B (Native Tab Blibli & Lazada jika kosong)
+                updateDeepSearchProgress('2/4 Menelusuri Blibli & Lazada...', 38);
+
+                const exaBudget = Math.min(12000, remainingMs());
+                if (exaBudget >= 2000 && !isCancelledOrStale()) {
+                    try {
+                        const discovery = await withTimeout(
+                            registry.discoverCrossMarketCandidates(generalQueries.tier1, {
+                                aiData,
+                                rawProduct: product,
+                                fingerprint: aiData,
+                                useGeneralQuery: true,
+                                maxShopeeHydrate: 3,
+                                partitioned: true,
+                                numResultsPerDomain: 8,
+                                enablePassiveHtmlRescue: false,
+                                enableNativeFallback: false,
+                                totalBudgetMs: exaBudget
+                            }),
+                            exaBudget + 1000,
+                            'DeepSearch Exa Lintas Marketplace'
+                        );
+                        const initialFound = Array.isArray(discovery?.candidates) ? discovery.candidates : [];
+                        initialFound.forEach(c => mergeCandidate(c, c.marketplace || 'exa', c.provenance || 'exa-fallback'));
+                    } catch (exaErr) {
+                        console.warn('[SI:DeepSearch] Jalur A (Exa) terkendala:', exaErr.message);
+                    }
+                }
+
+                // Jalur B: Native Tab Discovery berurutan untuk Blibli & Lazada jika 0 kandidat dari Exa (Tier 1 -> Tier 2)
+                for (const nativeMarket of ['blibli', 'lazada']) {
+                    if (isCancelledOrStale()) break;
+                    if (countByMarket(nativeMarket) > 0) continue;
+                    if (remainingMs() < 4500) break;
+
+                    const nativeProv = registry.getProvider(`${nativeMarket}-native`);
+                    if (!nativeProv) continue;
+                    const label = nativeMarket === 'blibli' ? 'Blibli' : 'Lazada';
+                    updateDeepSearchProgress(`2/4 Menelusuri ${label} (query: "${generalQueries.tier1}")...`, nativeMarket === 'blibli' ? 48 : 58);
+
+                    try {
+                        const t1Timeout = Math.min(7000, Math.max(2500, remainingMs() - 2000));
+                        const t1Items = await withTimeout(
+                            nativeProv.search(generalQueries.tier1, {
+                                fingerprint: aiData,
+                                aiData,
+                                useGeneralQuery: true,
+                                queryTier: 'tier1',
+                                timeout: t1Timeout
+                            }),
+                            t1Timeout + 1000,
+                            `Pencarian Native ${label} Tier 1`
+                        );
+                        if (Array.isArray(t1Items)) {
+                            t1Items.forEach(c => mergeCandidate(c, nativeMarket, 'native-assisted'));
+                        }
+                    } catch (nativeErr) {
+                        console.warn(`[SI:DeepSearch] Native ${label} Tier 1 terkendala:`, nativeErr.message);
+                    }
+
+                    // Jika hasil < 2 dan Tier 2 berbeda, coba Tier 2 Broad Fallback
+                    if (!isCancelledOrStale() && countByMarket(nativeMarket) < 2 && generalQueries.tier2 && generalQueries.tier2 !== generalQueries.tier1 && remainingMs() >= 4000) {
+                        updateDeepSearchProgress(`2/4 Memperluas ${label} (query: "${generalQueries.tier2}")...`, nativeMarket === 'blibli' ? 54 : 62);
+                        try {
+                            const t2Timeout = Math.min(6000, Math.max(2500, remainingMs() - 1500));
+                            const t2Items = await withTimeout(
+                                nativeProv.search(generalQueries.tier2, {
+                                    fingerprint: aiData,
+                                    aiData,
+                                    useGeneralQuery: true,
+                                    queryTier: 'tier2',
+                                    timeout: t2Timeout
+                                }),
+                                t2Timeout + 1000,
+                                `Pencarian Native ${label} Tier 2`
+                            );
+                            if (Array.isArray(t2Items)) {
+                                t2Items.forEach(c => mergeCandidate(c, nativeMarket, 'native-assisted'));
+                            }
+                        } catch (t2Err) {
+                            console.warn(`[SI:DeepSearch] Native ${label} Tier 2 terkendala:`, t2Err.message);
+                        }
+                    }
+                }
+
+                // Tahap 3/4: Menelusuri Tokopedia & hasil web (Scoped Tier 2 jika Tokopedia kosong + passive price rescue)
+                if (!isCancelledOrStale() && remainingMs() >= 2500) {
+                    updateDeepSearchProgress('3/4 Menelusuri Tokopedia & hasil web...', 72);
+                    const exaProv = registry.getProvider('exa');
+                    if (exaProv && countByMarket('tokopedia') === 0 && remainingMs() >= 3500) {
+                        try {
+                            const tokpedQuery = generalQueries.tier2 || generalQueries.tier1;
+                            const tokpedItems = await withTimeout(
+                                exaProv.search(tokpedQuery, {
+                                    includeDomains: ['tokopedia.com'],
+                                    numResults: 6,
+                                    rawProduct: product,
+                                    aiData,
+                                    useGeneralQuery: true
+                                }),
+                                Math.min(5000, remainingMs() - 1000),
+                                'DeepSearch Tokopedia Fallback'
+                            );
+                            if (Array.isArray(tokpedItems)) {
+                                tokpedItems.forEach(c => mergeCandidate(c, 'tokopedia', 'exa-scoped-fallback'));
+                            }
+                        } catch (tokErr) {
+                            console.warn('[SI:DeepSearch] Tokopedia web fallback terkendala:', tokErr.message);
+                        }
+                    }
+
+                    // Passive HTML Metadata Price Rescue untuk kandidat tanpa harga
+                    const noPriceItems = Array.from(collectedMap.values())
+                        .filter(c => c.price === null || c.price === undefined)
+                        .slice(0, 5);
+                    if (noPriceItems.length > 0 && typeof registry._fetchPassiveMetadataPrice === 'function' && remainingMs() >= 2000) {
+                        await Promise.allSettled(noPriceItems.map(async (cand) => {
+                            if (isCancelledOrStale() || remainingMs() < 1200) return;
+                            const rescued = await registry._fetchPassiveMetadataPrice(
+                                cand,
+                                product.price || 0,
+                                exaProv,
+                                fetch,
+                                Math.min(2000, remainingMs() - 500)
+                            );
+                            if (rescued && rescued >= 100) {
+                                cand.price = rescued;
+                                cand.enrichmentSource = 'passive-html-meta';
+                            }
+                        }));
+                        syncCollectedList();
+                    }
+                }
+
+                // Tahap 4/4: Menyaring aksesoris (Gatekeeper) & menghitung selisih harga
+                updateDeepSearchProgress('4/4 Menyaring aksesoris (Gatekeeper) & menghitung selisih harga...', 90);
+                const rawCollected = syncCollectedList();
+                const isCatMatch = window.Gatekeeper?.isCategoryMatch;
+                const filtered = rawCollected.filter(c => {
+                    if (typeof isCatMatch === 'function') {
+                        return isCatMatch(c.title || '', aiData, product, c.price);
+                    }
+                    return true;
+                });
+                searchResults = prioritizeCandidates(filtered).slice(0, MAX_DISPLAY_CANDIDATES);
+            }
+        } catch (e) {
+            console.warn('[SI:DeepSearch] DeepSearch lintas marketplace terkendala:', e.message);
+            searchResults = prioritizeCandidates(syncCollectedList()).slice(0, MAX_DISPLAY_CANDIDATES);
+            if (searchResults.length === 0 && els.crossMarketEmptyText) {
+                els.crossMarketEmptyText.textContent = `Komparasi lintas marketplace terkendala (${e.message}). Gunakan tombol pencarian manual di bawah.`;
+            }
+        } finally {
+            stopDeepSearchProgress();
+        }
+        if (isStaleRun()) return { aiData, searchResults, evaluation: null };
 
         let evaluation = null;
-        if (searchResults && searchResults.length > 0) {
+        if (searchResults.length > 0 && !isCancelledOrStale() && (groqKey || geminiKey) && remainingMs() >= 2000) {
             try {
-                console.log('[SI:AI] Mengevaluasi kandidat deals (Gemini -> Groq -> deterministik)...');
                 const ai = new window.AIClient();
-                evaluation = await ai.evaluateDeals(product, searchResults, aiData, { groqKey, geminiKey });
-                console.log('[SI:AI] evaluateDeals sukses:', evaluation);
+                evaluation = await withTimeout(
+                    ai.evaluateDeals(product, searchResults, aiData, { groqKey, geminiKey }),
+                    Math.min(6000, remainingMs()),
+                    'Evaluasi AI Komparasi'
+                );
             } catch (e) {
-                console.warn('[SI:AI] evaluateDeals gagal, masuk mode fallback deterministik:', e);
+                console.warn('[SI:AI] evaluateDeals timeout/gagal, beralih ke fallback deterministik:', e.message);
             }
         }
 
-        renderCrossMarketDeals(evaluation, searchResults, product.price);
-        if (searchResults && searchResults.length > 0) {
-            renderNativeCandidates(searchResults);
+        if (!isStaleRun()) {
+            renderCrossMarketDeals(evaluation, searchResults, product.price);
+            if (searchResults.length > 0) {
+                renderNativeCandidates(searchResults);
+            }
         }
         return { aiData, searchResults, evaluation };
     })();
 
-    // Eksekusi Semua Cabang Paralel
-    console.log('[SI:Pipeline] Step 3: Menjalankan cabang analisis paralel...');
     const [reviewSettled, nativeSettled, crossMarketSettled] = await Promise.allSettled([
         reviewPromise,
         nativeRecsPromise,
         crossMarketPromise
     ]);
+    if (isStaleRun()) return null;
 
     const reviewSummary = reviewSettled.status === 'fulfilled' ? reviewSettled.value : null;
     const nativeRecs = nativeSettled.status === 'fulfilled' ? nativeSettled.value : [];
@@ -1636,26 +2138,19 @@ async function analyze(tab) {
         : { aiData: null, searchResults: [], evaluation: null };
     const { aiData, searchResults, evaluation } = dealsResult;
 
-    // =====================================================================
-    // Branch D: Ultimate Deal Checker (BUY / CHECK / WAIT)
-    // =====================================================================
-    console.log('[SI:DealChecker] Menghitung Ultimate Deal Score...');
-    setLoadingState(true, 'Menghitung Deal Score...');
-    let ultimateDeal = null;
+    // Pembaruan Deal Score Akhir (tanpa menyalakan ulang loader blocking)
+    let ultimateDeal = initialDeal;
     try {
         const ai = new window.AIClient();
-        const combinedRecs = [
-            ...(nativeRecs || []),
-            ...(searchResults || [])
-        ];
+        const combinedRecs = [...(nativeRecs || []), ...(searchResults || [])];
         ultimateDeal = await ai.evaluateUltimateDeal(product, combinedRecs, reviewSummary, aiData);
-        console.log('[SI:DealChecker] Ultimate Deal Score:', ultimateDeal.dealScore, ultimateDeal.verdict);
-        renderDealChecker(ultimateDeal);
+        if (!isStaleRun()) renderDealChecker(ultimateDeal);
     } catch (e) {
         console.warn('[SI:DealChecker] evaluateUltimateDeal error:', e);
     }
+    if (isStaleRun()) return null;
 
-    return {
+    const finalData = {
         marketplace,
         product,
         reviewSummary,
@@ -1664,39 +2159,114 @@ async function analyze(tab) {
         evaluation,
         ultimateDeal
     };
+    currentAnalysisData = finalData;
+    updateBuyerWorkspaceFromAnalysis(finalData, tab.id);
+    return finalData;
+}
+
+/**
+ * Guard 1 & 5 (v1.1.2): Single-Flight Entry Point Anti-Looping.
+ * Menjamin analisis hanya berjalan 1 kali per URL produk dan selalu mematikan loading di blok finally.
+ */
+async function analyzeActiveProduct(force = false, explicitTab = null) {
+    if (isAnalyzing && !force) {
+        return { skipped: true, reason: 'ALREADY_ANALYZING' };
+    }
+
+    const tab = explicitTab || await getActiveTab();
+    if (!tab || !tab.id) {
+        setLoadingState(false);
+        renderError('Tidak ada tab aktif.');
+        return { skipped: true, reason: 'NO_ACTIVE_TAB' };
+    }
+
+    const tabUrl = normalizeProductUrl(tab.url || '');
+    if (!force && tabUrl && tabUrl === lastAnalyzedUrl && currentAnalysisData && currentAnalysisData.product) {
+        setLoadingState(false);
+        return { skipped: true, reason: 'SAME_URL_ALREADY_RENDERED' };
+    }
+
+    const runId = ++currentRunId;
+    isAnalyzing = true;
+    analyzeRunCount += 1;
+    currentActiveTabId = tab.id;
+    lastAnalyzedUrl = tabUrl;
+    lastAnalyzedNormUrl = tabUrl;
+    hideOtherTabBanner();
+    resetPanelState();
+
+    const cacheKey = cacheKeyFor(tab);
+    try {
+        if (force) {
+            try { await chrome.storage.local.remove([cacheKey]); } catch (_) { }
+        } else {
+            const cached = await chrome.storage.local.get([cacheKey]);
+            if (runId !== currentRunId) return { skipped: true, reason: 'STALE_RUN' };
+            if (cached && isCacheValidForTab(cached[cacheKey], tab)) {
+                console.log('[Shopping Intelligence] Strict Cache Hit:', cacheKey);
+                renderAll(cached[cacheKey], tab.id);
+                pinnedSession = {
+                    tabId: tab.id,
+                    url: tab.url || '',
+                    normUrl: tabUrl,
+                    product: cached[cacheKey]?.product || null,
+                    analysis: cached[cacheKey],
+                    isLocked: Boolean(cached[cacheKey]?.product)
+                };
+                return { skipped: false, fromCache: true, runId };
+            }
+        }
+
+        const data = await analyze(tab, runId);
+        if (runId !== currentRunId || !data) {
+            return { skipped: true, reason: 'STALE_RUN' };
+        }
+
+        if (data.pageType === 'SRP') {
+            enterSrpMode(tab, data.detection);
+            return { skipped: false, pageType: 'SRP', runId };
+        }
+
+        renderAll(data, tab.id);
+        pinnedSession = {
+            tabId: tab.id,
+            url: tab.url || '',
+            normUrl: tabUrl,
+            product: data.product || null,
+            analysis: data,
+            isLocked: true
+        };
+        try {
+            await chrome.storage.local.set({ [cacheKey]: data });
+        } catch (_) { }
+
+        return { skipped: false, fromCache: false, runId };
+    } catch (err) {
+        if (runId === currentRunId) {
+            console.error('[Shopping Intelligence] analyzeActiveProduct error:', err);
+            renderError(err?.message || 'Terjadi kesalahan saat menganalisis produk.', err?.isConnectionError);
+        }
+        return { skipped: false, error: err?.message, runId };
+    } finally {
+        if (runId === currentRunId) {
+            isAnalyzing = false;
+            setLoadingState(false); // Pastikan menyembunyikan spinner utama & seluruh skeleton loading
+        }
+    }
 }
 
 async function analyzeAndCache(tab) {
-    const cacheKey = cacheKeyFor(tab);
-    try {
-        const data = await analyze(tab);
-        renderAll(data, tab.id);
-        try {
-            await chrome.storage.local.set({ [cacheKey]: data });
-        } catch (e) { }
-    } catch (err) {
-        console.error('[Shopping Intelligence] analyze error:', err);
-        renderError(err.message || 'Terjadi kesalahan saat menganalisis produk.', err.isConnectionError);
-    } finally {
-        setLoadingState(false);
-    }
+    return analyzeActiveProduct(true, tab);
 }
 
 async function onReanalyze() {
-    if (isProcessing) return;
-    const tab = await getActiveTab();
-    if (!tab) {
-        renderError('Tidak ada tab aktif.');
-        return;
-    }
-    const cacheKey = cacheKeyFor(tab);
-    await chrome.storage.local.remove([cacheKey]);
-    await analyzeAndCache(tab);
+    if (isAnalyzing) return;
+    await analyzeActiveProduct(true);
 }
 
 let lastAnalyzedNormUrl = '';
 
-function resetPanelState() {
+function resetPanelState({ keepSrp = false } = {}) {
     currentAnalysisData = null;
     currentCandidatesList = [];
     activeMarketplaceTab = 'all';
@@ -1710,8 +2280,8 @@ function resetPanelState() {
     [
         els.errorState,
         els.originalProduct,
+        els.quickActionsBar,
         els.dealCheckerSection,
-        els.reviewSummarySection,
         els.warrantySection,
         els.crossMarketSection,
         els.similarRecsSection,
@@ -1720,32 +2290,131 @@ function resetPanelState() {
         els.otherResultsSection
     ].forEach(el => hide(el));
 
+    if (!keepSrp) hide(els.srpCollectorSection);
+
     if (els.searchResults) els.searchResults.innerHTML = '';
     if (els.similarRecsList) els.similarRecsList.innerHTML = '';
     setLoadingState(true, 'Mendeteksi halaman produk...');
 }
 
+async function isEphemeralTab(tabId, tabUrl = '') {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session?.get) return false;
+    try {
+        const res = await chrome.storage.session.get(['si_ephemeral_tabs', 'si_ephemeral_pending']);
+        const tabsRaw = res?.si_ephemeral_tabs;
+        if (tabId != null) {
+            if (Array.isArray(tabsRaw) && tabsRaw.includes(tabId)) return true;
+            if (tabsRaw && !Array.isArray(tabsRaw) && Boolean(tabsRaw[String(tabId)])) return true;
+        }
+        const pending = res?.si_ephemeral_pending;
+        if (pending && pending.url && tabUrl) {
+            const stillValid = typeof pending.until === 'number'
+                ? Date.now() <= pending.until
+                : (Date.now() - (pending.ts || 0) < 15000);
+            if (stillValid) {
+                try {
+                    const pHost = new URL(pending.url).hostname;
+                    const tHost = new URL(tabUrl).hostname;
+                    if (pHost && pHost === tHost) return true;
+                } catch (_) { }
+            }
+        }
+    } catch (_) { }
+    return false;
+}
+
+function shouldKeepPinnedSessionOnTabSwitch({ newTab, pinned, isBusy, isEphemeral } = {}) {
+    if (isEphemeral) {
+        return { action: 'ignore', reason: 'ephemeral_tab' };
+    }
+    if (!newTab || !newTab.id) {
+        return { action: 'ignore', reason: 'invalid_tab' };
+    }
+    if (pinned && pinned.tabId === newTab.id) {
+        return { action: 'same_tab', reason: 'same_pinned_tab' };
+    }
+    if (isBusy || (pinned && (pinned.isLocked || pinned.analysis))) {
+        return { action: 'show_banner', reason: 'pinned_session_active' };
+    }
+    return { action: 'switch', reason: 'no_pinned_session' };
+}
+
+function showOtherTabBanner(tab) {
+    pendingOtherTab = tab;
+    if (!els.otherTabBanner) return;
+    const rawTitle = String(tab?.title || tab?.url || 'Tab baru').trim();
+    if (els.otherTabLabel) {
+        els.otherTabLabel.textContent = rawTitle.slice(0, 72);
+    }
+    show(els.otherTabBanner);
+}
+
+function hideOtherTabBanner() {
+    pendingOtherTab = null;
+    hide(els.otherTabBanner);
+}
+
+function isTemporaryNativeSearchUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return false;
+    return /shopee\.co\.id\/search\?keyword=/i.test(rawUrl)
+        || /blibli\.com\/cari\//i.test(rawUrl)
+        || /lazada\.co\.id\/catalog\//i.test(rawUrl)
+        || /tokopedia\.com\/search/i.test(rawUrl);
+}
+
+function scheduleDebouncedTabAnalysis(tab, delayMs = 550) {
+    if (tabChangeDebounceTimer) clearTimeout(tabChangeDebounceTimer);
+    tabChangeDebounceTimer = setTimeout(() => {
+        tabChangeDebounceTimer = null;
+        if (!tab || !tab.id) return;
+        const normUrl = normalizeProductUrl(tab.url || '');
+        if (!normUrl || normUrl === lastAnalyzedUrl) return;
+        if (!isSupportedMarketplaceUrl(tab.url || '')) return;
+        if (isTemporaryNativeSearchUrl(tab.url || '') && isAnalyzing) return;
+        analyzeActiveProduct(false, tab);
+    }, delayMs);
+}
+
+async function handleActivatedTab(tabId) {
+    let tab = null;
+    try {
+        tab = await chrome.tabs.get(tabId);
+    } catch (_) {
+        return;
+    }
+    if (!tab) return;
+
+    const ephemeral = await isEphemeralTab(tabId, tab.url || '');
+    const decision = shouldKeepPinnedSessionOnTabSwitch({
+        newTab: tab,
+        pinned: pinnedSession,
+        isBusy: isAnalyzing || isProcessing,
+        isEphemeral: ephemeral
+    });
+
+    if (decision.action === 'ignore') {
+        return;
+    }
+    if (decision.action === 'same_tab') {
+        hideOtherTabBanner();
+        return;
+    }
+    if (decision.action === 'show_banner') {
+        showOtherTabBanner(tab);
+        return;
+    }
+
+    // Guard 2: Abaikan tab non-marketplace atau tab pencarian sementara agar tidak memicu loop
+    if (!isSupportedMarketplaceUrl(tab.url || '') || isTemporaryNativeSearchUrl(tab.url || '')) {
+        return;
+    }
+
+    hideOtherTabBanner();
+    scheduleDebouncedTabAnalysis(tab, 550);
+}
+
 async function handleTabOrUrlChange(tab, { force = false } = {}) {
-    if (!tab || !tab.id) return;
-    const normUrl = normalizeProductUrl(tab.url || '');
-    if (!force && tab.id === currentActiveTabId && normUrl && normUrl === lastAnalyzedNormUrl) {
-        return;
-    }
-
-    currentActiveTabId = tab.id;
-    lastAnalyzedNormUrl = normUrl;
-    resetPanelState();
-
-    const cacheKey = cacheKeyFor(tab);
-    const cached = await chrome.storage.local.get([cacheKey]);
-    if (!force && cached && isCacheValidForTab(cached[cacheKey], tab)) {
-        console.log('[Shopping Intelligence] Strict Cache Hit:', cacheKey);
-        renderAll(cached[cacheKey], tab.id);
-        setLoadingState(false);
-        return;
-    }
-
-    await analyzeAndCache(tab);
+    return analyzeActiveProduct(force, tab);
 }
 
 // === Lifecycle Init ===
@@ -1754,6 +2423,9 @@ async function init() {
 
     if (els.reanalyzeBtn) {
         els.reanalyzeBtn.addEventListener('click', onReanalyze);
+    }
+    if (els.deepSearchStopBtn) {
+        els.deepSearchStopBtn.addEventListener('click', onStopDeepSearchClick);
     }
     if (els.saveKeysBtn) {
         els.saveKeysBtn.addEventListener('click', saveKeys);
@@ -1792,31 +2464,54 @@ async function init() {
         });
     });
 
-    // Listener perubahan tab & navigasi URL/SPA (mencegah stale state antar produk)
+    // Listener banner switch tab (Pinned Analysis Session) & SRP Collector
+    if (els.switchToActiveTabBtn) {
+        els.switchToActiveTabBtn.addEventListener('click', async () => {
+            const target = pendingOtherTab || (await getActiveTab());
+            if (!target) return;
+            pinnedSession.isLocked = false;
+            pinnedSession.analysis = null;
+            pinnedSession.tabId = null;
+            hideOtherTabBanner();
+            await handleTabOrUrlChange(target, { force: true });
+        });
+    }
+    if (els.dismissOtherTabBtn) {
+        els.dismissOtherTabBtn.addEventListener('click', hideOtherTabBanner);
+    }
+
+    initSrpControls();
+    initThreePillarsControls();
+
+    // Guard 2: Debounced listener perubahan tab & navigasi URL/SPA (hanya produk baru, anti-loop)
     if (typeof chrome !== 'undefined' && chrome.tabs) {
         if (chrome.tabs.onActivated?.addListener) {
             chrome.tabs.onActivated.addListener(async ({ tabId }) => {
-                try {
-                    const tab = await chrome.tabs.get(tabId);
-                    if (tab) await handleTabOrUrlChange(tab);
-                } catch (_) { }
+                await handleActivatedTab(tabId);
             });
         }
         if (chrome.tabs.onUpdated?.addListener) {
             chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-                if (tabId === currentActiveTabId && (changeInfo.url || changeInfo.status === 'complete')) {
-                    handleTabOrUrlChange(tab);
+                if (tabId !== currentActiveTabId) return;
+                if (!changeInfo.url) return; // Hanya bereaksi saat URL benar-benar berubah, bukan setiap status ping
+                const normNewUrl = normalizeProductUrl(tab?.url || '');
+                if (!normNewUrl || normNewUrl === lastAnalyzedUrl) return;
+                if (!isSupportedMarketplaceUrl(tab?.url || '') || isTemporaryNativeSearchUrl(tab?.url || '')) return;
+                if (isAnalyzing && tabId === pinnedSession.tabId && normNewUrl === pinnedSession.normUrl) {
+                    return;
                 }
+                scheduleDebouncedTabAnalysis(tab, 550);
             });
         }
     }
 
     const tab = await getActiveTab();
     if (!tab) {
+        setLoadingState(false);
         renderError('Tidak ada tab aktif.');
         return;
     }
-    await handleTabOrUrlChange(tab);
+    await analyzeActiveProduct(false, tab);
 }
 
 const MAX_DISPLAY_CANDIDATES = 15;
@@ -1925,58 +2620,46 @@ function groupCandidatesBySource(candidates) {
 }
 
 /**
- * Membuat kartu produk alternatif dengan gaya Playful Geometric (CR-005)
- * WAJIB menampilkan: Gambar produk (kotak border hitam 2px), Judul, Harga, Rating, dan Nama Toko.
+ * Membuat kartu produk alternatif Compact Horizontal List (v1.1.3):
+ * Kiri 64x64 px, tengah judul maks 2 baris + harga tebal + badge sumber, kanan tombol Lihat.
  */
 function createCandidateCard(cand, showMarketplaceBadge = false) {
     const item = document.createElement('div');
-    item.className = 'marketplace-candidate-card';
+    item.className = 'compact-product-card marketplace-candidate-card';
 
     const formattedPrice = (cand.price && cand.price >= 100)
         ? formatPrice(cand.price)
-        : 'Lihat Harga di Toko';
+        : 'Cek Harga';
 
     const ratingBadge = (cand.rating && cand.rating > 0)
         ? `Rating ${Number(cand.rating).toFixed(1)}`
-        : 'Rating -';
-
-    const shopName = cand.shopName
-        || cand.seller
-        || cand.raw?.shop_name
-        || cand.raw?.seller
-        || 'Toko Resmi';
+        : '';
 
     const rawMarket = cand.marketplace || cand.source || (cand.url ? new window.SearchClient().getMarketplace(cand.url) : 'Marketplace');
     const market = getMarketplaceBadge(rawMarket);
 
     const imgHtml = cand.imageUrl
-        ? `<img src="${cand.imageUrl}" alt="${cand.title || 'Produk'}" class="marketplace-candidate-img" data-fallback-thumb="1" /><div class="marketplace-candidate-img-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
-        : `<div class="marketplace-candidate-img-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
+        ? `<img src="${cand.imageUrl}" alt="${cand.title || 'Produk'}" class="compact-card-thumb marketplace-candidate-img" data-fallback-thumb="1" /><div class="compact-card-thumb-placeholder marketplace-candidate-img-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
+        : `<div class="compact-card-thumb-placeholder marketplace-candidate-img-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
-    const badgeHtml = showMarketplaceBadge
-        ? `<span class="badge-marketplace ${market.cls}">${market.label}</span>`
-        : '';
-
-    const cleanMarketLabel = market.label || 'Toko';
+    const badgeHtml = `<span class="badge-marketplace ${market.cls}">${market.label}</span>`;
+    const ratingHtml = ratingBadge ? `<span class="marketplace-candidate-rating">${ratingBadge}</span>` : '';
 
     item.innerHTML = `
         ${imgHtml}
-        <div class="marketplace-candidate-info">
-            <div class="marketplace-candidate-meta-row">
-                ${badgeHtml}
-                <span class="marketplace-candidate-shop" title="${shopName}">${shopName}</span>
-            </div>
-            <div class="marketplace-candidate-title" title="${cand.title || ''}">
+        <div class="compact-card-body marketplace-candidate-info">
+            <div class="compact-card-title marketplace-candidate-title" title="${cand.title || ''}">
                 ${cand.title || 'Tanpa Judul'}
             </div>
-            <div class="marketplace-candidate-bottom-row">
-                <span class="marketplace-candidate-price">${formattedPrice}</span>
-                <span class="marketplace-candidate-rating">${ratingBadge}</span>
+            <div class="compact-card-meta-row marketplace-candidate-bottom-row">
+                <span class="compact-card-price marketplace-candidate-price">${formattedPrice}</span>
+                ${badgeHtml}
+                ${ratingHtml}
             </div>
-            <a href="${cand.url || '#'}" target="_blank" rel="noopener noreferrer" class="marketplace-candidate-link">
-                Buka di ${cleanMarketLabel}
-            </a>
         </div>
+        <a href="${cand.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta marketplace-candidate-link">
+            Lihat
+        </a>
     `;
     return item;
 }
@@ -2067,9 +2750,14 @@ async function onNativeSearchClick() {
     try {
         const manifest = window.shopeeManifest;
         const provider = new window.ShopeeNativeProvider(manifest);
+        const general = typeof window.QueryBuilder?.buildGeneralQueries === 'function'
+            ? window.QueryBuilder.buildGeneralQueries(product, { aiData })
+            : { tier1: product.title };
 
-        const candidates = await provider.search(product, {
+        const candidates = await provider.search(general.tier1 || product, {
             fingerprint: aiData,
+            aiData,
+            useGeneralQuery: true,
             timeout: 15000
         });
 
@@ -2138,10 +2826,14 @@ async function onExaSearchClick() {
     try {
         const { exaKey } = await chrome.storage.local.get(['exaKey']);
         const exaProvider = new window.ExaProvider({ apiKey: exaKey });
+        const general = typeof window.QueryBuilder?.buildGeneralQueries === 'function'
+            ? window.QueryBuilder.buildGeneralQueries(product, { aiData })
+            : { tier1: product.title };
 
-        const rawResults = await exaProvider.search(product, {
+        const rawResults = await exaProvider.search(general.tier1 || product, {
             aiData: aiData,
-            rawProduct: product
+            rawProduct: product,
+            useGeneralQuery: true
         });
 
         let normalized = rawResults.map(r => {
@@ -2488,6 +3180,1019 @@ function initWebCommandCenterSync() {
     }
 }
 
+// =========================================================================
+// PROGRESSIVE SRP CANDIDATE COLLECTOR & KEYWORD HISTORY CHIPS (BAGIAN B)
+// =========================================================================
+
+function escapeHtml(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function formatSrpRupiah(num) {
+    const val = Number(num);
+    if (!Number.isFinite(val) || val <= 0) return '-';
+    return 'Rp ' + Math.round(val).toLocaleString('id-ID');
+}
+
+function computeSrpStats(items = []) {
+    const prices = items
+        .map((it) => Number(it?.price))
+        .filter((p) => Number.isFinite(p) && p >= 1000)
+        .sort((a, b) => a - b);
+
+    if (prices.length === 0) {
+        return { count: items.length, validPriceCount: 0, min: null, median: null, max: null };
+    }
+
+    const mid = Math.floor(prices.length / 2);
+    const median = prices.length % 2 === 1
+        ? prices[mid]
+        : Math.round((prices[mid - 1] + prices[mid]) / 2);
+
+    return {
+        count: items.length,
+        validPriceCount: prices.length,
+        min: prices[0],
+        median,
+        max: prices[prices.length - 1]
+    };
+}
+
+function filterSrpCandidates(items = [], filters = {}, keyword = '') {
+    if (!Array.isArray(items)) return [];
+    const gk = typeof window !== 'undefined' ? window.Gatekeeper : null;
+    const cleanKeywords = String(keyword || '')
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((t) => t.length >= 2);
+
+    return items.filter((item) => {
+        if (!item || !item.title) return false;
+        if (filters.official) {
+            const label = String(item.shopName || '').toLowerCase();
+            const isOff = item.isOfficial === true || label.includes('official') || label.includes('mall');
+            if (!isOff) return false;
+        }
+        if (filters.ratingHigh) {
+            if (!Number.isFinite(Number(item.rating)) || Number(item.rating) < 4.5) return false;
+        }
+        if (filters.gatekeeper && cleanKeywords.length > 0) {
+            if (gk && typeof gk.isCategoryMatch === 'function') {
+                const res = gk.isCategoryMatch(item.title, cleanKeywords[0], cleanKeywords);
+                if (!res || !res.matched) return false;
+            } else {
+                const tLow = item.title.toLowerCase();
+                if (!cleanKeywords.some((kw) => tLow.includes(kw))) return false;
+            }
+        }
+        return true;
+    });
+}
+
+function saveSrpHistoryEntry(historyList = [], entry = {}) {
+    const keyword = String(entry.keyword || '').trim();
+    const marketplace = String(entry.marketplace || 'unknown').toLowerCase().trim();
+    if (!keyword) return Array.isArray(historyList) ? [...historyList] : [];
+
+    const key = `${marketplace}::${keyword.toLowerCase()}`;
+    const filtered = (Array.isArray(historyList) ? historyList : []).filter((h) => h && h.key !== key);
+    const nextEntry = {
+        key,
+        keyword,
+        marketplace,
+        url: entry.url || '',
+        count: Number(entry.count || 0),
+        updatedAt: Date.now()
+    };
+    return [nextEntry, ...filtered].slice(0, 10);
+}
+
+function deleteSrpHistoryEntry(historyList = [], targetKey = '') {
+    if (!Array.isArray(historyList)) return [];
+    return historyList.filter((h) => h && h.key !== targetKey);
+}
+
+function buildSrpCsv(items = []) {
+    const escapeCell = (val) => {
+        const s = String(val == null ? '' : val).replace(/"/g, '""');
+        return `"${s}"`;
+    };
+    const header = ['Judul', 'Harga', 'Marketplace', 'Rating', 'Terjual', 'Official', 'URL'];
+    const rows = items.map((it) => [
+        it.title || '',
+        it.price || '',
+        it.marketplace || '',
+        it.rating || '',
+        it.sold || '',
+        it.isOfficial ? 'Ya' : 'Tidak',
+        it.url || ''
+    ].map(escapeCell).join(','));
+    return [header.map(escapeCell).join(','), ...rows].join('\n');
+}
+
+async function loadSrpHistory() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return [];
+    try {
+        const stored = await chrome.storage.local.get([SRP_HISTORY_STORAGE_KEY]);
+        srpState.history = Array.isArray(stored?.[SRP_HISTORY_STORAGE_KEY]) ? stored[SRP_HISTORY_STORAGE_KEY] : [];
+    } catch (_) {
+        srpState.history = [];
+    }
+    return srpState.history;
+}
+
+async function persistSrpHistory() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.local?.set) return;
+    try {
+        await chrome.storage.local.set({ [SRP_HISTORY_STORAGE_KEY]: srpState.history });
+    } catch (_) { }
+}
+
+function renderSrpHistoryChips() {
+    if (!els.srpHistoryWrap || !els.srpHistoryChips) return;
+    if (!srpState.history || srpState.history.length === 0) {
+        hide(els.srpHistoryWrap);
+        els.srpHistoryChips.innerHTML = '';
+        return;
+    }
+
+    show(els.srpHistoryWrap);
+    els.srpHistoryChips.innerHTML = srpState.history.map((h) => {
+        const escapedKey = escapeHtml(h.key);
+        const label = escapeHtml(`${h.keyword} (${h.marketplace})`);
+        if (srpState.pendingDeleteKey === h.key) {
+            return `
+                <span class="srp-chip" data-chip-key="${escapedKey}">
+                    <span class="srp-chip-btn">${label}</span>
+                    <button type="button" class="srp-chip-confirm-yes" data-action="confirm-del" data-key="${escapedKey}" aria-label="Konfirmasi hapus">Hapus ✓</button>
+                    <button type="button" class="srp-chip-confirm-no" data-action="cancel-del" data-key="${escapedKey}" aria-label="Batal hapus">✕</button>
+                </span>
+            `;
+        }
+        return `
+            <span class="srp-chip" data-chip-key="${escapedKey}">
+                <button type="button" class="srp-chip-btn" data-action="open-history" data-url="${escapeHtml(h.url || '')}">${label}</button>
+                <button type="button" class="srp-chip-del" data-action="ask-del" data-key="${escapedKey}" aria-label="Hapus riwayat ${escapeHtml(h.keyword)}">×</button>
+            </span>
+        `;
+    }).join('');
+}
+
+function renderSrpSection() {
+    if (!els.srpCollectorSection) return;
+    show(els.srpCollectorSection);
+
+    if (els.srpMarketBadge) {
+        els.srpMarketBadge.textContent = (srpState.marketplace || 'marketplace').toUpperCase();
+    }
+    if (els.srpKeywordLabel) {
+        els.srpKeywordLabel.textContent = srpState.keyword || 'Halaman Pencarian';
+    }
+
+    const totalCount = srpState.items.length;
+    const denom = Math.max(srpState.estimatedTotal || 60, totalCount, srpState.targetCount || 30, 1);
+    const pct = totalCount === 0 ? 0 : Math.min(100, Math.round((totalCount / denom) * 100));
+
+    if (els.srpProgressCount) {
+        els.srpProgressCount.textContent = `${totalCount} / ±${srpState.estimatedTotal || 60}`;
+    }
+    if (els.srpProgressFill) {
+        els.srpProgressFill.style.width = `${pct}%`;
+    }
+    if (els.srpProgressBar) {
+        els.srpProgressBar.setAttribute('aria-valuenow', String(pct));
+    }
+
+    const statusMap = {
+        idle: 'Siap mengumpulkan kandidat dari halaman ini',
+        collecting: 'Mengumpulkan kandidat secara bertahap...',
+        waiting: 'Menunggu pemuatan kartu produk...',
+        paused: 'Koleksi dijeda sementara',
+        rate_limited_paused: 'Dijeda otomatis (indikasi rate-limit halaman)',
+        completed: 'Koleksi tahap ini selesai',
+        blocked: 'Dihentikan karena tantangan keamanan halaman',
+        stopped: 'Koleksi dihentikan'
+    };
+    if (els.srpStatusText) {
+        els.srpStatusText.textContent = statusMap[srpState.status] || statusMap.idle;
+    }
+
+    if (els.srpNoticeBox) {
+        if (srpState.notice) {
+            els.srpNoticeBox.textContent = srpState.notice;
+            show(els.srpNoticeBox);
+        } else {
+            hide(els.srpNoticeBox);
+        }
+    }
+
+    const isCollecting = srpState.status === 'collecting' || srpState.status === 'waiting';
+    const isPaused = srpState.status === 'paused' || srpState.status === 'rate_limited_paused';
+    const hasItems = totalCount > 0;
+
+    if (els.srpStartBtn) els.srpStartBtn.classList.toggle('hidden', isCollecting || isPaused || hasItems);
+    if (els.srpPauseBtn) {
+        els.srpPauseBtn.classList.toggle('hidden', !isCollecting && !isPaused);
+        els.srpPauseBtn.textContent = isPaused ? 'Lanjut' : 'Jeda';
+    }
+    if (els.srpMoreBtn) els.srpMoreBtn.classList.toggle('hidden', isCollecting || (!hasItems && srpState.status !== 'completed'));
+    if (els.srpRestartBtn) els.srpRestartBtn.classList.toggle('hidden', !hasItems && !isPaused);
+    if (els.srpStopBtn) els.srpStopBtn.classList.toggle('hidden', !isCollecting && !isPaused);
+
+    const visibleItems = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
+    const stats = computeSrpStats(visibleItems);
+
+    if (els.srpSummaryGrid) els.srpSummaryGrid.classList.toggle('hidden', srpState.minimized || !hasItems);
+    if (els.srpToolbar) els.srpToolbar.classList.toggle('hidden', srpState.minimized || !hasItems);
+    if (els.srpResultsList) els.srpResultsList.classList.toggle('hidden', srpState.minimized);
+    if (els.srpToggleMinimizeBtn) {
+        els.srpToggleMinimizeBtn.textContent = srpState.minimized ? 'Tampilkan' : 'Sembunyikan';
+    }
+
+    if (els.srpStatCount) els.srpStatCount.textContent = String(stats.count);
+    if (els.srpStatMin) els.srpStatMin.textContent = formatSrpRupiah(stats.min);
+    if (els.srpStatMedian) els.srpStatMedian.textContent = formatSrpRupiah(stats.median);
+    if (els.srpStatMax) els.srpStatMax.textContent = formatSrpRupiah(stats.max);
+
+    if (els.srpResultsList && !srpState.minimized) {
+        if (visibleItems.length === 0) {
+            els.srpResultsList.innerHTML = hasItems
+                ? '<div class="empty-note">Tidak ada kandidat yang cocok dengan filter aktif.</div>'
+                : '';
+        } else {
+            els.srpResultsList.innerHTML = visibleItems.map((it, idx) => `
+                <div class="srp-item-row">
+                    <div class="srp-item-main">
+                        <a href="${escapeHtml(it.url || '#')}" target="_blank" rel="noopener noreferrer" class="srp-item-title">${escapeHtml(it.title)}</a>
+                        <div class="srp-item-meta">
+                            <span>${escapeHtml((it.marketplace || srpState.marketplace || '').toUpperCase())}</span>
+                            ${it.rating ? `<span>Rating ${escapeHtml(String(it.rating))}</span>` : ''}
+                            ${it.sold ? `<span>${escapeHtml(it.sold)}</span>` : ''}
+                            ${it.isOfficial ? '<span class="srp-badge-official">Official</span>' : ''}
+                        </div>
+                    </div>
+                    <div class="srp-item-right">
+                        <div class="srp-item-price tabular-nums">${formatSrpRupiah(it.price)}</div>
+                        <button type="button" class="btn btn-secondary btn-xs" data-srp-basket-idx="${idx}">+ Basket</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+    }
+
+    renderSrpHistoryChips();
+}
+
+async function sendSrpCommand(action, extra = {}) {
+    const tabId = srpState.tabId || currentActiveTabId;
+    if (!tabId) return null;
+    const payload = {
+        action,
+        url: srpState.pageUrl,
+        keyword: srpState.keyword,
+        marketplace: srpState.marketplace,
+        ...extra
+    };
+    try {
+        return await sendRawMessage(tabId, payload);
+    } catch (err) {
+        if (String(err?.message || '').includes('Receiving end does not exist')) {
+            const injected = await ensureSrpCollectorInjected(tabId);
+            if (injected) {
+                return await sendRawMessage(tabId, payload);
+            }
+        }
+        throw err;
+    }
+}
+
+async function handleSrpProgress(payload) {
+    if (!payload) return;
+    if (srpState.tabId && payload.pageUrl && payload.marketplace) {
+        srpState.marketplace = payload.marketplace;
+    }
+    srpState.status = payload.status || srpState.status;
+    srpState.keyword = payload.keyword || srpState.keyword;
+    srpState.targetCount = payload.targetCount || srpState.targetCount;
+    srpState.estimatedTotal = payload.estimatedTotal || srpState.estimatedTotal;
+    srpState.notice = payload.notice || '';
+    if (Array.isArray(payload.items)) {
+        srpState.items = payload.items;
+    }
+
+    if ((srpState.status === 'completed' || srpState.items.length > 0) && srpState.keyword) {
+        srpState.history = saveSrpHistoryEntry(srpState.history, {
+            keyword: srpState.keyword,
+            marketplace: srpState.marketplace,
+            url: srpState.pageUrl,
+            count: srpState.items.length
+        });
+        await persistSrpHistory();
+    }
+
+    renderSrpSection();
+}
+
+async function enterSrpMode(tab, detection) {
+    setLoadingState(false);
+    hide(els.errorState);
+    await loadSrpHistory();
+
+    const sameTabSameUrl = srpState.tabId === tab.id && srpState.pageUrl === (tab.url || '');
+    srpState.tabId = tab.id;
+    srpState.marketplace = detection?.marketplace || srpState.marketplace || 'unknown';
+    srpState.keyword = detection?.keyword || '';
+    srpState.pageUrl = tab.url || '';
+    if (!sameTabSameUrl) {
+        srpState.status = 'idle';
+        srpState.items = [];
+        srpState.notice = '';
+        srpState.targetCount = 30;
+        srpState.estimatedTotal = 60;
+    }
+
+    renderSrpSection();
+}
+
+function initSrpControls() {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
+        chrome.runtime.onMessage.addListener((msg) => {
+            if (msg?.action === 'SRP_COLLECT_PROGRESS') {
+                handleSrpProgress(msg);
+            }
+        });
+    }
+
+    if (els.srpStartBtn) {
+        els.srpStartBtn.addEventListener('click', async () => {
+            try {
+                srpState.status = 'collecting';
+                srpState.notice = '';
+                renderSrpSection();
+                const res = await sendSrpCommand('SRP_COLLECT_START', { targetCount: 30 });
+                if (res?.state) await handleSrpProgress(res.state);
+            } catch (e) {
+                srpState.notice = 'Gagal memulai koleksi. Muat ulang halaman pencarian dan coba lagi.';
+                srpState.status = 'idle';
+                renderSrpSection();
+            }
+        });
+    }
+
+    if (els.srpPauseBtn) {
+        els.srpPauseBtn.addEventListener('click', async () => {
+            const action = (srpState.status === 'paused' || srpState.status === 'rate_limited_paused') ? 'SRP_COLLECT_RESUME' : 'SRP_COLLECT_PAUSE';
+            try {
+                const res = await sendSrpCommand(action);
+                if (res?.state) await handleSrpProgress(res.state);
+            } catch (_) { }
+        });
+    }
+
+    if (els.srpMoreBtn) {
+        els.srpMoreBtn.addEventListener('click', async () => {
+            try {
+                srpState.status = 'collecting';
+                renderSrpSection();
+                const res = await sendSrpCommand('SRP_COLLECT_MORE', { additionalCount: 30 });
+                if (res?.state) await handleSrpProgress(res.state);
+            } catch (_) { }
+        });
+    }
+
+    if (els.srpRestartBtn) {
+        els.srpRestartBtn.addEventListener('click', async () => {
+            try {
+                srpState.items = [];
+                srpState.status = 'collecting';
+                renderSrpSection();
+                const res = await sendSrpCommand('SRP_COLLECT_RESTART', { targetCount: 30 });
+                if (res?.state) await handleSrpProgress(res.state);
+            } catch (_) { }
+        });
+    }
+
+    if (els.srpStopBtn) {
+        els.srpStopBtn.addEventListener('click', async () => {
+            try {
+                const res = await sendSrpCommand('SRP_COLLECT_STOP');
+                if (res?.state) await handleSrpProgress(res.state);
+            } catch (_) { }
+        });
+    }
+
+    if (els.srpToggleMinimizeBtn) {
+        els.srpToggleMinimizeBtn.addEventListener('click', () => {
+            srpState.minimized = !srpState.minimized;
+            renderSrpSection();
+        });
+    }
+
+    const bindFilter = (btn, key) => {
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            srpState.filters[key] = !srpState.filters[key];
+            btn.setAttribute('aria-pressed', srpState.filters[key] ? 'true' : 'false');
+            renderSrpSection();
+        });
+    };
+    bindFilter(els.srpFilterOfficial, 'official');
+    bindFilter(els.srpFilterRating, 'ratingHigh');
+    bindFilter(els.srpFilterGatekeeper, 'gatekeeper');
+
+    if (els.srpExportCsvBtn) {
+        els.srpExportCsvBtn.addEventListener('click', () => {
+            const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
+            if (!items.length) return;
+            const csv = buildSrpCsv(items);
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `kandidat-${srpState.marketplace || 'marketplace'}-${Date.now()}.csv`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+    }
+
+    if (els.srpCopyJsonBtn) {
+        els.srpCopyJsonBtn.addEventListener('click', async () => {
+            const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
+            if (!items.length || !navigator.clipboard) return;
+            try {
+                await navigator.clipboard.writeText(JSON.stringify(items, null, 2));
+                srpState.notice = `${items.length} kandidat disalin ke clipboard (JSON).`;
+                renderSrpSection();
+            } catch (_) { }
+        });
+    }
+
+    if (els.srpHistoryChips) {
+        els.srpHistoryChips.addEventListener('click', async (event) => {
+            const btn = event.target.closest('button[data-action]');
+            if (!btn) return;
+            const action = btn.getAttribute('data-action');
+            const key = btn.getAttribute('data-key');
+
+            if (action === 'ask-del' && key) {
+                srpState.pendingDeleteKey = key;
+                renderSrpHistoryChips();
+                return;
+            }
+            if (action === 'cancel-del') {
+                srpState.pendingDeleteKey = null;
+                renderSrpHistoryChips();
+                return;
+            }
+            if (action === 'confirm-del' && key) {
+                srpState.pendingDeleteKey = null;
+                srpState.history = deleteSrpHistoryEntry(srpState.history, key);
+                await persistSrpHistory();
+                renderSrpHistoryChips();
+                return;
+            }
+            if (action === 'open-history') {
+                const targetUrl = btn.getAttribute('data-url');
+                if (targetUrl && currentActiveTabId && chrome.tabs?.update) {
+                    try {
+                        await chrome.tabs.update(currentActiveTabId, { url: targetUrl });
+                    } catch (_) { }
+                }
+            }
+        });
+    }
+
+    if (els.srpResultsList) {
+        els.srpResultsList.addEventListener('click', async (event) => {
+            const btn = event.target.closest('button[data-srp-basket-idx]');
+            if (!btn || !window.ProjectBasket) return;
+            const idx = parseInt(btn.getAttribute('data-srp-basket-idx'), 10);
+            const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
+            const chosen = items[idx];
+            if (!chosen) return;
+            await window.ProjectBasket.addItem({
+                projectName: els.basketProjectInput?.value || srpState.keyword || 'Proyek Belanja',
+                url: chosen.url,
+                title: chosen.title,
+                marketplace: chosen.marketplace || srpState.marketplace,
+                price: chosen.price,
+                rating: chosen.rating,
+                seller: chosen.shopName || null
+            });
+            await refreshProjectBasketUi();
+            if (els.projectBasketNotice) {
+                els.projectBasketNotice.textContent = 'Kandidat SRP ditambahkan ke Project Basket.';
+                show(els.projectBasketNotice);
+            }
+        });
+    }
+}
+
+// =========================================================================
+// v1.1.2 - BUYER WORKSPACE (3 SUB-TABS, SETTINGS DRAWER & BUYER COPILOT)
+// =========================================================================
+
+let latestVariantReport = null;
+let latestFakeDiscount = null;
+
+function renderCopilotQuickChips() {
+    if (!els.copilotQuickChips) return;
+    const prompts = [
+        'Apakah garansinya aman?',
+        'Varian mana paling banyak keluhan?'
+    ];
+
+    els.copilotQuickChips.innerHTML = '';
+    prompts.forEach((q) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'copilot-chip-btn';
+        btn.textContent = q;
+        btn.addEventListener('click', () => {
+            if (els.copilotInput) els.copilotInput.value = q;
+            onCopilotAsk(q);
+        });
+        els.copilotQuickChips.appendChild(btn);
+    });
+}
+
+function setBuyerSubTab(tabName) {
+    if (typeof document === 'undefined') return;
+    const valid = ['decision', 'reviews', 'saved'].includes(tabName) ? tabName : 'decision';
+    document.querySelectorAll('[data-buyer-tab]').forEach((btn) => {
+        const active = btn.getAttribute('data-buyer-tab') === valid;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-buyer-panel]').forEach((panel) => {
+        panel.classList.toggle('hidden', panel.getAttribute('data-buyer-panel') !== valid);
+    });
+}
+
+function toggleSettingsDrawer(forceOpen = null) {
+    if (!els.settingsDrawerOverlay) return false;
+    const currentlyOpen = !els.settingsDrawerOverlay.classList.contains('hidden');
+    const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !currentlyOpen;
+    els.settingsDrawerOverlay.classList.toggle('hidden', !nextOpen);
+    if (els.settingsDrawerToggleBtn) {
+        els.settingsDrawerToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    }
+    return nextOpen;
+}
+
+function renderVariantPainPoints(reviews, tabId) {
+    if (!window.VariantReviewAnalyzer || !els.variantReviewSection || !els.variantReviewList) return;
+    const report = window.VariantReviewAnalyzer.analyzeReviewsByVariant(reviews || []);
+    latestVariantReport = report;
+
+    if (!report.variants || report.variants.length === 0) {
+        hide(els.variantReviewSection);
+        return;
+    }
+
+    if (els.variantReviewBadge) {
+        els.variantReviewBadge.textContent = `${report.variants.length} Varian · ${report.lowStarTotal} Bintang 1-2`;
+    }
+
+    els.variantReviewList.innerHTML = '';
+    report.variants.slice(0, 6).forEach((v) => {
+        const card = document.createElement('div');
+        card.className = 'variant-card';
+
+        const top = document.createElement('div');
+        top.className = 'variant-card-top';
+        const nameEl = document.createElement('span');
+        nameEl.textContent = v.variantName;
+        const metaEl = document.createElement('span');
+        metaEl.textContent = `Rata-rata ${v.avgRating} · ${v.lowStarCount}/${v.totalCount} bintang 1-2`;
+        top.appendChild(nameEl);
+        top.appendChild(metaEl);
+        card.appendChild(top);
+
+        if (v.topPainPoints && v.topPainPoints.length > 0) {
+            const painRow = document.createElement('div');
+            painRow.className = 'variant-pain-row';
+            v.topPainPoints.forEach((p) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'variant-pain-btn';
+                btn.textContent = `${p.label} (${p.count})`;
+                btn.title = 'Klik untuk menuju ulasan terkait di halaman produk';
+                const sample = p.sampleRefs?.[0];
+                btn.addEventListener('click', () => {
+                    if (!tabId || !sample) return;
+                    sendMessage(tabId, {
+                        action: 'SCROLL_TO_REVIEW',
+                        cmtId: sample.cmtId,
+                        reviewIndex: sample.index,
+                        starRating: sample.starRating,
+                        starBucket: sample.starBucket,
+                        textSnippet: sample.textSnippet
+                    }).catch(() => {});
+                });
+                painRow.appendChild(btn);
+            });
+            card.appendChild(painRow);
+        }
+
+        els.variantReviewList.appendChild(card);
+    });
+
+    show(els.variantReviewSection);
+}
+
+function buildPriceHistorySvgElement(points) {
+    if (!window.PriceHistoryStore || typeof document === 'undefined') return null;
+    const metrics = window.PriceHistoryStore.buildSparklineMetrics(points, 240, 56, 6);
+    if (!metrics.valid) return null;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${metrics.width} ${metrics.height}`);
+    svg.setAttribute('width', '100%');
+    svg.setAttribute('height', String(metrics.height));
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Grafik tren harga lokal');
+
+    const polyline = document.createElementNS(svgNS, 'polyline');
+    polyline.setAttribute('fill', 'none');
+    polyline.setAttribute('stroke', '#D44318');
+    polyline.setAttribute('stroke-width', '2.2');
+    polyline.setAttribute('points', metrics.polyline);
+    svg.appendChild(polyline);
+
+    metrics.coords.forEach((pt) => {
+        const dot = document.createElementNS(svgNS, 'circle');
+        dot.setAttribute('cx', String(pt.x));
+        dot.setAttribute('cy', String(pt.y));
+        dot.setAttribute('r', '2.8');
+        dot.setAttribute('fill', '#111827');
+        svg.appendChild(dot);
+    });
+    return svg;
+}
+
+async function updatePriceHistoryUi(product) {
+    if (!window.PriceHistoryStore || !product?.url || !product?.price) return;
+    const record = await window.PriceHistoryStore.recordPriceObservation(product);
+    const points = record?.points || [];
+    const report = window.PriceHistoryStore.detectFakeDiscount(points, product.price, product.originalPrice);
+    latestFakeDiscount = report;
+
+    if (els.fakeDiscountBadge) {
+        const clsMap = {
+            GENUINE_DISCOUNT: 'status-badge green',
+            SUSPICIOUS_MARKUP: 'status-badge red',
+            NORMAL_PRICE: 'status-badge neutral',
+            INSUFFICIENT_HISTORY: 'status-badge neutral'
+        };
+        els.fakeDiscountBadge.className = clsMap[report.status] || 'status-badge neutral';
+        els.fakeDiscountBadge.textContent = report.badgeLabel;
+    }
+    if (els.fakeDiscountDesc) {
+        els.fakeDiscountDesc.textContent = report.explanation;
+    }
+    if (els.priceHistorySvgWrap) {
+        els.priceHistorySvgWrap.innerHTML = '';
+        const svg = buildPriceHistorySvgElement(points);
+        if (svg) {
+            els.priceHistorySvgWrap.appendChild(svg);
+            show(els.priceHistorySvgWrap);
+        } else {
+            hide(els.priceHistorySvgWrap);
+        }
+    }
+    if (els.watchlistTargetInput && !els.watchlistTargetInput.value && product.price > 100) {
+        els.watchlistTargetInput.value = String(Math.max(100, Math.round(product.price * 0.9)));
+    }
+}
+
+async function refreshLocalWatchlistUi() {
+    if (!window.PriceHistoryStore || !els.localWatchlistList) return;
+    const items = await window.PriceHistoryStore.listWatchlist();
+    els.localWatchlistList.innerHTML = '';
+    if (items.length === 0) {
+        els.localWatchlistList.innerHTML = '<div class="empty-note">Belum ada produk dalam Watchlist lokal.</div>';
+        return;
+    }
+    items.slice(0, 12).forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'local-item-row';
+
+        const info = document.createElement('div');
+        info.className = 'local-item-info';
+        const link = document.createElement('a');
+        link.className = 'local-item-title';
+        link.href = item.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = item.title;
+        const sub = document.createElement('div');
+        sub.className = 'local-item-sub tabular-nums';
+        sub.textContent = `Saat ini ${formatPrice(item.currentPrice)} · Target ${formatPrice(item.targetPrice)}`;
+        info.appendChild(link);
+        info.appendChild(sub);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-secondary btn-xs';
+        delBtn.textContent = 'Hapus';
+        delBtn.addEventListener('click', async () => {
+            await window.PriceHistoryStore.removeFromWatchlist(item.id);
+            await refreshLocalWatchlistUi();
+        });
+
+        row.appendChild(info);
+        row.appendChild(delBtn);
+        els.localWatchlistList.appendChild(row);
+    });
+}
+
+async function refreshProjectBasketUi() {
+    if (!window.ProjectBasket || !els.projectBasketList) return;
+    const items = await window.ProjectBasket.listItems();
+    const summary = window.ProjectBasket.computeBasketSummary(items);
+
+    if (els.basketSummaryLine) {
+        els.basketSummaryLine.textContent = `${summary.itemCount} produk tersimpan · Estimasi Total ${formatPrice(summary.totalEstimatedIdr)}`;
+    }
+
+    els.projectBasketList.innerHTML = '';
+    if (items.length === 0) {
+        els.projectBasketList.innerHTML = '<div class="empty-note">Belum ada produk di Project Basket.</div>';
+        return;
+    }
+
+    items.slice(0, 15).forEach((it) => {
+        const row = document.createElement('div');
+        row.className = 'local-item-row';
+
+        const info = document.createElement('div');
+        info.className = 'local-item-info';
+        const link = document.createElement('a');
+        link.className = 'local-item-title';
+        link.href = it.url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = `[${it.projectName}] ${it.title}`;
+        const sub = document.createElement('div');
+        sub.className = 'local-item-sub tabular-nums';
+        sub.textContent = `${String(it.marketplace || '').toUpperCase()} · ${formatPrice(it.price)}`;
+        info.appendChild(link);
+        info.appendChild(sub);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-secondary btn-xs';
+        delBtn.textContent = 'Hapus';
+        delBtn.addEventListener('click', async () => {
+            await window.ProjectBasket.removeItem(it.id);
+            await refreshProjectBasketUi();
+        });
+
+        row.appendChild(info);
+        row.appendChild(delBtn);
+        els.projectBasketList.appendChild(row);
+    });
+}
+
+async function onCopilotAsk(customQuestion = null) {
+    const question = String(customQuestion !== null ? customQuestion : (els.copilotInput?.value || '')).trim();
+    if (!question || !els.copilotAnswerBox) return;
+
+    show(els.copilotAnswerWrap);
+    show(els.copilotAnswerBox);
+    els.copilotAnswerBox.textContent = 'Menyusun jawaban berbasis data ekstraksi...';
+    if (els.copilotAskBtn) els.copilotAskBtn.disabled = true;
+
+    try {
+        const ai = new window.AIClient();
+        const context = {
+            product: currentAnalysisData?.product || null,
+            ultimateDeal: currentAnalysisData?.ultimateDeal || null,
+            variantReport: latestVariantReport,
+            fakeDiscount: latestFakeDiscount
+        };
+        const res = await withTimeout(
+            ai.answerProductQuestion(question, context, 'buyer'),
+            6000,
+            'Copilot Tanya Produk Ini'
+        );
+        els.copilotAnswerBox.innerHTML = '';
+        const ans = document.createElement('div');
+        ans.textContent = res.answer;
+        els.copilotAnswerBox.appendChild(ans);
+
+        if (Array.isArray(res.evidenceUsed) && res.evidenceUsed.length > 0) {
+            const ev = document.createElement('div');
+            ev.className = 'copilot-evidence-line';
+            ev.textContent = `Sumber bukti: ${res.evidenceUsed.join(', ')} (${res.provider === 'llm' ? 'AI' : 'Lokal Deterministik'})`;
+            els.copilotAnswerBox.appendChild(ev);
+        }
+    } catch (err) {
+        els.copilotAnswerBox.textContent = `Gagal memproses pertanyaan: ${err.message}`;
+    } finally {
+        if (els.copilotAskBtn) els.copilotAskBtn.disabled = false;
+    }
+}
+
+function updateBuyerWorkspaceFromAnalysis(data, tabId) {
+    if (!data) return;
+    const product = data.product;
+    const reviews = product?.reviews || data.reviewSummary?.rawReviews || [];
+    if (reviews.length > 0) {
+        renderVariantPainPoints(reviews, tabId);
+    }
+    if (product) {
+        updatePriceHistoryUi(product).catch(() => {});
+    }
+}
+
+function initThreePillarsControls() {
+    // Slide-Over Settings Drawer (⚙️)
+    if (els.settingsDrawerToggleBtn) {
+        els.settingsDrawerToggleBtn.addEventListener('click', () => toggleSettingsDrawer());
+    }
+    if (els.settingsDrawerCloseBtn) {
+        els.settingsDrawerCloseBtn.addEventListener('click', () => toggleSettingsDrawer(false));
+    }
+    if (els.settingsDrawerOverlay) {
+        els.settingsDrawerOverlay.addEventListener('click', (ev) => {
+            if (ev.target === els.settingsDrawerOverlay) toggleSettingsDrawer(false);
+        });
+    }
+    if (typeof document !== 'undefined') {
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && els.settingsDrawerOverlay && !els.settingsDrawerOverlay.classList.contains('hidden')) {
+                toggleSettingsDrawer(false);
+            }
+        });
+    }
+
+    // 3 Sub-Tabs Mode Pembeli
+    if (els.buyerSubTabs) {
+        els.buyerSubTabs.addEventListener('click', (ev) => {
+            const btn = ev.target.closest('button[data-buyer-tab]');
+            if (btn) setBuyerSubTab(btn.getAttribute('data-buyer-tab'));
+        });
+    }
+
+    // Quick Action Buttons (+ Watchlist & + Project)
+    if (els.quickWatchlistBtn) {
+        els.quickWatchlistBtn.addEventListener('click', () => {
+            setBuyerSubTab('saved');
+            if (els.addLocalWatchlistBtn) els.addLocalWatchlistBtn.click();
+        });
+    }
+    if (els.quickProjectBtn) {
+        els.quickProjectBtn.addEventListener('click', () => {
+            setBuyerSubTab('saved');
+            if (els.addCurrentToBasketBtn) els.addCurrentToBasketBtn.click();
+        });
+    }
+
+    if (els.copilotCloseAnswerBtn) {
+        els.copilotCloseAnswerBtn.addEventListener('click', () => hide(els.copilotAnswerWrap));
+    }
+
+    if (els.copilotAskBtn) {
+        els.copilotAskBtn.addEventListener('click', () => onCopilotAsk());
+    }
+    if (els.copilotInput) {
+        els.copilotInput.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                onCopilotAsk();
+            }
+        });
+    }
+
+    if (els.addLocalWatchlistBtn) {
+        els.addLocalWatchlistBtn.addEventListener('click', async () => {
+            const product = currentAnalysisData?.product;
+            const targetPrice = Number(els.watchlistTargetInput?.value || 0);
+            if (!product || !product.url || targetPrice < 100 || !window.PriceHistoryStore) {
+                if (els.localWatchlistNotice) {
+                    els.localWatchlistNotice.textContent = 'Buka produk aktif dan isi target harga valid (>= Rp 100).';
+                    show(els.localWatchlistNotice);
+                }
+                return;
+            }
+            await window.PriceHistoryStore.addToWatchlist({
+                url: product.url,
+                title: product.title,
+                marketplace: currentAnalysisData?.marketplace || product.source,
+                currentPrice: product.price,
+                targetPrice,
+                imageUrl: product.imageUrl
+            });
+            await refreshLocalWatchlistUi();
+            if (els.localWatchlistNotice) {
+                els.localWatchlistNotice.textContent = `Produk ditambahkan ke Watchlist lokal (target ${formatPrice(targetPrice)}).`;
+                show(els.localWatchlistNotice);
+            }
+        });
+    }
+
+    if (els.checkWatchlistNowBtn) {
+        els.checkWatchlistNowBtn.addEventListener('click', async () => {
+            if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+            els.checkWatchlistNowBtn.disabled = true;
+            try {
+                const res = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({ action: 'CHECK_LOCAL_WATCHLIST_NOW' }, (r) => resolve(r));
+                });
+                await refreshLocalWatchlistUi();
+                if (els.localWatchlistNotice) {
+                    els.localWatchlistNotice.textContent = res?.success
+                        ? `Pemeriksaan selesai: ${res.checked || 0} item dicek, ${res.alertsTriggered || 0} notifikasi terpicu.`
+                        : 'Pemeriksaan Watchlist selesai.';
+                    show(els.localWatchlistNotice);
+                }
+            } finally {
+                els.checkWatchlistNowBtn.disabled = false;
+            }
+        });
+    }
+
+    if (els.addCurrentToBasketBtn) {
+        els.addCurrentToBasketBtn.addEventListener('click', async () => {
+            const product = currentAnalysisData?.product;
+            if (!product || !product.url || !window.ProjectBasket) {
+                if (els.projectBasketNotice) {
+                    els.projectBasketNotice.textContent = 'Buka halaman produk terlebih dahulu untuk menambah ke Project Basket.';
+                    show(els.projectBasketNotice);
+                }
+                return;
+            }
+            await window.ProjectBasket.addItem({
+                projectName: els.basketProjectInput?.value || 'Proyek Belanja',
+                url: product.url,
+                title: product.title,
+                marketplace: currentAnalysisData?.marketplace || product.source,
+                price: product.price,
+                rating: product.rating,
+                seller: product.seller?.name || product.seller || null
+            });
+            await refreshProjectBasketUi();
+            if (els.projectBasketNotice) {
+                els.projectBasketNotice.textContent = 'Produk ditambahkan ke Project Basket.';
+                show(els.projectBasketNotice);
+            }
+        });
+    }
+
+    if (els.basketExportCsvBtn) {
+        els.basketExportCsvBtn.addEventListener('click', async () => {
+            if (!window.ProjectBasket) return;
+            const items = await window.ProjectBasket.listItems();
+            if (!items.length) return;
+            const csv = window.ProjectBasket.exportBasketCsv(items);
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `project-basket-${Date.now()}.csv`;
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+    }
+
+    if (els.basketCopyJsonBtn) {
+        els.basketCopyJsonBtn.addEventListener('click', async () => {
+            if (!window.ProjectBasket || !navigator.clipboard) return;
+            const items = await window.ProjectBasket.listItems();
+            if (!items.length) return;
+            try {
+                await navigator.clipboard.writeText(window.ProjectBasket.exportBasketJson(items));
+                if (els.projectBasketNotice) {
+                    els.projectBasketNotice.textContent = `${items.length} item Project Basket disalin sebagai JSON.`;
+                    show(els.projectBasketNotice);
+                }
+            } catch (_) { }
+        });
+    }
+
+    renderCopilotQuickChips();
+    refreshLocalWatchlistUi().catch(() => {});
+    refreshProjectBasketUi().catch(() => {});
+
+    if (typeof window !== 'undefined') {
+        window.__SI_DEBUG__ = {
+            getRunCount: () => analyzeRunCount,
+            isAnalyzing: () => isAnalyzing,
+            getLastAnalyzedUrl: () => lastAnalyzedUrl,
+            getCurrentRunId: () => currentRunId,
+            analyzeActiveProduct
+        };
+    }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         MAX_DISPLAY_CANDIDATES,
@@ -2498,6 +4203,26 @@ if (typeof module !== 'undefined' && module.exports) {
         groupCandidatesBySource,
         renderNativeCandidates,
         renderBundleChecklist,
-        connectSidepanelRealtime
+        connectSidepanelRealtime,
+        isEphemeralTab,
+        shouldKeepPinnedSessionOnTabSwitch,
+        computeSrpStats,
+        filterSrpCandidates,
+        saveSrpHistoryEntry,
+        deleteSrpHistoryEntry,
+        buildSrpCsv,
+        setBuyerSubTab,
+        toggleSettingsDrawer,
+        sendTabMessageWithTimeout,
+        analyzeActiveProduct,
+        withTimeout,
+        isSupportedMarketplaceUrl,
+        buildPriceHistorySvgElement,
+        getAnalyzeDebugState: () => ({
+            runCount: analyzeRunCount,
+            isAnalyzing,
+            lastAnalyzedUrl,
+            currentRunId
+        })
     };
 }
