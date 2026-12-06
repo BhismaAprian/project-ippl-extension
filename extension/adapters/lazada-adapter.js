@@ -347,6 +347,44 @@ class LazadaAdapter extends BaseClass {
 
         return productData.title ? productData : null;
     }
+
+    /**
+     * Ekstraksi ulasan pembeli DOM pasif untuk Lazada (NFR-09, non-blocking).
+     */
+    async extractReviews() {
+        if (typeof document === 'undefined') return [];
+        const reviews = [];
+        const seen = new Set();
+        const nodes = document.querySelectorAll(
+            '.mod-reviews .item, .pdp-mod-review .item, [class*="review-item"]'
+        );
+
+        Array.from(nodes || []).slice(0, 25).forEach((node, idx) => {
+            const textNode = node.querySelector?.('.item-content .content, .content, p') || node;
+            const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
+            seen.add(rawText);
+
+            const skuText = node.querySelector?.('.skuInfo, [class*="sku"]')?.textContent?.trim() || '';
+            const variant = skuText ? skuText.replace(/^(?:warna|color|variasi|sku)\s*:\s*/i, '').trim().slice(0, 64) : 'Varian Umum';
+            const starNodes = node.querySelectorAll?.('.starCtn img[src*="TB19Zv"], .star-icon-active, [class*="star-fill"]').length || 0;
+            const starRating = (starNodes >= 1 && starNodes <= 5) ? starNodes : 5;
+
+            reviews.push({
+                id: `lazada-idx-${idx}`,
+                cmtId: node.getAttribute?.('data-review-id') || null,
+                index: idx,
+                author: node.querySelector?.('.middle span, .author')?.textContent?.trim() || null,
+                rating: starRating,
+                starRating,
+                starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                variant,
+                text: rawText.slice(0, 250)
+            });
+        });
+
+        return reviews;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {

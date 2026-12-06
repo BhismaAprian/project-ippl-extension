@@ -13,14 +13,51 @@
         window.BlibliAdapter ? new window.BlibliAdapter() : null
     ].filter(Boolean);
 
+function detectSrpFallback(currentUrl) {
+    if (window.PdpUrlClassifier && typeof window.PdpUrlClassifier.classifyPageType === 'function') {
+        return window.PdpUrlClassifier.classifyPageType(currentUrl);
+    }
+    try {
+        const u = new URL(currentUrl);
+        const h = u.hostname.toLowerCase();
+        const p = u.pathname.toLowerCase();
+        if (h.includes('shopee.co.id') && p.startsWith('/search')) {
+            return { pageType: 'SRP', marketplace: 'shopee', keyword: (u.searchParams.get('keyword') || u.searchParams.get('q') || '').trim() };
+        }
+        if (h.includes('tokopedia.com') && (p.startsWith('/search') || p.startsWith('/find/'))) {
+            return { pageType: 'SRP', marketplace: 'tokopedia', keyword: (u.searchParams.get('q') || '').trim() };
+        }
+        if (h.includes('lazada.co.id') && p.startsWith('/catalog')) {
+            return { pageType: 'SRP', marketplace: 'lazada', keyword: (u.searchParams.get('q') || '').trim() };
+        }
+        if (h.includes('blibli.com') && p.startsWith('/cari/')) {
+            return { pageType: 'SRP', marketplace: 'blibli', keyword: decodeURIComponent(p.replace('/cari/', '').split('/')[0] || '').replace(/[-_+]+/g, ' ').trim() };
+        }
+    } catch (_) { }
+    return { pageType: 'OTHER', marketplace: null, keyword: '' };
+}
+
 function detectCurrentPage() {
     const currentUrl = window.location.href;
-
+    const srpCheck = detectSrpFallback(currentUrl);
     const adapter = ADAPTERS.find(a => a.matchesUrl(currentUrl));
 
     if (!adapter) {
+        if (srpCheck.pageType === 'SRP') {
+            return {
+                isProduct: false,
+                isSrp: true,
+                pageType: 'SRP',
+                marketplace: srpCheck.marketplace,
+                keyword: srpCheck.keyword || '',
+                url: currentUrl,
+                reason: `Halaman pencarian ${srpCheck.marketplace} terdeteksi.`
+            };
+        }
         return {
             isProduct: false,
+            isSrp: false,
+            pageType: 'OTHER',
             marketplace: null,
             reason: 'Marketplace ini belum didukung.'
         };
@@ -29,8 +66,21 @@ function detectCurrentPage() {
     const hasMarkers = adapter.hasProductMarkers();
 
     if (!hasMarkers) {
+        if (srpCheck.pageType === 'SRP') {
+            return {
+                isProduct: false,
+                isSrp: true,
+                pageType: 'SRP',
+                marketplace: adapter.marketplaceName,
+                keyword: srpCheck.keyword || '',
+                url: currentUrl,
+                reason: `Halaman pencarian ${adapter.marketplaceName} terdeteksi.`
+            };
+        }
         return {
             isProduct: false,
+            isSrp: false,
+            pageType: 'OTHER',
             marketplace: adapter.marketplaceName,
             reason: `Halaman ${adapter.marketplaceName} terdeteksi, tapi bukan halaman produk.`
         };
@@ -38,6 +88,8 @@ function detectCurrentPage() {
 
     return {
         isProduct: true,
+        isSrp: false,
+        pageType: 'PDP',
         marketplace: adapter.marketplaceName,
         reason: `Halaman produk ${adapter.marketplaceName} terdeteksi.`,
         url: currentUrl
@@ -90,14 +142,25 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         const currentUrl = window.location.href;
         const adapter = ADAPTERS.find(a => a.matchesUrl(currentUrl));
 
-        if (!adapter || typeof adapter.extractReviews !== 'function') {
+        if (!adapter || (typeof adapter.extractReviews !== 'function' && typeof adapter.harvestMultiStarReviews !== 'function')) {
             sendResponse({ success: true, reviews: [] });
             return true;
         }
 
-        adapter.extractReviews()
-            .then(reviews => {
-                sendResponse({ success: true, reviews: reviews || [] });
+        const useMultiStar = request.multiStar !== false && typeof adapter.harvestMultiStarReviews === 'function';
+        const job = useMultiStar
+            ? adapter.harvestMultiStarReviews({ multiStar: true, totalBudgetMs: 2500, waitTimeoutMs: 800 })
+            : Promise.resolve(adapter.extractReviews()).then((reviews) => ({ reviews: reviews || [], meta: null }));
+
+        const safetyTimer = new Promise((resolve) => {
+            setTimeout(() => resolve({ reviews: [], meta: { timedOut: true } }), 2800);
+        });
+
+        Promise.race([job, safetyTimer])
+            .then(result => {
+                const reviews = Array.isArray(result) ? result : (result?.reviews || []);
+                const meta = Array.isArray(result) ? null : (result?.meta || null);
+                sendResponse({ success: true, reviews, meta });
             })
             .catch(e => {
                 console.error('[Shopping Intelligence] EXTRACT_REVIEWS error:', e);
@@ -155,43 +218,72 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     }
 
     if (request.action === 'SCROLL_TO_REVIEW') {
-        injectHighlightStyle();
+        (async () => {
+            injectHighlightStyle();
 
-        let target = null;
-        if (request.cmtId) {
-            target = document.querySelector(`[data-cmtid="${request.cmtId}"]`);
-        }
-        if (!target && request.reviewIndex !== undefined && request.reviewIndex !== null) {
-            target = document.querySelector(`[data-si-review-idx="${request.reviewIndex}"]`);
-        }
-        if (!target && request.textSnippet) {
-            const candidates = document.querySelectorAll('.shopee-product-comment-list > div, div[data-cmtid], div.shopee-product-rating');
-            for (const c of candidates) {
-                if (c.textContent && c.textContent.includes(request.textSnippet)) {
-                    target = c;
-                    break;
+            const findTargetReview = () => {
+                let el = null;
+                if (request.cmtId) {
+                    el = document.querySelector(`[data-cmtid="${request.cmtId}"]`);
+                }
+                if (!el && request.reviewIndex !== undefined && request.reviewIndex !== null && (!request.starRating || Number(request.starRating) > 2)) {
+                    el = document.querySelector(`[data-si-review-idx="${request.reviewIndex}"]`);
+                }
+                if (!el && request.textSnippet) {
+                    const snippet = String(request.textSnippet).trim().slice(0, 40);
+                    if (snippet.length >= 6) {
+                        const candidates = document.querySelectorAll('.shopee-product-comment-list > div, div[data-cmtid], div.shopee-product-rating');
+                        for (const c of candidates) {
+                            if (c.textContent && c.textContent.includes(snippet)) {
+                                el = c;
+                                break;
+                            }
+                        }
+                    }
+                }
+                return el;
+            };
+
+            let target = findTargetReview();
+            let switchedFilter = null;
+
+            // Lintas tab filter bintang (v1.1.0): jika ulasan berasal dari 1/2 bintang & belum tampil di tab Semua
+            const requestedStar = Number(request.starRating) || (request.starBucket === '1_star' ? 1 : (request.starBucket === '2_star' ? 2 : null));
+            if (!target && (requestedStar === 1 || requestedStar === 2)) {
+                const filterRe = requestedStar === 1 ? /\b1\s*(?:bintang|star)\b/i : /\b2\s*(?:bintang|star)\b/i;
+                const filterBtns = Array.from(document.querySelectorAll(
+                    '.product-rating-overview__filters .product-rating-overview__filter, .product-rating-overview__filter'
+                ));
+                const starBtn = filterBtns.find((b) => filterRe.test((b.textContent || '').replace(/\s+/g, ' ').trim()));
+                if (starBtn && typeof starBtn.click === 'function') {
+                    starBtn.click();
+                    switchedFilter = `${requestedStar}_star`;
+                    const startWait = Date.now();
+                    while (Date.now() - startWait < 2200) {
+                        await new Promise((r) => setTimeout(r, 150));
+                        target = findTargetReview();
+                        if (target) break;
+                    }
                 }
             }
-        }
 
-        if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            target.classList.remove('si-review-highlight');
-            // Re-trigger animation
-            void target.offsetWidth;
-            target.classList.add('si-review-highlight');
-            setTimeout(() => {
+            if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 target.classList.remove('si-review-highlight');
-            }, 3500);
-            sendResponse({ success: true });
-        } else {
-            // Scroll ke area ulasan jika target spesifik belum tampak
-            const ratingArea = document.querySelector('.product-ratings, #product-rating-overview, [class*="product-rating"]');
-            if (ratingArea) {
-                ratingArea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                void target.offsetWidth;
+                target.classList.add('si-review-highlight');
+                setTimeout(() => {
+                    target.classList.remove('si-review-highlight');
+                }, 3500);
+                sendResponse({ success: true, switchedFilter });
+            } else {
+                const ratingArea = document.querySelector('.product-ratings, #product-rating-overview, [class*="product-rating"]');
+                if (ratingArea) {
+                    ratingArea.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+                sendResponse({ success: false, switchedFilter, reason: 'Target ulasan tidak ditemukan di DOM saat ini' });
             }
-            sendResponse({ success: false, reason: 'Target ulasan tidak ditemukan di DOM saat ini' });
-        }
+        })();
         return true;
     }
 

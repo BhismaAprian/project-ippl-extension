@@ -43,16 +43,19 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onInstalled?.addListener) {
 async function cleanupLeftoverTabs() {
     if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
     try {
-        const data = await chrome.storage.session.get(['activeNativeTabs']);
-        const tabs = data?.activeNativeTabs || [];
-        if (Array.isArray(tabs) && tabs.length > 0) {
-            console.log('[Shopping Intelligence] Menutup tab pencarian sisa:', tabs);
-            for (const tid of tabs) {
+        const data = await chrome.storage.session.get(['activeNativeTabs', 'si_ephemeral_tabs']);
+        const combined = Array.from(new Set([
+            ...(data?.activeNativeTabs || []),
+            ...(data?.si_ephemeral_tabs || [])
+        ]));
+        if (combined.length > 0) {
+            console.log('[Shopping Intelligence] Menutup tab pencarian sisa:', combined);
+            for (const tid of combined) {
                 try {
                     await chrome.tabs.remove(tid);
                 } catch (e) { }
             }
-            await chrome.storage.session.remove(['activeNativeTabs']);
+            await chrome.storage.session.remove(['activeNativeTabs', 'si_ephemeral_tabs', 'si_ephemeral_pending']);
         }
     } catch (err) {
         console.warn('[Shopping Intelligence] Error saat cleanup session tabs:', err);
@@ -60,34 +63,61 @@ async function cleanupLeftoverTabs() {
 }
 cleanupLeftoverTabs();
 
+async function markEphemeralUrlPending(targetUrl) {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
+    try {
+        await chrome.storage.session.set({
+            si_ephemeral_pending: {
+                url: String(targetUrl || ''),
+                until: Date.now() + 8000
+            }
+        });
+    } catch (_) { }
+}
+
+async function clearEphemeralUrlPending() {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
+    try {
+        await chrome.storage.session.remove(['si_ephemeral_pending']);
+    } catch (_) { }
+}
+
 // Helper untuk menambah dan menghapus tabId dari session storage
 async function registerActiveTab(tabId) {
-    if (!chrome.storage?.session) return;
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
     try {
-        const data = await chrome.storage.session.get(['activeNativeTabs']);
-        const current = data?.activeNativeTabs || [];
-        if (!current.includes(tabId)) {
-            current.push(tabId);
-            await chrome.storage.session.set({ activeNativeTabs: current });
-        }
+        const data = await chrome.storage.session.get(['activeNativeTabs', 'si_ephemeral_tabs']);
+        const currentNative = Array.isArray(data?.activeNativeTabs) ? [...data.activeNativeTabs] : [];
+        const currentEphemeral = Array.isArray(data?.si_ephemeral_tabs) ? [...data.si_ephemeral_tabs] : [];
+        if (!currentNative.includes(tabId)) currentNative.push(tabId);
+        if (!currentEphemeral.includes(tabId)) currentEphemeral.push(tabId);
+        await chrome.storage.session.set({
+            activeNativeTabs: currentNative,
+            si_ephemeral_tabs: currentEphemeral
+        });
     } catch (e) { }
 }
 
 async function unregisterActiveTab(tabId) {
-    if (!chrome.storage?.session) return;
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
     try {
-        const data = await chrome.storage.session.get(['activeNativeTabs']);
-        const current = (data?.activeNativeTabs || []).filter(id => id !== tabId);
-        await chrome.storage.session.set({ activeNativeTabs: current });
+        const data = await chrome.storage.session.get(['activeNativeTabs', 'si_ephemeral_tabs']);
+        const currentNative = (data?.activeNativeTabs || []).filter(id => id !== tabId);
+        const currentEphemeral = (data?.si_ephemeral_tabs || []).filter(id => id !== tabId);
+        await chrome.storage.session.set({
+            activeNativeTabs: currentNative,
+            si_ephemeral_tabs: currentEphemeral
+        });
     } catch (e) { }
 }
 
 async function isTabRegistered(tabId) {
-    if (!chrome.storage?.session) return false;
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return false;
     try {
-        const data = await chrome.storage.session.get(['activeNativeTabs']);
-        const current = data?.activeNativeTabs || [];
-        return current.includes(tabId);
+        const data = await chrome.storage.session.get(['activeNativeTabs', 'si_ephemeral_tabs']);
+        const nativeList = data?.activeNativeTabs || [];
+        const ephList = data?.si_ephemeral_tabs || [];
+        return nativeList.includes(tabId) || ephList.includes(tabId);
     } catch (e) {
         return false;
     }
@@ -107,10 +137,10 @@ if (typeof chrome !== 'undefined' && chrome.tabs?.onRemoved?.addListener) {
             try {
                 chrome.runtime.sendMessage({
                     action: 'SEARCH_ERROR',
-                    marketplace: 'shopee',
+                    marketplace: 'native',
                     success: false,
                     status: 'CANCELLED_BY_USER',
-                    error: 'Kamu menutup tab Shopee sebelum selesai membaca hasil.'
+                    error: 'Tab pencarian ditutup sebelum selesai membaca hasil.'
                 });
             } catch (e) { }
         }
@@ -137,10 +167,12 @@ function toRegExp(value) {
 // =========================================================================
 // Fungsi Eksekusi Pencarian Native: Brief Active Window (active: true)
 // =========================================================================
-async function openAndExtractSearchTab(query, manifest) {
+async function openAndExtractSearchTab(query, manifest, options = {}) {
     const marketplace = manifest?.id || 'shopee';
+    const marketLabel = manifest?.name || marketplace;
     const searchUrl = (manifest?.searchUrlTemplate || 'https://shopee.co.id/search?keyword={q}')
         .replace('{q}', encodeURIComponent(query));
+    const extractTimeoutMs = Math.min(12000, Number(options?.timeout) || manifest?.hydrationCheck?.timeout || 10000);
     const serializableManifest = manifest ? JSON.parse(JSON.stringify(manifest)) : null;
     if (serializableManifest?.fields) {
         const preserveStringPatterns = (value) => {
@@ -177,15 +209,17 @@ async function openAndExtractSearchTab(query, manifest) {
     };
 
     try {
-        notifyProgress('OPENING', 'Membuka tab pencarian Shopee...');
+        notifyProgress('OPENING', `Membuka tab pencarian ${marketLabel}...`);
 
-        // 1. Buka tab dengan active: true (Brief Active Window wajib untuk hidrasi)
+        // 1. Daftarkan marker pending SEBELUM tabs.create agar onActivated Side Panel tahu tab ini internal
+        await markEphemeralUrlPending(searchUrl);
         createdTab = await chrome.tabs.create({
             url: searchUrl,
             active: true
         });
 
         await registerActiveTab(createdTab.id);
+        await clearEphemeralUrlPending();
 
         // 2. Tunggu tab selesai memuat dokumen awal (status: complete)
         await new Promise((resolve, reject) => {
@@ -234,12 +268,23 @@ async function openAndExtractSearchTab(query, manifest) {
 
         notifyProgress('EXTRACTING', 'Membaca kartu produk dari halaman...');
 
-        // 4. Kirim pesan ekstraksi ke content script di tab
+        // 4. Kirim pesan ekstraksi ke content script di tab (hard timeout agar tab selalu tertutup di finally)
         const extractResult = await new Promise((resolve) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    resolve({ status: 'TIMEOUT', reason: `Batas waktu ekstraksi ${marketLabel} habis (${extractTimeoutMs} ms)` });
+                }
+            }, extractTimeoutMs);
+
             chrome.tabs.sendMessage(createdTab.id, {
                 action: 'EXTRACT_SEARCH_RESULTS',
                 manifest: serializableManifest
             }, (response) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
                 const err = chrome.runtime.lastError;
                 if (err) {
                     console.warn('[ServiceWorker] Gagal berkomunikasi dengan content script:', err.message);
@@ -258,6 +303,7 @@ async function openAndExtractSearchTab(query, manifest) {
             error: err.message || 'Kesalahan internal service worker'
         };
     } finally {
+        await clearEphemeralUrlPending();
         // 5. Cleanup Tab: SELALU tutup tab di finally block dalam kondisi apa pun
         if (createdTab && createdTab.id) {
             notifyProgress('CLOSING', 'Menutup tab pencarian...');
@@ -286,7 +332,8 @@ async function enrichSingleCandidatePdp(candidate) {
 
     let tab = null;
     try {
-        // 1. Buka tab dengan active: false (tersembunyi di latar belakang)
+        // 1. Tandai URL ephemeral sebelum buka tab tersembunyi (active: false)
+        await markEphemeralUrlPending(candidate.url);
         tab = await chrome.tabs.create({
             url: candidate.url,
             active: false
@@ -294,6 +341,7 @@ async function enrichSingleCandidatePdp(candidate) {
 
         if (!tab || !tab.id) return null;
         await registerActiveTab(tab.id);
+        await clearEphemeralUrlPending();
 
         // 2. Tunggu tab selesai memuat dokumen (status: complete) dengan batas timeout 6 detik
         if (tab.status !== 'complete') {
@@ -420,9 +468,11 @@ async function enrichSingleCandidatePdp(candidate) {
 
         return null;
     } catch (err) {
+        await clearEphemeralUrlPending();
         console.warn('[ServiceWorker:DeepEnrichment] Gagal mengekstrak data PDP:', candidate.url, err.message);
         return null;
     } finally {
+        await clearEphemeralUrlPending();
         // JAMINAN MUTLAK: Selalu tutup tab di finally block dalam kondisi apa pun
         if (tab && tab.id) {
             await unregisterActiveTab(tab.id);
@@ -543,7 +593,153 @@ async function enrichMissingData(candidates) {
 // =========================================================================
 const BACKEND_SYNC_BASE = 'http://localhost:3001/api';
 const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
+const LOCAL_WATCHLIST_ALARM_NAME = 'si-local-watchlist-check';
+const LOCAL_WATCHLIST_STORAGE_KEY = 'si_local_watchlist_v1';
+const LOCAL_HISTORY_STORAGE_KEY = 'si_price_history_v1';
+const WATCHLIST_ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEV_LOCAL_BYPASS_TOKEN = 'dev-local-bypass-token';
+
+/**
+ * Ekstraksi harga pasif dari metadata HTML publik (JSON-LD / OpenGraph) tanpa mutasi/bypass (ADR-08).
+ */
+function extractPassivePriceFromHtml(html) {
+    if (!html || typeof html !== 'string') return null;
+    const patterns = [
+        /"lowPrice"\s*:\s*"?(\d{4,12}(?:\.\d+)?)"?/i,
+        /"price"\s*:\s*"?(\d{4,12}(?:\.\d+)?)"?/i,
+        /property=["']product:price:amount["'][^>]*content=["'](\d+(?:\.\d+)?)["']/i,
+        /content=["'](\d+(?:\.\d+)?)["'][^>]*property=["']product:price:amount["']/i
+    ];
+    for (const pat of patterns) {
+        const m = html.match(pat);
+        if (m && m[1]) {
+            let val = Math.round(parseFloat(m[1]));
+            if (!Number.isFinite(val) || val <= 0) continue;
+            if (val > 100000000) val = Math.round(val / 100000);
+            if (val >= 100) return val;
+        }
+    }
+    return null;
+}
+
+function ensureLocalWatchlistAlarm() {
+    if (typeof chrome !== 'undefined' && chrome.alarms && typeof chrome.alarms.create === 'function') {
+        try {
+            chrome.alarms.create(LOCAL_WATCHLIST_ALARM_NAME, { periodInMinutes: 60 });
+        } catch (_) { }
+    }
+}
+
+/**
+ * T5.4: Pemeriksaan harga Watchlist lokal secara sopan (maks 3 item/siklus, passive HTTPS, ADR-08)
+ * dan memicu chrome.notifications saat latestPrice <= targetPrice.
+ */
+async function checkLocalWatchlistPrices(deps = {}) {
+    const chromeObj = typeof chrome !== 'undefined' ? chrome : null;
+    const storage = deps.storage || chromeObj?.storage?.local;
+    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
+    const notificationsApi = deps.notifications || chromeObj?.notifications;
+    const nowMs = typeof deps.nowMs === 'number' ? deps.nowMs : Date.now();
+    const maxPerCycle = typeof deps.maxPerCycle === 'number' ? deps.maxPerCycle : 3;
+
+    if (!storage || !fetchFn) {
+        return { checked: 0, alertsTriggered: 0, blocked: false, updatedItems: [] };
+    }
+
+    const stored = await storage.get([LOCAL_WATCHLIST_STORAGE_KEY, LOCAL_HISTORY_STORAGE_KEY]);
+    const list = Array.isArray(stored?.[LOCAL_WATCHLIST_STORAGE_KEY]) ? [...stored[LOCAL_WATCHLIST_STORAGE_KEY]] : [];
+    const historyMap = (stored?.[LOCAL_HISTORY_STORAGE_KEY] && typeof stored[LOCAL_HISTORY_STORAGE_KEY] === 'object')
+        ? { ...stored[LOCAL_HISTORY_STORAGE_KEY] }
+        : {};
+
+    const activeIndices = [];
+    for (let i = 0; i < list.length; i++) {
+        if (list[i] && list[i].alertEnabled !== false && /^https:\/\//i.test(String(list[i].url || ''))) {
+            activeIndices.push(i);
+            if (activeIndices.length >= maxPerCycle) break;
+        }
+    }
+
+    if (activeIndices.length === 0) {
+        return { checked: 0, alertsTriggered: 0, blocked: false, updatedItems: list };
+    }
+
+    let checked = 0;
+    let alertsTriggered = 0;
+    let blocked = false;
+    const nowIso = new Date(nowMs).toISOString();
+
+    for (const idx of activeIndices) {
+        const item = { ...list[idx] };
+        try {
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
+            const res = await fetchFn(item.url, {
+                method: 'GET',
+                headers: { 'Accept': 'text/html' },
+                signal: controller?.signal
+            });
+            if (timer) clearTimeout(timer);
+
+            if (!res) continue;
+            if (res.status === 403 || res.status === 429) {
+                blocked = true;
+                break; // ADR-08: hentikan seketika saat proteksi / rate-limit
+            }
+            if (!res.ok) continue;
+
+            const html = await res.text();
+            checked += 1;
+            item.lastCheckedAt = nowIso;
+
+            const latestPrice = extractPassivePriceFromHtml(html);
+            if (latestPrice !== null) {
+                item.currentPrice = latestPrice;
+
+                // Catat juga titik harga baru ke si_price_history_v1
+                const canon = String(item.canonicalUrl || item.url).split('?')[0].replace(/\/+$/, '').toLowerCase();
+                const hist = historyMap[canon] || {
+                    url: canon,
+                    title: item.title,
+                    marketplace: item.marketplace || 'unknown',
+                    points: [],
+                    updatedAt: nowIso
+                };
+                const pts = Array.isArray(hist.points) ? [...hist.points] : [];
+                pts.push({ price: latestPrice, originalPrice: null, discountPct: 0, observedAt: nowIso });
+                historyMap[canon] = { ...hist, points: pts.slice(-60), updatedAt: nowIso };
+
+                const lastNotifMs = item.lastNotifiedAt ? Date.parse(item.lastNotifiedAt) : 0;
+                const cooldownPassed = !lastNotifMs || (nowMs - lastNotifMs) >= WATCHLIST_ALERT_COOLDOWN_MS;
+                if (latestPrice <= Number(item.targetPrice) && cooldownPassed) {
+                    item.lastNotifiedAt = nowIso;
+                    alertsTriggered += 1;
+                    if (notificationsApi && typeof notificationsApi.create === 'function') {
+                        try {
+                            notificationsApi.create(`si-price-drop-${item.id}-${nowMs}`, {
+                                type: 'basic',
+                                iconUrl: 'icons/icon128.png',
+                                title: 'Target Harga Tercapai — Shopping Intelligence',
+                                message: `${item.title.slice(0, 70)} kini Rp ${latestPrice.toLocaleString('id-ID')} (target Rp ${Number(item.targetPrice).toLocaleString('id-ID')}).`
+                            });
+                        } catch (_) { }
+                    }
+                }
+            }
+            list[idx] = item;
+        } catch (_) {
+            item.lastCheckedAt = nowIso;
+            list[idx] = item;
+        }
+    }
+
+    await storage.set({
+        [LOCAL_WATCHLIST_STORAGE_KEY]: list,
+        [LOCAL_HISTORY_STORAGE_KEY]: historyMap
+    });
+
+    return { checked, alertsTriggered, blocked, updatedItems: list };
+}
 
 function isLocalBackendUrl(url) {
     return /^http:\/\/(localhost|127\.0\.0\.1):(?:3000|3001)(\/|$)/i.test(String(url || ''));
@@ -779,9 +975,12 @@ if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
     chrome.alarms.onAlarm.addListener((alarm) => {
         if (alarm?.name === PENDING_BUNDLES_ALARM_NAME) {
             pollPendingCheckoutBundles();
+        } else if (alarm?.name === LOCAL_WATCHLIST_ALARM_NAME) {
+            checkLocalWatchlistPrices();
         }
     });
     ensurePendingBundlesAlarm();
+    ensureLocalWatchlistAlarm();
 }
 
 // =========================================================================
@@ -807,6 +1006,14 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             pollPendingCheckoutBundles()
                 .then(sendResponse)
                 .catch(err => sendResponse({ checked: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'CHECK_LOCAL_WATCHLIST_NOW') {
+            ensureLocalWatchlistAlarm();
+            checkLocalWatchlistPrices()
+                .then((res) => sendResponse({ success: true, ...res }))
+                .catch(err => sendResponse({ success: false, error: err.message }));
             return true;
         }
 
@@ -842,8 +1049,8 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
                     searchUrlTemplate: {
                         shopee: 'https://shopee.co.id/search?keyword={q}',
                         tokopedia: 'https://www.tokopedia.com/search?st=product&q={q}',
-                        lazada: 'https://www.lazada.co.id/catalog/?ajax=true&q={q}',
-                        blibli: 'https://www.blibli.com/cari?searchTerm={q}'
+                        lazada: 'https://www.lazada.co.id/catalog/?q={q}',
+                        blibli: 'https://www.blibli.com/cari/{q}'
                     }[marketplace],
                     pdpPattern: ({
                         shopee: '-i\\.\\d+\\.\\d+',
@@ -881,7 +1088,7 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
                 }
                 // Semua marketplace mengikuti jalur NativeSearchProtocol (Brief Active Window).
                 try {
-                    const result = await openAndExtractSearchTab(query, searchManifest);
+                    const result = await openAndExtractSearchTab(query, searchManifest, request.options || {});
                     if (result.status === 'OK') {
                         sendResponse({
                             status: 'OK',
@@ -948,12 +1155,20 @@ if (typeof module !== 'undefined' && module.exports) {
         enrichSingleCandidatePdp,
         openAndExtractSearchTab,
         cleanupLeftoverTabs,
+        registerActiveTab,
+        unregisterActiveTab,
+        markEphemeralUrlPending,
+        clearEphemeralUrlPending,
 
         handleReadyForCheckoutBundle,
         pollPendingCheckoutBundles,
         syncProductToWatchlist,
         ensurePendingBundlesAlarm,
-        PENDING_BUNDLES_ALARM_NAME
+        PENDING_BUNDLES_ALARM_NAME,
+        LOCAL_WATCHLIST_ALARM_NAME,
+        extractPassivePriceFromHtml,
+        ensureLocalWatchlistAlarm,
+        checkLocalWatchlistPrices
     };
 }
 

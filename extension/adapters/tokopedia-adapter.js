@@ -287,6 +287,46 @@ class TokopediaAdapter extends BaseClass {
 
         return productData.title ? productData : null;
     }
+
+    /**
+     * Ekstraksi ulasan pembeli DOM pasif untuk Tokopedia (NFR-09, non-blocking).
+     */
+    async extractReviews() {
+        if (typeof document === 'undefined') return [];
+        const reviews = [];
+        const seen = new Set();
+        const nodes = document.querySelectorAll(
+            'article[data-testid="reviewCard"], [data-testid="lblItemUlasan"], section[data-testid="pdpReviewSection"] article, [class*="review-card"]'
+        );
+
+        Array.from(nodes || []).slice(0, 25).forEach((node, idx) => {
+            const textNode = node.querySelector?.('[data-testid="lblItemUlasan"], p, span') || node;
+            const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
+            seen.add(rawText);
+
+            const varText = node.querySelector?.('[data-testid="lblVarian"], [class*="variant"]')?.textContent?.trim() || '';
+            const variant = varText ? varText.replace(/^varian\s*:\s*/i, '').trim().slice(0, 64) : 'Varian Umum';
+            const starEl = node.querySelector?.('[data-testid="icnStarRating"], [aria-label*="bintang"]');
+            const aria = starEl?.getAttribute?.('aria-label') || '';
+            const sm = aria.match(/([1-5])/);
+            const starRating = sm ? parseInt(sm[1], 10) : 5;
+
+            reviews.push({
+                id: `tokopedia-idx-${idx}`,
+                cmtId: node.getAttribute?.('data-review-id') || null,
+                index: idx,
+                author: node.querySelector?.('[data-testid="lblReviewerName"], .name')?.textContent?.trim() || null,
+                rating: starRating,
+                starRating,
+                starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                variant,
+                text: rawText.slice(0, 250)
+            });
+        });
+
+        return reviews;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {

@@ -307,6 +307,44 @@ class BlibliAdapter extends BaseClass {
 
         return productData.title ? productData : null;
     }
+
+    /**
+     * Ekstraksi ulasan pembeli DOM pasif untuk Blibli (NFR-09, non-blocking).
+     */
+    async extractReviews() {
+        if (typeof document === 'undefined') return [];
+        const reviews = [];
+        const seen = new Set();
+        const nodes = document.querySelectorAll(
+            '[data-testid="review-item"], .review__item, .review-card, [class*="review-item"]'
+        );
+
+        Array.from(nodes || []).slice(0, 25).forEach((node, idx) => {
+            const textNode = node.querySelector?.('.review__content, [data-testid="review-content"], p') || node;
+            const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
+            seen.add(rawText);
+
+            const varText = node.querySelector?.('.review__variant, [class*="variant"]')?.textContent?.trim() || '';
+            const variant = varText ? varText.replace(/^varian\s*:\s*/i, '').trim().slice(0, 64) : 'Varian Umum';
+            const starNodes = node.querySelectorAll?.('.blu-icon-star-filled, [class*="star-active"], svg[class*="star"]').length || 0;
+            const starRating = (starNodes >= 1 && starNodes <= 5) ? starNodes : 5;
+
+            reviews.push({
+                id: `blibli-idx-${idx}`,
+                cmtId: node.getAttribute?.('data-review-id') || null,
+                index: idx,
+                author: node.querySelector?.('.review__author, [class*="author"]')?.textContent?.trim() || null,
+                rating: starRating,
+                starRating,
+                starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                variant,
+                text: rawText.slice(0, 250)
+            });
+        });
+
+        return reviews;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {
