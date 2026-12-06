@@ -220,6 +220,12 @@ class ExaProvider extends BaseProviderClass {
             if (!hasBrand && !hasModel && !hasTitle && !hasCategory && !hasSpecs) {
                 // Objek fingerprint kosong atau hanya berisi karakter non-alfanumerik
                 query = '';
+            } else if (options.useGeneralQuery === true && _queryBuilder && typeof _queryBuilder.buildGeneralQueries === 'function') {
+                const general = _queryBuilder.buildGeneralQueries(fp, { aiData: options.aiData || options.fingerprint });
+                query = (options.tier === 'tier2' ? general.tier2 : general.tier1) || '';
+                if (query.toLowerCase() === 'produk' && !hasTitle && !hasCategory) {
+                    query = '';
+                }
             } else if (_queryBuilder && typeof _queryBuilder.buildQueries === 'function') {
                 const queries = _queryBuilder.buildQueries(fp);
                 const requestedTier = options.tier || 'tier1';

@@ -282,7 +282,7 @@ class ProviderRegistry {
      */
     async discoverCrossMarketCandidates(queryOrFp, options = {}) {
         const startedAt = Date.now();
-        const totalBudgetMs = Math.min(15000, Number(options.totalBudgetMs) || 15000);
+        const totalBudgetMs = Math.min(30000, Number(options.totalBudgetMs) || 30000);
         const exa = options.exaProvider || this.getProvider('exa');
         const magpie = options.magpieProvider || this.getProvider('magpie');
         const normalizer = options.normalizer

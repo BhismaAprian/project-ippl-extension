@@ -623,7 +623,7 @@ RULES:
     }
 
     /**
-     * (Ultimate Deal Checker) Mengevaluasi kelayakan pembelian produk: BUY / CHECK / WAIT.
+     * (Weighted Deal Checker) Mengevaluasi kelayakan pembelian produk: BUY / CHECK / WAIT.
      * Menggabungkan bobot: Harga (40%), Kualitas Ulasan (40%), dan Garansi (20%).
      * @param {object} product - Data produk asli
      * @param {Array<object>} recommendations - Produk serupa / rekomendasi alternatif
@@ -783,6 +783,231 @@ Kembalikan HANYA format JSON valid berikut:
             console.warn('[AIClient:expandProductQueries] AI query expansion gagal, beralih ke fallback deterministik:', err.message);
         }
         return null;
+    }
+
+    /**
+     * Pilar 3 (Shared Copilot — "Tanya Produk Ini"):
+     * Menjawab pertanyaan kontekstual berbasis bukti ekstraksi (No evidence = no claim)
+     * dengan failover Groq <-> Gemini dan fallback lokal deterministik (NFR-06).
+     */
+    async answerProductQuestion(question, context = {}, mode = 'buyer', options = {}) {
+        const cleanQ = String(question || '').trim();
+        if (!cleanQ) {
+            return {
+                answer: 'Masukkan pertanyaan spesifik tentang produk, garansi, varian, atau harga pasar.',
+                evidenceUsed: [],
+                provider: 'deterministic'
+            };
+        }
+
+        const buildDeterministicAnswer = () => {
+            const qLower = cleanQ.toLowerCase();
+            const prod = context.product || {};
+            const warranty = prod.warrantyAudit || context.warrantyAudit || {};
+            const variantReport = context.variantReport || {};
+            const spread = context.marketSpread || {};
+            const fakeDiscount = context.fakeDiscount || {};
+            const econ = context.sellerEconomics || {};
+            const deal = context.ultimateDeal || {};
+            const evidenceUsed = [];
+
+            if (/(garansi|warranty|klaim|resmi)/i.test(qLower)) {
+                evidenceUsed.push('Audit Garansi');
+                const msg = warranty.hasDiscrepancy
+                    ? `Terdeteksi ketidaksesuaian garansi: atribut sistem mencatat "${warranty.systemLabel || '-'}" sedangkan deskripsi menyebut "${warranty.descriptionClaim || '-'}". Konfirmasi ke penjual sebelum checkout.`
+                    : `Status garansi tercatat "${warranty.statusLabel || warranty.badgeType || 'Belum terverifikasi'}" (Sistem: ${warranty.systemLabel || '-'}, Deskripsi: ${warranty.descriptionClaim || '-'}).`;
+                return { answer: msg, evidenceUsed, provider: 'deterministic' };
+            }
+
+            if (/(varian|keluhan|bintang\s*[12]|cacat|rusak|kelemahan|kompetitor)/i.test(qLower)) {
+                evidenceUsed.push('Bedah Ulasan Varian');
+                const topWeak = variantReport.competitorWeaknesses?.[0];
+                const riskyVariant = (variantReport.variants || []).find((v) => v.lowStarCount > 0);
+                if (topWeak || riskyVariant) {
+                    const varText = riskyVariant
+                        ? `Varian "${riskyVariant.variantName}" memiliki ${riskyVariant.lowStarCount} ulasan bintang 1-2 dari ${riskyVariant.totalCount} sampel (${riskyVariant.lowStarRatePct}%). `
+                        : '';
+                    const weakText = topWeak ? `Keluhan paling sering: ${topWeak.label} (${topWeak.count} sebutan).` : '';
+                    return { answer: (varText + weakText).trim(), evidenceUsed, provider: 'deterministic' };
+                }
+                return {
+                    answer: 'Belum ditemukan pola keluhan dominan pada sampel ulasan bintang 1-2 yang berhasil diekstrak.',
+                    evidenceUsed,
+                    provider: 'deterministic'
+                };
+            }
+
+            if (/(roas|margin|hpp|untung|profit|biaya)/i.test(qLower)) {
+                evidenceUsed.push('Simulator Margin Penjual');
+                if (econ && econ.sellingPrice > 0) {
+                    const roasText = econ.breakEvenRoas ? `${econ.breakEvenRoas}x` : 'tidak tercapai (margin negatif)';
+                    return {
+                        answer: `Dengan harga jual Rp ${econ.sellingPrice.toLocaleString('id-ID')}, estimasi margin bersih Rp ${econ.netContribution.toLocaleString('id-ID')} (${econ.netMarginPct}%) dan Break-Even ROAS ${roasText}.`,
+                        evidenceUsed,
+                        provider: 'deterministic'
+                    };
+                }
+                return {
+                    answer: 'Isi HPP pada Simulator Margin & Break-Even ROAS di Mode Penjual untuk menghitung batas biaya iklan yang aman.',
+                    evidenceUsed,
+                    provider: 'deterministic'
+                };
+            }
+
+            if (/(harga|kompetitif|diskon|murah|mahal|pasar|median)/i.test(qLower)) {
+                evidenceUsed.push('Peta Harga & Riwayat');
+                const parts = [];
+                if (prod.price) parts.push(`Harga produk saat ini Rp ${Number(prod.price).toLocaleString('id-ID')}.`);
+                if (spread.median) parts.push(`Median pasar lintas marketplace Rp ${Number(spread.median).toLocaleString('id-ID')} (rentang Rp ${Number(spread.min || 0).toLocaleString('id-ID')} - Rp ${Number(spread.max || 0).toLocaleString('id-ID')}, rasio Official ${spread.officialRatioPct || 0}%).`);
+                if (fakeDiscount.badgeLabel) parts.push(`Status diskon lokal: ${fakeDiscount.badgeLabel}.`);
+                return {
+                    answer: parts.length ? parts.join(' ') : 'Belum ada data pembanding harga yang cukup untuk produk ini.',
+                    evidenceUsed,
+                    provider: 'deterministic'
+                };
+            }
+
+            evidenceUsed.push('Ringkasan Produk & Deal Score');
+            const verdictPart = deal.verdict ? `Rekomendasi saat ini: ${deal.verdict} (Skor ${deal.dealScore || '-'}%). ${deal.verdictReason || ''}` : '';
+            const pricePart = prod.price ? `Harga Rp ${Number(prod.price).toLocaleString('id-ID')}. ` : '';
+            return {
+                answer: `${prod.title || 'Produk ini'}: ${pricePart}${verdictPart || 'Gunakan data perbandingan harga, ulasan per varian, dan audit garansi di panel untuk keputusan akhir.'}`.trim(),
+                evidenceUsed,
+                provider: 'deterministic'
+            };
+        };
+
+        const { groqKey, geminiKey } = await this._getKeys(options);
+        if (!groqKey && !geminiKey) {
+            return buildDeterministicAnswer();
+        }
+
+        const compactContext = {
+            mode,
+            title: context.product?.title || null,
+            price: context.product?.price || null,
+            rating: context.product?.rating || null,
+            seller: context.product?.seller || null,
+            warranty: context.product?.warrantyAudit || null,
+            dealVerdict: context.ultimateDeal?.verdict || null,
+            dealScore: context.ultimateDeal?.dealScore || null,
+            fakeDiscount: context.fakeDiscount || null,
+            variantLowStars: (context.variantReport?.variants || []).slice(0, 4).map((v) => ({
+                variant: v.variantName,
+                lowStarCount: v.lowStarCount,
+                total: v.totalCount,
+                topPains: (v.topPainPoints || []).map((p) => p.label)
+            })),
+            marketSpread: context.marketSpread ? {
+                min: context.marketSpread.min,
+                p25: context.marketSpread.p25,
+                median: context.marketSpread.median,
+                max: context.marketSpread.max,
+                officialRatioPct: context.marketSpread.officialRatioPct
+            } : null,
+            sellerEconomics: context.sellerEconomics || null
+        };
+
+        const prompt = `Anda adalah asisten analisis e-commerce berbahasa Indonesia baku (mode: ${mode === 'seller' ? 'Penjual' : 'Pembeli'}).
+Aturan ketat:
+1. Jawab HANYA berdasarkan data JSON bukti di bawah ini (No evidence = no claim). Jika data tidak tersedia, nyatakan dengan jujur.
+2. Dilarang memberi vonis hukum mutlak seperti "penipuan" atau "barang palsu".
+3. Ringkas maksimal 3 kalimat jelas dengan angka faktual.
+
+Data Bukti:
+${JSON.stringify(compactContext)}
+
+Pertanyaan Pengguna: "${cleanQ}"
+
+Kembalikan HANYA JSON valid:
+{
+  "answer": "jawaban ringkas faktual Bahasa Indonesia",
+  "evidenceUsed": ["sumber bukti 1", "sumber bukti 2"]
+}`;
+
+        try {
+            const res = await this.requestWithFailover(prompt, {
+                primary: mode === 'seller' ? 'gemini' : 'groq',
+                groqKey,
+                geminiKey
+            });
+            if (res && typeof res.answer === 'string' && res.answer.trim()) {
+                return {
+                    answer: res.answer.trim(),
+                    evidenceUsed: Array.isArray(res.evidenceUsed) ? res.evidenceUsed.slice(0, 4) : ['Data Ekstraksi'],
+                    provider: 'llm'
+                };
+            }
+        } catch (err) {
+            console.warn('[AIClient:answerProductQuestion] Failover LLM gagal, memakai jawaban deterministik:', err.message);
+        }
+
+        return buildDeterministicAnswer();
+    }
+
+    /**
+     * Pilar 2 (Mode Penjual): Draf optimasi listing berbasis audit kelemahan kompetitor bintang 1-2
+     * dan peta sebaran harga pasar, dengan fallback deterministik lokal (NFR-06).
+     */
+    async generateSellerListingDraft(product = {}, weaknessSummary = null, marketSpread = null, options = {}) {
+        const buildDeterministicDraft = () => {
+            const baseTitle = String(product?.title || 'Produk Marketplace').trim();
+            const weaknesses = Array.isArray(weaknessSummary?.items) ? weaknessSummary.items : [];
+            const mitigations = weaknesses.length > 0
+                ? weaknesses.slice(0, 3).map((w) => `Atasi "${w.label}": cantumkan spesifikasi/foto aktual & standar pengemasan aman di deskripsi.`)
+                : ['Cantumkan dimensi, isi paket, dan prosedur klaim garansi secara eksplisit pada foto slide ke-2.'];
+            const pricingNote = marketSpread?.p25 && marketSpread?.median
+                ? `Posisi harga kompetitif berada di rentang P25 (Rp ${marketSpread.p25.toLocaleString('id-ID')}) hingga Median (Rp ${marketSpread.median.toLocaleString('id-ID')}).`
+                : 'Kumpulkan kandidat pasar terlebih dahulu untuk memetakan posisi harga P25 dan Median.';
+
+            return {
+                suggestedTitle: baseTitle.slice(0, 100),
+                differentiators: [
+                    'Sertakan tabel perbandingan varian agar pembeli tidak salah pilih tipe/ukuran.',
+                    'Tampilkan bukti foto kemasan berlapis dan panduan video unboxing untuk klaim garansi.'
+                ],
+                complaintMitigations: mitigations,
+                pricingNote,
+                provider: 'deterministic'
+            };
+        };
+
+        const { groqKey, geminiKey } = await this._getKeys(options);
+        if (!groqKey && !geminiKey) {
+            return buildDeterministicDraft();
+        }
+
+        const prompt = `Anda adalah konsultan optimasi listing marketplace Indonesia (Shopee, Tokopedia, Lazada, Blibli).
+Berdasarkan data produk kompetitor, kelemahan ulasan bintang 1-2, dan sebaran harga pasar berikut, susun draf optimasi listing faktual dalam Bahasa Indonesia baku tanpa kata promosi berlebihan.
+
+Produk Acuan: ${JSON.stringify({ title: product?.title, price: product?.price, rating: product?.rating })}
+Kelemahan Kompetitor (Bintang 1-2): ${JSON.stringify(weaknessSummary?.items || [])}
+Sebaran Harga Pasar: ${JSON.stringify(marketSpread || {})}
+
+Kembalikan HANYA JSON valid:
+{
+  "suggestedTitle": "usulan judul SEO faktual maksimal 100 karakter",
+  "differentiators": ["poin keunggulan pembeda 1", "poin 2"],
+  "complaintMitigations": ["mitigasi keluhan 1", "mitigasi keluhan 2"],
+  "pricingNote": "saran posisi harga berbasis P25/Median"
+}`;
+
+        try {
+            const res = await this.requestWithFailover(prompt, { primary: 'gemini', groqKey, geminiKey });
+            if (res && typeof res.suggestedTitle === 'string' && res.suggestedTitle.trim()) {
+                return {
+                    suggestedTitle: res.suggestedTitle.trim().slice(0, 120),
+                    differentiators: Array.isArray(res.differentiators) ? res.differentiators.slice(0, 4) : [],
+                    complaintMitigations: Array.isArray(res.complaintMitigations) ? res.complaintMitigations.slice(0, 4) : [],
+                    pricingNote: String(res.pricingNote || '').trim(),
+                    provider: 'llm'
+                };
+            }
+        } catch (err) {
+            console.warn('[AIClient:generateSellerListingDraft] LLM gagal, memakai draf deterministik:', err.message);
+        }
+
+        return buildDeterministicDraft();
     }
 }
 

@@ -213,9 +213,20 @@ class SearchClient {
             throw new Error("API Key Exa belum diisi. Silakan isi di menu Settings.");
         }
 
-        // 1. Tentukan Query Pencarian (Defensive & Safe)
+        // 1. Tentukan Query Pencarian (General Query Distiller v1.1.3 + Defensive & Safe)
         let query = "";
-        if (aiData && typeof aiData === 'object') {
+        const qb = typeof require !== 'undefined'
+            ? require('./query-builder.js')
+            : (typeof window !== 'undefined' ? window.QueryBuilder : null);
+        if (qb && typeof qb.buildGeneralQueries === 'function' && rawProduct) {
+            const general = qb.buildGeneralQueries(rawProduct, { aiData });
+            if (general && general.tier1 && general.tier1.toLowerCase() !== 'produk') {
+                query = general.tier1;
+                console.log("[EXA] Menggunakan General Query Distiller (Tier 1):", query);
+            }
+        }
+
+        if (!query && aiData && typeof aiData === 'object') {
             const rawAiQuery = aiData.clean_query || aiData.search_query;
             if (typeof rawAiQuery === 'string' && rawAiQuery.trim()) {
                 query = rawAiQuery.trim();

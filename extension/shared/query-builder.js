@@ -16,6 +16,222 @@ const STOP_WORDS_MARKETING = new Set([
     'bonus', 'free', 'hadiah', 'stok', 'tercepat', 'amanah'
 ]);
 
+const SEO_NOISE_PHRASES = [
+    /\banti\s+lembab\b/gi,
+    /\banti\s+air\b/gi,
+    /\banti\s+slip\b/gi,
+    /\banti\s+tungau\b/gi,
+    /\bukuran\s+(?:royal|king|queen|single|super|double|twin|jumbo|standar|standard|no\s*\d|nomor\s*\d)\b/gi,
+    /\b(?:super|extra)\s+(?:king|queen|single)\b/gi,
+    /\b(?:gratis|free)\s+ongkir\b/gi,
+    /\b100\s*%\s*(?:ori|original|asli)?\b/gi,
+    /\bbisa\s+cod\b/gi,
+    /\bbayar\s+di\s*tempat\b/gi,
+    /\bgaransi\s+(?:resmi|toko|distributor)\b/gi,
+    /\bofficial\s+store\b/gi,
+    /\bready\s+stoc?k\b/gi,
+    /\bflash\s+sale\b/gi,
+    /\bbest\s+seller\b/gi,
+    /\bhigh\s+quality\b/gi,
+    /\b\d+\s*(?:\/\s*\d+)?\s*(?:cm|mm|m|inch|inci|kg|gram|gr)\b/gi,
+    /\b\d+\s*x\s*\d+(?:\s*x\s*\d+)?\b/gi
+];
+
+const SEO_NOISE_WORDS = new Set([
+    ...STOP_WORDS_MARKETING,
+    'anti', 'lembab', 'empuk', 'tebal', 'tipis', 'lantai', 'pegas',
+    'royal', 'king', 'queen', 'single', 'super', 'ukuran', 'size',
+    'nyaman', 'mewah', 'awet', 'kokoh', 'bagus', 'elegan', 'minimalis', 'modern',
+    'import', 'impor', 'lokal', 'official', 'store', 'shop', 'grosir', 'baru',
+    'stock', 'terbaik', 'yang', 'ini', 'itu', 'plus', 'include', 'termasuk', 'dapat'
+]);
+
+const PRODUCT_TYPE_SYNONYM_GROUPS = [
+    { group: 'kasur', words: ['kasur', 'springbed', 'matras'] },
+    { group: 'laptop', words: ['laptop', 'notebook'] },
+    { group: 'smartphone', words: ['smartphone', 'handphone', 'ponsel', 'hp'] },
+    { group: 'ram', words: ['ram', 'memory', 'memori'] },
+    { group: 'audio', words: ['headphone', 'headset', 'earphone', 'tws'] },
+    { group: 'kursi', words: ['kursi', 'chair'] },
+    { group: 'meja', words: ['meja', 'desk'] },
+    { group: 'monitor', words: ['monitor'] },
+    { group: 'mouse', words: ['mouse'] },
+    { group: 'keyboard', words: ['keyboard'] },
+    { group: 'sepatu', words: ['sepatu', 'sneakers'] },
+    { group: 'tas', words: ['tas', 'ransel', 'backpack'] },
+    { group: 'jam', words: ['jam', 'smartwatch'] },
+    { group: 'kamera', words: ['kamera', 'camera'] },
+    { group: 'tv', words: ['tv', 'televisi'] },
+    { group: 'kulkas', words: ['kulkas'] },
+    { group: 'ac', words: ['ac'] },
+    { group: 'kipas', words: ['kipas'] },
+    { group: 'blender', words: ['blender'] }
+];
+
+function findProductTypeGroup(word) {
+    const low = String(word || '').toLowerCase();
+    for (const entry of PRODUCT_TYPE_SYNONYM_GROUPS) {
+        if (entry.words.includes(low)) return entry.group;
+    }
+    return null;
+}
+
+function formatQueryToken(token) {
+    if (!token) return '';
+    // Pertahankan huruf kapital campuran (misal MetaDream, iPhone, Vivobook) atau akronim (DDR4, ASUS, RAM)
+    if (/[A-Z]/.test(token)) return token;
+    return token.charAt(0).toUpperCase() + token.slice(1);
+}
+
+/**
+ * Menghapus frasa promosi SEO, kata sifat pemasaran, dan dimensi/ketebalan varian
+ * agar query umum tetap efektif di Blibli, Lazada, Tokopedia, dan Shopee (v1.1.3).
+ * @param {string} rawText
+ * @returns {string}
+ */
+function stripSeoNoise(rawText) {
+    if (!rawText || typeof rawText !== 'string') return '';
+    let text = rawText
+        .replace(/\|.*$/g, ' ')
+        .replace(/\s+(?:\+|bonus|gratis|free|hadiah|include|termasuk)\b.*$/i, (match, offset) => {
+            const prefix = rawText.slice(0, offset).trim();
+            return prefix.split(/\s+/).length >= 2 ? '' : match;
+        });
+
+    for (const pattern of SEO_NOISE_PHRASES) {
+        text = text.replace(pattern, ' ');
+    }
+
+    const rawTokens = text
+        .replace(/(?:^|\s)-\w+/g, ' ')
+        .replace(/[^\w\s-]/gi, ' ')
+        .split(/\s+/)
+        .filter(Boolean);
+
+    const cleaned = [];
+    const seenLower = new Set();
+    for (const tok of rawTokens) {
+        const low = tok.toLowerCase();
+        if (low.length < 2) continue;
+        if (SEO_NOISE_WORDS.has(low)) continue;
+        if (/^\d+$/.test(low) && low.length <= 2) continue;
+        if (seenLower.has(low)) continue;
+        seenLower.add(low);
+        cleaned.push(tok);
+    }
+
+    return cleaned.join(' ').trim();
+}
+
+/**
+ * Membangun Query Umum Bertingkat (General Query Distiller v1.1.3):
+ * - Tier 1 (Core Identity, 3-5 kata inti): Brand + Jenis Produk + Seri/Model
+ * - Tier 2 (Broad Fallback, 2-3 kata): Brand + Jenis Produk Utama
+ *
+ * @param {string|object} productOrTitle
+ * @param {object} [options={}]
+ * @returns {{ tier1: string, tier2: string, tier2Variants: Array<string>, cleanedText: string }}
+ */
+function buildGeneralQueries(productOrTitle, options = {}) {
+    const prod = (productOrTitle && typeof productOrTitle === 'object')
+        ? productOrTitle
+        : { title: typeof productOrTitle === 'string' ? productOrTitle : '' };
+    const aiData = (options.aiData && typeof options.aiData === 'object')
+        ? options.aiData
+        : ((options.fingerprint && typeof options.fingerprint === 'object') ? options.fingerprint : {});
+
+    const rawBrand = stripSeoNoise(String(aiData.brand || prod.brand || ''));
+    const rawModel = stripSeoNoise(String(aiData.model || prod.model || ''));
+    const rawCategory = stripSeoNoise(String(aiData.category || prod.category || ''));
+    const rawTitle = String(prod.title || aiData.clean_query || aiData.search_query || '');
+    const strippedTitle = stripSeoNoise(rawTitle);
+
+    const titleTokens = strippedTitle ? strippedTitle.split(/\s+/).filter(Boolean) : [];
+    const tier1Tokens = [];
+    const seenLower = new Set();
+    const seenTypeGroups = new Set();
+    const alternateTypes = [];
+
+    const pushCoreToken = (tok, allowDuplicateType = false) => {
+        if (!tok) return;
+        const low = tok.toLowerCase();
+        if (low.length < 2 || SEO_NOISE_WORDS.has(low) || seenLower.has(low)) return;
+        const typeGroup = findProductTypeGroup(low);
+        if (typeGroup && !allowDuplicateType) {
+            if (seenTypeGroups.has(typeGroup)) {
+                alternateTypes.push(formatQueryToken(tok));
+                return;
+            }
+            seenTypeGroups.add(typeGroup);
+        }
+        seenLower.add(low);
+        tier1Tokens.push(formatQueryToken(tok));
+    };
+
+    if (rawBrand) {
+        rawBrand.split(/\s+/).slice(0, 2).forEach(t => pushCoreToken(t));
+    }
+
+    const primaryCategoryWord = rawCategory ? rawCategory.split(/\s+/)[0] : '';
+    const titleTypeWord = titleTokens.find(t => findProductTypeGroup(t) !== null) || '';
+    const primaryType = primaryCategoryWord || titleTypeWord;
+
+    if (rawBrand && rawModel) {
+        if (primaryType) pushCoreToken(primaryType);
+        rawModel.split(/\s+/).slice(0, 3).forEach(t => pushCoreToken(t));
+    } else {
+        for (const t of titleTokens) {
+            pushCoreToken(t);
+        }
+        if (primaryCategoryWord) {
+            pushCoreToken(primaryCategoryWord);
+        }
+    }
+
+    const coreTier1List = tier1Tokens.slice(0, 5);
+    const tier1 = coreTier1List.join(' ').trim() || cleanText(rawTitle).split(/\s+/).slice(0, 4).join(' ') || 'produk';
+
+    // Tier 2 (Broad Fallback 2-3 kata): Brand + Jenis Produk Utama
+    const brandToken = rawBrand
+        ? rawBrand.split(/\s+/).slice(0, 1).map(formatQueryToken)[0]
+        : (coreTier1List.find(t => findProductTypeGroup(t) === null) || coreTier1List[0] || '');
+    const typeToken = primaryType
+        ? formatQueryToken(primaryType)
+        : (coreTier1List.find(t => findProductTypeGroup(t) !== null) || coreTier1List[1] || '');
+
+    const tier2Parts = [];
+    if (brandToken) tier2Parts.push(brandToken);
+    if (typeToken && typeToken.toLowerCase() !== brandToken.toLowerCase()) {
+        tier2Parts.push(typeToken);
+    }
+    if (tier2Parts.length < 2) {
+        for (const t of coreTier1List) {
+            if (!tier2Parts.some(p => p.toLowerCase() === t.toLowerCase())) {
+                tier2Parts.push(t);
+            }
+            if (tier2Parts.length >= 2) break;
+        }
+    }
+
+    const tier2 = tier2Parts.slice(0, 3).join(' ').trim() || tier1;
+    const tier2Variants = [tier2];
+    if (brandToken && alternateTypes.length > 0) {
+        for (const altType of alternateTypes) {
+            const altQuery = `${brandToken} ${altType}`.trim();
+            if (!tier2Variants.some(v => v.toLowerCase() === altQuery.toLowerCase())) {
+                tier2Variants.push(altQuery);
+            }
+        }
+    }
+
+    return {
+        tier1,
+        tier2,
+        tier2Variants: tier2Variants.slice(0, 3),
+        cleanedText: strippedTitle
+    };
+}
+
 const NEGATIVE_TERMS_BY_CATEGORY = {
     laptop: [
         '-tas', '-sleeve', '-case', '-skin', '-stand', '-cooler',
@@ -254,10 +470,15 @@ function buildQueries(productFingerprint, options = {}) {
         ? [...NEGATIVE_TERMS_BY_CATEGORY[catKey]]
         : [];
 
+    const general = buildGeneralQueries(fp, options);
+
     return {
         tier1,
         tier2,
         tier3,
+        generalTier1: general.tier1,
+        generalTier2: general.tier2,
+        generalTier2Variants: general.tier2Variants,
         semanticVariants,
         negatives
     };
@@ -266,6 +487,8 @@ function buildQueries(productFingerprint, options = {}) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         buildQueries,
+        buildGeneralQueries,
+        stripSeoNoise,
         cleanText,
         cleanTitle,
         generateDeterministicVariants,
@@ -277,6 +500,8 @@ const _win = typeof window !== 'undefined' ? window : root;
 if (_win) {
     _win.QueryBuilder = {
         buildQueries,
+        buildGeneralQueries,
+        stripSeoNoise,
         cleanText,
         cleanTitle,
         generateDeterministicVariants,

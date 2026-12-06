@@ -173,9 +173,65 @@ function isProductUrl(url, expectedMarketplace) {
     return true;
 }
 
+function classifyPageType(url) {
+    if (!url || typeof url !== 'string' || !url.trim()) {
+        return { pageType: 'OTHER', marketplace: 'unknown', keyword: '', reason: 'URL kosong' };
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(url.trim());
+    } catch (_) {
+        return { pageType: 'OTHER', marketplace: 'unknown', keyword: '', reason: 'URL malformed' };
+    }
+
+    const pdpCheck = classifyUrl(url);
+    if (pdpCheck.isPdp) {
+        return {
+            pageType: 'PDP',
+            marketplace: pdpCheck.marketplace,
+            keyword: '',
+            reason: pdpCheck.reason
+        };
+    }
+
+    const marketplace = detectMarketplaceFromHost(parsed.hostname);
+    const pathname = parsed.pathname.toLowerCase();
+
+    if (marketplace === 'shopee' && pathname.startsWith('/search')) {
+        const kw = (parsed.searchParams.get('keyword') || parsed.searchParams.get('q') || '').trim();
+        return { pageType: 'SRP', marketplace: 'shopee', keyword: kw, reason: 'Halaman pencarian Shopee (SRP)' };
+    }
+
+    if (marketplace === 'tokopedia' && (pathname.startsWith('/search') || pathname.startsWith('/find/'))) {
+        let kw = (parsed.searchParams.get('q') || '').trim();
+        if (!kw && pathname.startsWith('/find/')) {
+            kw = decodeURIComponent(pathname.replace('/find/', '').replace(/[-_]+/g, ' ')).trim();
+        }
+        return { pageType: 'SRP', marketplace: 'tokopedia', keyword: kw, reason: 'Halaman pencarian Tokopedia (SRP)' };
+    }
+
+    if (marketplace === 'lazada' && (pathname.startsWith('/catalog') || pathname.startsWith('/tag/'))) {
+        let kw = (parsed.searchParams.get('q') || '').trim();
+        if (!kw && pathname.startsWith('/tag/')) {
+            kw = decodeURIComponent(pathname.replace('/tag/', '').replace(/[-_/]+/g, ' ')).trim();
+        }
+        return { pageType: 'SRP', marketplace: 'lazada', keyword: kw, reason: 'Halaman pencarian Lazada (SRP)' };
+    }
+
+    if (marketplace === 'blibli' && pathname.startsWith('/cari/')) {
+        const rawSlug = pathname.replace('/cari/', '').split('/')[0] || '';
+        const kw = decodeURIComponent(rawSlug).replace(/[-_+]+/g, ' ').trim();
+        return { pageType: 'SRP', marketplace: 'blibli', keyword: kw, reason: 'Halaman pencarian Blibli (SRP)' };
+    }
+
+    return { pageType: 'OTHER', marketplace, keyword: '', reason: pdpCheck.reason || 'Bukan halaman PDP maupun SRP' };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         classifyUrl,
+        classifyPageType,
         isProductUrl,
         normalizeHostname,
         detectMarketplaceFromHost
@@ -185,6 +241,7 @@ const _win = typeof window !== 'undefined' ? window : root;
 if (_win) {
     _win.PdpUrlClassifier = {
         classifyUrl,
+        classifyPageType,
         isProductUrl,
         normalizeHostname,
         detectMarketplaceFromHost
