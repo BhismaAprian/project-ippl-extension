@@ -58,7 +58,8 @@ Penggunaan masing-masing layanan API pihak ketiga tersebut tunduk pada kebijakan
 | `sidePanel` | Menampilkan antarmuka utama analisis secara persisten di Chrome Side Panel. |
 | `storage` | Menyimpan tembolok analisis (24 jam), riwayat kata kunci lokal, dan kunci API pribadi di perangkat pengguna. |
 | `scripting` | Menyuntikkan skrip ekstraksi pembacaan pasif pada halaman marketplace yang didukung apabila tab dibuka sebelum ekstensi terpasang. |
-| `alarms` | Menjaga ketahanan sinkronisasi terjadwal opsional apabila pengguna menghubungkan sesi layanan cloud. |
+| `alarms` | Menjaga ketahanan sinkronisasi terjadwal opsional serta pemeriksaan periodik Watchlist target harga lokal pada perangkat pengguna. |
+| `notifications` | Menampilkan notifikasi desktop lokal peramban Chrome ketika harga produk pada Watchlist lokal pengguna turun mencapai atau di bawah target harga yang ditentukan pengguna. |
 | `host_permissions` (`https://`) | Membatasi akses baca hanya pada domain marketplace yang didukung (`shopee.co.id`, `tokopedia.com`, `lazada.co.id`, `blibli.com`) serta endpoint HTTPS penyedia API yang dikonfigurasi. |
 
 ---

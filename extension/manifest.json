@@ -9,7 +9,8 @@
         "storage",
         "scripting",
         "sidePanel",
-        "alarms"
+        "alarms",
+        "notifications"
     ],
     "externally_connectable": {
         "matches": [
@@ -62,6 +63,7 @@
             ],
             "js": [
                 "shared/constant.js",
+                "shared/pdp-url-classifier.js",
                 "adapters/base-adapter.js",
                 "adapters/shopee-adapter.js",
                 "adapters/tokopedia-adapter.js",
@@ -84,7 +86,12 @@
                 "https://*.blibli.com/cari*"
             ],
             "js": [
-                "content/native-search-parser.js"
+                "manifest/marketplace-manifest/shopee.js",
+                "manifest/marketplace-manifest/tokopedia.js",
+                "manifest/marketplace-manifest/lazada.js",
+                "manifest/marketplace-manifest/blibli.js",
+                "content/native-search-parser.js",
+                "content/srp-collector.js"
             ],
             "run_at": "document_idle"
         }
