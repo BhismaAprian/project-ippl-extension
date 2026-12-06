@@ -206,26 +206,70 @@ function extractCard(card, manifest) {
         title = lines[0] || '';
     }
 
-    // 2. Ekstraksi Harga
+    // 2. Ekstraksi Harga Akurat (v1.2.0: anti-diskon/voucher/cicilan/ongkir + rentang harga + kalibrasi rasio >= 5)
     let price = null;
-    const priceConfig = manifest.fields?.price || {};
-    const priceSourceText = priceConfig.selector
-        ? ((card.querySelector(priceConfig.selector)?.innerText || innerText))
-        : innerText;
+    let priceMin = null;
+    let priceMax = null;
+    let hasPriceRange = false;
 
-    const priceRegex = toRegExp(priceConfig.regex || 'Rp\\s*([\\d.]+)');
-    const priceMatch = priceSourceText.match(priceRegex);
-    if (priceMatch && priceMatch[priceConfig.group || 1]) {
-        const cleanDigits = priceMatch[priceConfig.group || 1].replace(/\D/g, '');
-        const pNum = parseInt(cleanDigits, 10);
-        if (!isNaN(pNum) && pNum > 0) {
-            price = pNum;
+    const parseRangeFromText = (srcText) => {
+        const str = String(srcText || '').replace(/\r/g, '');
+        if (!str.trim()) return null;
+        // Gabungkan "Rp\n12.000" yang terpecah span Shopee, lalu buang baris voucher/diskon/cicilan/ongkir
+        const mergedRp = str.replace(/Rp\.?\s*\n+\s*([\d.]+)/gi, 'Rp$1');
+        const cleanedLines = mergedRp
+            .split(/\n+/)
+            .filter((line) => !/\b(diskon|voucher|hemat|cashback|cicilan|angsuran|ongkir|gratis\s+ongkir|\/bln|per\s+bulan|koin|bonus)\b/i.test(line))
+            .join(' ')
+            .replace(/\s+/g, ' ');
+
+        const normalizeVal = (rawDigits) => {
+            const cleanDigits = String(rawDigits || '').replace(/\D/g, '');
+            let pNum = parseInt(cleanDigits, 10);
+            if (isNaN(pNum) || pNum < 100) return null;
+            if (manifest.id === 'shopee' && pNum > 100000000) {
+                pNum = Math.round(pNum / 100000);
+            }
+            return pNum >= 100 ? pNum : null;
+        };
+
+        const rangeMatch = cleanedLines.match(/Rp\.?\s*([\d.]+)\s*[-–—~]\s*Rp\.?\s*([\d.]+)/i);
+        if (rangeMatch) {
+            const pMin = normalizeVal(rangeMatch[1]);
+            const pMax = normalizeVal(rangeMatch[2]);
+            if (pMin && pMax && pMax >= pMin) {
+                const calibrated = (pMax / pMin >= 5) ? pMax : pMin;
+                return { price: calibrated, priceMin: pMin, priceMax: pMax, hasPriceRange: pMax > pMin };
+            }
+        }
+
+        const priceRegex = toRegExp(manifest.fields?.price?.regex || 'Rp\\.?\\s*([\\d.]+)');
+        const priceMatch = cleanedLines.match(priceRegex) || cleanedLines.match(/Rp\.?\s*([\d.]+)/i);
+        if (priceMatch && priceMatch[manifest.fields?.price?.group || 1]) {
+            const pSingle = normalizeVal(priceMatch[manifest.fields?.price?.group || 1]);
+            if (pSingle) {
+                return { price: pSingle, priceMin: pSingle, priceMax: pSingle, hasPriceRange: false };
+            }
+        }
+        return null;
+    };
+
+    const priceConfig = manifest.fields?.price || {};
+    let parsedPriceInfo = null;
+    if (priceConfig.selector) {
+        const priceEl = card.querySelector(priceConfig.selector);
+        if (priceEl) {
+            parsedPriceInfo = parseRangeFromText(priceEl.innerText || priceEl.textContent || '');
         }
     }
-
-    // Penanganan micro-unit Shopee
-    if (price && manifest.id === 'shopee' && price > 100000000) {
-        price = Math.round(price / 100000);
+    if (!parsedPriceInfo) {
+        parsedPriceInfo = parseRangeFromText(innerText);
+    }
+    if (parsedPriceInfo) {
+        price = parsedPriceInfo.price;
+        priceMin = parsedPriceInfo.priceMin;
+        priceMax = parsedPriceInfo.priceMax;
+        hasPriceRange = parsedPriceInfo.hasPriceRange;
     }
 
     // Smart Fallback (CR-002 / ADR-09): Jika harga di kartu tidak ditemukan, cari dari <script type="application/ld+json"> di document
@@ -297,10 +341,20 @@ function extractCard(card, manifest) {
         }
     }
 
-    // 4. Ekstraksi Terjual (Sold)
+    // 4. Ekstraksi Terjual (Sold - mendukung "1,2RB+ terjual", "500+ terjual", "120 terjual")
     let sold = null;
     const soldConfig = manifest.fields?.sold;
-    if (soldConfig) {
+    const soldRichMatch = innerText.match(/([\d.,]+)\s*(rb|k|jt|m)?\+?\s*(?:terjual|sold)/i);
+    if (soldRichMatch && soldRichMatch[1]) {
+        const base = parseFloat(soldRichMatch[1].replace(/\./g, '').replace(',', '.'));
+        const unit = (soldRichMatch[2] || '').toLowerCase();
+        if (!isNaN(base) && base >= 0) {
+            let mult = 1;
+            if (unit === 'rb' || unit === 'k') mult = 1000;
+            else if (unit === 'jt' || unit === 'm') mult = 1000000;
+            sold = Math.round(base * mult);
+        }
+    } else if (soldConfig) {
         const soldRegex = toRegExp(soldConfig.regex || '(\\d+)\\s*terjual');
         const soldMatch = innerText.match(soldRegex);
         if (soldMatch && soldMatch[soldConfig.group || 1]) {
@@ -425,6 +479,9 @@ function extractCard(card, manifest) {
     return {
         title: title,
         price: price,
+        priceMin: priceMin !== null ? priceMin : price,
+        priceMax: priceMax !== null ? priceMax : price,
+        hasPriceRange: hasPriceRange,
         url: finalUrl,
         imageUrl: imageUrl,
         rating: rating,

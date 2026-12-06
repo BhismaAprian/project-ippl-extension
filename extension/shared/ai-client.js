@@ -1009,6 +1009,37 @@ Kembalikan HANYA JSON valid:
 
         return buildDeterministicDraft();
     }
+
+    async analyzeMarketEntryStrategy(marketSummary = {}, buckets = {}, exaCrossMarket = [], options = {}) {
+        const { geminiKey } = await this._getKeys(options);
+        if (!geminiKey) {
+            return {
+                status: 'FALLBACK_LOCAL',
+                recommendedPrice: marketSummary.medianPrice || marketSummary.minPrice || 0,
+                summary: 'Mode lokal: Masuk di sekitar median harga pasar dan fokus pada varian dengan ulasan kompetitor rendah.'
+            };
+        }
+
+        const prompt = `Anda adalah analis strategi pasar e-commerce Indonesia. Berikan ringkasan strategi masuk pasar singkat (maksimal 3 kalimat Bahasa Indonesia) berdasarkan data berikut:
+Ringkasan Pasar: ${JSON.stringify(marketSummary)}
+Distribusi Umur & Harga: ${JSON.stringify(buckets)}
+Referensi Lintas Marketplace Exa (${Array.isArray(exaCrossMarket) ? exaCrossMarket.length : 0} item): ${JSON.stringify((exaCrossMarket || []).slice(0, 4).map(c => ({ title: c.title, price: c.price, marketplace: c.marketplace })))}
+Kembalikan JSON: { "recommendedPrice": number, "summary": "string" }`;
+
+        try {
+            const res = await this.requestGeminiJson(prompt, geminiKey);
+            if (res && res.summary) {
+                return { status: 'SUCCESS', recommendedPrice: res.recommendedPrice || marketSummary.medianPrice || 0, summary: res.summary };
+            }
+        } catch (err) {
+            console.warn('[AIClient] analyzeMarketEntryStrategy gagal:', err.message);
+        }
+        return {
+            status: 'FALLBACK_LOCAL',
+            recommendedPrice: marketSummary.medianPrice || 0,
+            summary: 'Masuk di sekitar median harga pasar dengan diferensiasi foto dan garansi yang jelas.'
+        };
+    }
 }
 
 // UMD-Lite Pattern (ADR-02)

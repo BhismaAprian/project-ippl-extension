@@ -9,10 +9,20 @@
 (function (root) {
     'use strict';
 
-    const DEFAULT_BATCH_SIZE = 30;
+    if (typeof window !== 'undefined' && typeof module === 'undefined' && window.__SI_SRP_COLLECTOR_LOADED__) {
+        return;
+    }
+    if (typeof window !== 'undefined' && typeof module === 'undefined') {
+        window.__SI_SRP_COLLECTOR_LOADED__ = true;
+    }
+
+    const DEFAULT_BATCH_SIZE = 40;
+    const MAX_SESSION_ITEMS = 240;
     const MIN_SCROLL_DELAY_MS = 800;
     const MAX_SCROLL_DELAY_MS = 1200;
     const SCROLL_DELAY_MS = 950; // Nilai tengah jeda sopan 800-1200ms antar scroll
+    const MIN_RATE_LIMIT_BACKOFF_MS = 2500;
+    const MAX_RATE_LIMIT_BACKOFF_MS = 4000;
     const MAX_STALE_SCROLLS = 3;
 
     function computePoliteDelay(minMs = MIN_SCROLL_DELAY_MS, maxMs = MAX_SCROLL_DELAY_MS, rng = Math.random) {
@@ -24,12 +34,14 @@
 
     const state = {
         runId: 0,
-        status: 'idle', // idle | collecting | paused | waiting | completed | blocked | stopped
+        status: 'idle', // idle | collecting | paginating | paused | paused_rate_limit | waiting | completed | blocked | stopped
         marketplace: 'unknown',
         keyword: '',
         pageUrl: '',
+        currentPage: 1,
+        autoPaginate: false,
         targetCount: DEFAULT_BATCH_SIZE,
-        estimatedTotal: 60,
+        estimatedTotal: 80,
         staleTicks: 0,
         notice: '',
         itemsMap: new Map(),
@@ -90,12 +102,120 @@
 
     function parsePriceRupiah(raw) {
         if (typeof raw === 'number' && Number.isFinite(raw)) {
-            return raw >= 1000 ? Math.round(raw) : null;
+            const normalized = raw > 100000000 ? Math.round(raw / 100000) : Math.round(raw);
+            return normalized >= 1000 ? normalized : null;
         }
         if (!raw) return null;
         const clean = String(raw).replace(/\./g, '').replace(/[^\d]/g, '');
-        const num = parseInt(clean, 10);
-        return Number.isFinite(num) && num >= 1000 ? num : null;
+        let num = parseInt(clean, 10);
+        if (!Number.isFinite(num)) return null;
+        if (num > 100000000) num = Math.round(num / 100000);
+        return num >= 1000 ? num : null;
+    }
+
+    /**
+     * Parser harga kartu SRP akurat (v1.2.0):
+     * Mengabaikan angka diskon/voucher/cicilan/ongkir, mengekstrak rentang (priceMin, priceMax, hasPriceRange),
+     * dan mengkalibrasi harga unit utama jika rasio priceMax / priceMin >= 5.
+     */
+    function parseSrpPriceRange(rawText) {
+        if (typeof rawText === 'number' && Number.isFinite(rawText)) {
+            const p = parsePriceRupiah(rawText);
+            return { price: p, priceMin: p, priceMax: p, hasPriceRange: false };
+        }
+        const text = String(rawText || '').replace(/\r/g, '');
+        if (!text.trim()) return { price: null, priceMin: null, priceMax: null, hasPriceRange: false };
+
+        const mergedRp = text.replace(/Rp\.?\s*\n+\s*([\d.]+)/gi, 'Rp$1');
+        const cleanedLines = mergedRp
+            .split(/\n+/)
+            .filter((line) => !/\b(diskon|voucher|hemat|cashback|cicilan|angsuran|ongkir|gratis\s+ongkir|\/bln|per\s+bulan|koin|bonus)\b/i.test(line))
+            .join(' ')
+            .replace(/\s+/g, ' ');
+
+        const rangeMatch = cleanedLines.match(/Rp\.?\s*([\d.]+)\s*[-–—~]\s*Rp\.?\s*([\d.]+)/i);
+        if (rangeMatch) {
+            const pMin = parsePriceRupiah(rangeMatch[1]);
+            const pMax = parsePriceRupiah(rangeMatch[2]);
+            if (pMin && pMax && pMax >= pMin) {
+                const calibrated = (pMax / pMin >= 5) ? pMax : pMin;
+                return { price: calibrated, priceMin: pMin, priceMax: pMax, hasPriceRange: pMax > pMin };
+            }
+        }
+
+        const singleMatch = cleanedLines.match(/Rp\.?\s*([\d.]+)/i);
+        if (singleMatch) {
+            const p = parsePriceRupiah(singleMatch[1]);
+            return { price: p, priceMin: p, priceMax: p, hasPriceRange: false };
+        }
+
+        return { price: null, priceMin: null, priceMax: null, hasPriceRange: false };
+    }
+
+    const ACTIVE_JOB_STORAGE_KEY = 'si_active_srp_job_v1';
+
+    function detectPageNumber(pageUrl, marketplace) {
+        try {
+            const u = new URL(pageUrl || '');
+            const pParam = u.searchParams.get('page');
+            if (pParam !== null && pParam !== '') {
+                const n = parseInt(pParam, 10);
+                if (Number.isFinite(n) && n >= 0) {
+                    // Shopee memakai page=0 untuk halaman 1
+                    return marketplace === 'shopee' ? (n + 1) : Math.max(1, n);
+                }
+            }
+        } catch (_) { }
+        return 1;
+    }
+
+    async function saveActiveJob(jobPayload) {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local?.set) return;
+        try {
+            await chrome.storage.local.set({ [ACTIVE_JOB_STORAGE_KEY]: jobPayload });
+        } catch (_) { }
+    }
+
+    async function loadActiveJob() {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return null;
+        try {
+            const res = await chrome.storage.local.get([ACTIVE_JOB_STORAGE_KEY]);
+            return res?.[ACTIVE_JOB_STORAGE_KEY] || null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function clearActiveJob() {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local?.remove) return;
+        try {
+            await chrome.storage.local.remove([ACTIVE_JOB_STORAGE_KEY]);
+        } catch (_) { }
+    }
+
+    function findNextPageButton(doc) {
+        if (!doc || typeof doc.querySelector !== 'function') return null;
+        const selectors = [
+            '.shopee-icon-button--right:not([disabled])',
+            'button.shopee-button-outline--next:not([disabled])',
+            'a.shopee-icon-button--right',
+            'a[rel="next"]',
+            '[data-testid="btnSRPNextPage"]:not([disabled])',
+            'li.ant-pagination-next:not(.ant-pagination-disabled) button',
+            'li.ant-pagination-next:not(.ant-pagination-disabled) a',
+            'button[aria-label*="Next" i]:not([disabled])',
+            'button[aria-label*="Berikutnya" i]:not([disabled])',
+            'a[aria-label*="Next" i]'
+        ];
+        for (const sel of selectors) {
+            try {
+                const el = doc.querySelector(sel);
+                if (el && !el.disabled && el.getAttribute?.('aria-disabled') !== 'true' && !el.classList?.contains('shopee-button-solid--disabled')) {
+                    return el;
+                }
+            } catch (_) { }
+        }
+        return null;
     }
 
     function parseRatingValue(raw) {
@@ -198,10 +318,10 @@
         if (manifest && manifest.cardSelectorFallback) selectors.push(manifest.cardSelectorFallback);
 
         const defaultSelectors = {
-            shopee: ['[data-sqe="item"]', 'li.shopee-search-item-result__item'],
-            tokopedia: ['div[data-testid="divProductWrapper"]', 'a[data-testid="lnkProductContainer"]', 'div[data-testid="master-product-card"]'],
+            shopee: ['[data-sqe="item"]', 'li.shopee-search-item-result__item', 'div.shopee-search-item-result__item', 'a[href*="-i."]'],
+            tokopedia: ['div[data-testid="divProductWrapper"]', 'a[data-testid="lnkProductContainer"]', 'div[data-testid="master-product-card"]', 'div[data-testid="divSRPProductCard"]'],
             lazada: ['div[data-qa-locator="product-item"]', '.Bm3ON'],
-            blibli: ['.blu-product', '[data-testid="product-card"]', '.product__card']
+            blibli: ['.blu-product', '[data-testid="productCard"]', '[data-testid="product-card"]', '.product__card']
         };
         (defaultSelectors[marketplace] || []).forEach((s) => selectors.push(s));
 
@@ -256,15 +376,15 @@
             }
             if (!title || title.length < 3) continue;
 
-            let price = null;
+            let priceInfo = { price: null, priceMin: null, priceMax: null, hasPriceRange: false };
             if (manifest?.fields?.price?.selector) {
                 const pEl = cardEl.querySelector(manifest.fields.price.selector);
-                if (pEl) price = parsePriceRupiah(pEl.textContent);
+                if (pEl) priceInfo = parseSrpPriceRange(pEl.textContent);
             }
-            if (!price) {
-                const rpMatch = rawText.match(/Rp\s*([\d.]+)/i);
-                if (rpMatch) price = parsePriceRupiah(rpMatch[1]);
+            if (!priceInfo.price) {
+                priceInfo = parseSrpPriceRange(rawText);
             }
+            const price = priceInfo.price;
             if (!price) continue;
 
             let rating = null;
@@ -287,17 +407,47 @@
                 if (shEl) shopName = (shEl.textContent || '').trim() || null;
             }
 
+            let originalPrice = null;
+            const delEl = cardEl.querySelector ? cardEl.querySelector('del, .line-through, [class*="line-through"], [class*="origin-price"]') : null;
+            if (delEl) {
+                const parsedDel = parsePriceRupiah(delEl.textContent);
+                if (parsedDel && parsedDel > price) originalPrice = parsedDel;
+            }
+
+            let location = null;
+            if (manifest?.fields?.location?.selector && cardEl.querySelector) {
+                const locEl = cardEl.querySelector(manifest.fields.location.selector);
+                if (locEl) location = (locEl.textContent || '').trim() || null;
+            }
+            if (!location) {
+                const locMatch = rawText.match(/\b(KOTA\s+[A-Z\s]{3,20}|KAB\.\s+[A-Z\s]{3,20}|Jakarta\s+\w+|Bandung|Surabaya|Tangerang|Bekasi|Depok|Medan|Semarang|Yogyakarta|Makassar)\b/i);
+                if (locMatch) location = locMatch[1].trim();
+            }
+
+            let reviewCount = null;
+            const revMatch = rawText.match(/\(([\d.,]+)\)\s*$|([\d.,]+)\s*(?:ulasan|penilaian)/i);
+            if (revMatch && (revMatch[1] || revMatch[2])) {
+                const rNum = parseInt(String(revMatch[1] || revMatch[2]).replace(/[.,]/g, ''), 10);
+                if (Number.isFinite(rNum) && rNum >= 0) reviewCount = rNum;
+            }
+
             const imgEl = cardEl.querySelector('img');
             const imageUrl = imgEl ? (imgEl.getAttribute('src') || imgEl.getAttribute('data-src') || '') : '';
 
             cards.push({
                 title,
                 price,
+                priceMin: priceInfo.priceMin,
+                priceMax: priceInfo.priceMax,
+                hasPriceRange: priceInfo.hasPriceRange,
+                originalPrice,
                 url,
                 marketplace,
                 imageUrl: imageUrl && !imageUrl.startsWith('data:image') ? imageUrl : '',
                 rating,
+                reviewCount,
                 sold,
+                location,
                 shopName,
                 isOfficial: detectOfficialBadge(cardEl, rawText, marketplace),
                 source: 'srp_collector'
@@ -330,9 +480,15 @@
                         const url = canonicalizeUrl(extracted.url, resolvedUrl);
                         if (!url) continue;
                         const text = String(cardEl.innerText || cardEl.textContent || '');
+                        const parsedRange = parseSrpPriceRange(text);
+                        const finalPrice = parsedRange.price || parsePriceRupiah(extracted.price);
+                        if (!finalPrice) continue;
                         out.push({
                             title: extracted.title,
-                            price: parsePriceRupiah(extracted.price),
+                            price: finalPrice,
+                            priceMin: extracted.priceMin ?? parsedRange.priceMin ?? finalPrice,
+                            priceMax: extracted.priceMax ?? parsedRange.priceMax ?? finalPrice,
+                            hasPriceRange: Boolean(extracted.hasPriceRange || parsedRange.hasPriceRange),
                             url,
                             marketplace,
                             imageUrl: extracted.imageUrl || '',
@@ -354,20 +510,48 @@
         return extractFallbackCards(docRef, activeManifest, resolvedUrl, marketplace);
     }
 
-    function buildProgressPayload() {
+    function extractNaturalKeyword(doc, pageUrl, fallbackKeyword = '') {
+        if (fallbackKeyword && String(fallbackKeyword).trim()) {
+            return String(fallbackKeyword).replace(/\s+/g, ' ').trim();
+        }
+        try {
+            const u = new URL(pageUrl || (typeof location !== 'undefined' ? location.href : ''));
+            const q = u.searchParams.get('keyword') || u.searchParams.get('q') || '';
+            if (q && q.trim()) return decodeURIComponent(q).replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
+            const cariMatch = u.pathname.match(/\/cari\/([^/?#]+)/i);
+            if (cariMatch && cariMatch[1]) {
+                return decodeURIComponent(cariMatch[1]).replace(/[-+]+/g, ' ').replace(/\s+/g, ' ').trim();
+            }
+        } catch (_) { }
+        if (doc && typeof doc.querySelector === 'function') {
+            const input = doc.querySelector('input.shopee-searchbar-input__input, input[name="keyword"], input[type="search"], [data-testid*="search"] input');
+            const val = input && typeof input.value === 'string' ? input.value.trim() : '';
+            if (val) return val.replace(/\s+/g, ' ').trim();
+        }
+        return '';
+    }
+
+    function buildProgressPayload(batchItems = null) {
         const items = Array.from(state.itemsMap.values());
         return {
-            action: 'SRP_COLLECT_PROGRESS',
+            action: 'SRP_COLLECTION_PROGRESS',
+            legacyAction: 'SRP_COLLECT_PROGRESS',
             runId: state.runId,
             status: state.status,
+            statusMessage: state.notice || '',
             marketplace: state.marketplace,
             keyword: state.keyword,
             pageUrl: state.pageUrl,
+            currentPage: state.currentPage || 1,
+            autoPaginate: Boolean(state.autoPaginate),
             count: items.length,
+            collectedCount: items.length,
             targetCount: state.targetCount,
+            maxSessionItems: MAX_SESSION_ITEMS,
             estimatedTotal: Math.max(state.estimatedTotal, items.length),
             notice: state.notice || '',
-            items
+            items,
+            batchItems: Array.isArray(batchItems) ? batchItems : items
         };
     }
 
@@ -375,6 +559,11 @@
         const payload = buildProgressPayload();
         if (typeof onProgress === 'function') {
             try { onProgress(payload); } catch (e) { /* abaikan callback error */ }
+        }
+        if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+            try {
+                window.dispatchEvent(new CustomEvent('si:srp-progress', { detail: payload }));
+            } catch (_) { }
         }
         if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {
             try {
@@ -410,8 +599,11 @@
             : { marketplace: 'unknown', keyword: '' };
 
         const marketplace = options.marketplace || pageInfo.marketplace || 'unknown';
-        const keyword = options.keyword || pageInfo.keyword || '';
+        const keyword = extractNaturalKeyword(docRef, pageUrl, options.keyword || pageInfo.keyword || '');
         const manifest = options.manifest || getManifestForMarketplace(marketplace);
+        const maxSessionItems = Math.min(400, Number(options.maxSessionItems) || MAX_SESSION_ITEMS);
+        const maxPages = Math.min(10, Number(options.maxPages) || 8);
+        const autoPaginate = Boolean(options.autoPaginate);
         const hasExplicitDelay = typeof options.scrollDelayMs === 'number';
         const getStepDelay = () => (hasExplicitDelay ? options.scrollDelayMs : computePoliteDelay(MIN_SCROLL_DELAY_MS, MAX_SCROLL_DELAY_MS));
         const reset = options.reset !== false;
@@ -419,20 +611,37 @@
         if (reset) {
             state.runId += 1;
             state.itemsMap.clear();
-            state.targetCount = options.targetCount || DEFAULT_BATCH_SIZE;
+            state.targetCount = Math.min(maxSessionItems, options.targetBatch || options.targetCount || DEFAULT_BATCH_SIZE);
             state.staleTicks = 0;
+            state.currentPage = Number(options.currentPage) || detectPageNumber(pageUrl, marketplace);
         } else if (options.additionalCount) {
-            state.targetCount = Math.max(state.targetCount, state.itemsMap.size) + options.additionalCount;
+            state.targetCount = Math.min(maxSessionItems, Math.max(state.targetCount, state.itemsMap.size) + options.additionalCount);
             state.staleTicks = 0;
             state.runId += 1;
         } else {
             state.runId += 1;
+            if (options.targetBatch || options.targetCount) {
+                state.targetCount = Math.min(maxSessionItems, options.targetBatch || options.targetCount);
+            }
+            if (options.currentPage) {
+                state.currentPage = Number(options.currentPage) || state.currentPage;
+            }
+        }
+
+        // Seed item dari halaman sebelumnya saat melanjutkan job auto-pagination (si_active_srp_job_v1)
+        if (Array.isArray(options.seedItems) && options.seedItems.length > 0) {
+            for (const item of options.seedItems) {
+                if (item && item.url && !state.itemsMap.has(item.url) && state.itemsMap.size < maxSessionItems) {
+                    state.itemsMap.set(item.url, item);
+                }
+            }
         }
 
         const myRunId = state.runId;
         state.marketplace = marketplace;
         state.keyword = keyword;
         state.pageUrl = pageUrl;
+        state.autoPaginate = autoPaginate;
         state.status = 'collecting';
         state.notice = '';
 
@@ -441,6 +650,7 @@
         if (checkSrpBlocked(docRef, manifest)) {
             state.status = 'blocked';
             state.notice = 'Verifikasi halaman terdeteksi. Koleksi dihentikan sesuai kebijakan keamanan.';
+            await clearActiveJob();
             return emitProgress(options.onProgress);
         }
 
@@ -458,8 +668,15 @@
             return added;
         };
 
+        const getPageUrlFingerprint = () => {
+            const cards = extractSrpCards(docRef, manifest, pageUrl, marketplace);
+            return cards.slice(0, 6).map((c) => c.url).join('|');
+        };
+
         harvestNow();
         emitProgress(options.onProgress);
+
+        const staleLimit = autoPaginate ? 2 : MAX_STALE_SCROLLS;
 
         while (state.runId === myRunId && state.itemsMap.size < state.targetCount) {
             if (state.status === 'stopped' || state.status === 'blocked') break;
@@ -471,18 +688,26 @@
             if (checkSrpBlocked(docRef, manifest)) {
                 state.status = 'blocked';
                 state.notice = 'Tantangan keamanan terdeteksi. Koleksi dihentikan.';
+                await clearActiveJob();
                 return emitProgress(options.onProgress);
             }
 
             if (checkRateLimitSignal(docRef)) {
-                state.status = 'rate_limited_paused';
-                state.notice = 'Indikasi batas permintaan (rate-limit) terdeteksi. Koleksi dijeda otomatis sesuai kebijakan keamanan; klik Lanjutkan nanti atau Berhenti.';
+                state.status = 'paused_rate_limit';
+                state.notice = 'Dijeda sebentar...';
                 emitProgress(options.onProgress);
                 if (options.returnOnRateLimit === true) {
                     return buildProgressPayload();
                 }
-                await waitWhilePaused(myRunId);
+                const backoffMs = typeof options.rateLimitDelayMs === 'number'
+                    ? options.rateLimitDelayMs
+                    : computePoliteDelay(MIN_RATE_LIMIT_BACKOFF_MS, MAX_RATE_LIMIT_BACKOFF_MS);
+                await sleep(backoffMs);
                 if (state.runId !== myRunId || state.status === 'stopped') break;
+                if (state.status === 'paused_rate_limit') {
+                    state.status = 'collecting';
+                    state.notice = '';
+                }
             }
 
             if (typeof window !== 'undefined' && typeof window.scrollBy === 'function' && options.disableScroll !== true) {
@@ -507,11 +732,81 @@
             const added = harvestNow();
             if (added === 0) {
                 state.staleTicks += 1;
-                if (state.staleTicks >= MAX_STALE_SCROLLS) {
+                if (state.staleTicks >= staleLimit) {
+                    // Coba Auto Next-Page jika autoPaginate aktif dan kuota belum tercapai
+                    if (autoPaginate && state.itemsMap.size < state.targetCount && state.itemsMap.size < maxSessionItems && state.currentPage < maxPages) {
+                        const nextBtn = findNextPageButton(docRef);
+                        const hasNextHook = typeof options.onNextPage === 'function';
+                        if (nextBtn || hasNextHook) {
+                            const nextPageNum = state.currentPage + 1;
+                            const prevFp = getPageUrlFingerprint();
+                            state.status = 'paginating';
+                            state.notice = `Berpindah ke Halaman ${nextPageNum}...`;
+                            await saveActiveJob({
+                                active: true,
+                                marketplace,
+                                keyword,
+                                currentPage: nextPageNum,
+                                targetCount: state.targetCount,
+                                maxSessionItems,
+                                autoPaginate: true,
+                                items: Array.from(state.itemsMap.values()),
+                                updatedAt: Date.now()
+                            });
+                            emitProgress(options.onProgress);
+
+                            const pageDelay = typeof options.pageDelayMs === 'number'
+                                ? options.pageDelayMs
+                                : computePoliteDelay(1000, 1500);
+                            await sleep(pageDelay);
+                            if (state.runId !== myRunId || state.status === 'stopped') break;
+
+                            if (hasNextHook) {
+                                await options.onNextPage(nextPageNum);
+                            } else if (nextBtn && typeof nextBtn.click === 'function') {
+                                try { nextBtn.click(); } catch (_) { }
+                            }
+
+                            // Tunggu DOM SPA berubah (hingga 4.5 detik); jika full page reload, skrip baru akan resume dari si_active_srp_job_v1
+                            const waitLimitMs = typeof options.pageWaitMs === 'number' ? options.pageWaitMs : 4500;
+                            const waitStart = Date.now();
+                            let pageChanged = false;
+                            while (Date.now() - waitStart < waitLimitMs) {
+                                await sleep(250);
+                                if (state.runId !== myRunId || state.status === 'stopped') break;
+                                if (checkSrpBlocked(docRef, manifest)) {
+                                    state.status = 'blocked';
+                                    state.notice = 'Tantangan keamanan terdeteksi saat pindah halaman.';
+                                    await clearActiveJob();
+                                    return emitProgress(options.onProgress);
+                                }
+                                const curFp = getPageUrlFingerprint();
+                                if (curFp && curFp !== prevFp) {
+                                    pageChanged = true;
+                                    break;
+                                }
+                            }
+
+                            if (pageChanged && state.runId === myRunId && state.status !== 'stopped') {
+                                state.currentPage = nextPageNum;
+                                state.staleTicks = 0;
+                                state.status = 'collecting';
+                                state.notice = `Memindai Halaman ${state.currentPage}...`;
+                                if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && options.disableScroll !== true) {
+                                    try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch (_) { }
+                                }
+                                harvestNow();
+                                emitProgress(options.onProgress);
+                                continue;
+                            }
+                        }
+                    }
+
                     state.status = 'completed';
                     state.notice = state.itemsMap.size > 0
-                        ? `Berhenti di ${state.itemsMap.size} kandidat (akhir daftar terlihat atau halaman belum memuat item baru).`
+                        ? `Selesai di ${state.itemsMap.size} produk (Halaman ${state.currentPage}).`
                         : 'Tidak ada kandidat baru yang termuat di halaman ini.';
+                    await clearActiveJob();
                     return emitProgress(options.onProgress);
                 }
                 state.status = 'waiting';
@@ -532,6 +827,7 @@
         if (state.runId === myRunId && state.status !== 'stopped' && state.status !== 'blocked') {
             state.status = 'completed';
             state.notice = '';
+            await clearActiveJob();
             return emitProgress(options.onProgress);
         }
 
@@ -539,7 +835,7 @@
     }
 
     function pauseCollection() {
-        if (state.status === 'collecting' || state.status === 'waiting') {
+        if (state.status === 'collecting' || state.status === 'waiting' || state.status === 'paginating') {
             state.status = 'paused';
             state.notice = 'Koleksi dijeda oleh pengguna.';
             return emitProgress();
@@ -548,7 +844,7 @@
     }
 
     function resumeCollection() {
-        if (state.status === 'paused' || state.status === 'rate_limited_paused') {
+        if (state.status === 'paused' || state.status === 'paused_rate_limit' || state.status === 'rate_limited_paused') {
             state.status = 'collecting';
             state.notice = '';
             flushPauseResolvers();
@@ -561,6 +857,7 @@
         state.runId += 1;
         state.status = 'stopped';
         state.notice = 'Koleksi dihentikan.';
+        clearActiveJob();
         flushPauseResolvers();
         return emitProgress();
     }
@@ -569,40 +866,63 @@
         chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (!request || typeof request.action !== 'string') return false;
 
-            if (request.action === 'SRP_COLLECT_START') {
-                collectProgressive({
-                    reset: true,
-                    targetCount: request.targetCount || DEFAULT_BATCH_SIZE,
+            if (request.action === 'SRP_COLLECT_START' || request.action === 'SRP_START_COLLECT') {
+                // Non-blocking ACK: progres dikirim live via SRP_COLLECTION_PROGRESS agar tidak kena IPC timeout 4 detik
+                const jobOpts = {
+                    reset: request.reset !== false,
+                    targetCount: request.targetBatch || request.targetCount || DEFAULT_BATCH_SIZE,
+                    maxSessionItems: request.maxSessionItems || MAX_SESSION_ITEMS,
+                    autoPaginate: Boolean(request.autoPaginate),
+                    seedItems: Array.isArray(request.seedItems) ? request.seedItems : undefined,
+                    currentPage: request.currentPage,
                     url: request.url,
                     keyword: request.keyword,
                     marketplace: request.marketplace
-                }).then((res) => sendResponse({ ok: true, state: res }))
-                    .catch((err) => sendResponse({ ok: false, error: err.message }));
-                return true;
+                };
+                collectProgressive(jobOpts).catch((err) => {
+                    console.warn('[SrpCollector] collectProgressive error:', err);
+                });
+                sendResponse({ ok: true, started: true, state: buildProgressPayload() });
+                return false;
             }
 
-            if (request.action === 'SRP_COLLECT_MORE') {
-                collectProgressive({
+            if (request.action === 'SRP_COLLECT_MORE' || request.action === 'SRP_LOAD_MORE') {
+                const jobOpts = {
                     reset: false,
-                    additionalCount: request.additionalCount || DEFAULT_BATCH_SIZE,
+                    additionalCount: request.increment || request.additionalCount || DEFAULT_BATCH_SIZE,
+                    maxSessionItems: request.maxSessionItems || MAX_SESSION_ITEMS,
+                    autoPaginate: request.autoPaginate !== false,
                     url: request.url,
                     keyword: request.keyword,
                     marketplace: request.marketplace
-                }).then((res) => sendResponse({ ok: true, state: res }))
-                    .catch((err) => sendResponse({ ok: false, error: err.message }));
-                return true;
+                };
+                collectProgressive(jobOpts).catch((err) => {
+                    console.warn('[SrpCollector] loadMore error:', err);
+                });
+                sendResponse({ ok: true, started: true, state: buildProgressPayload() });
+                return false;
             }
 
-            if (request.action === 'SRP_COLLECT_RESTART') {
-                collectProgressive({
+            if (request.action === 'SRP_COLLECT_RESTART' || request.action === 'SRP_RESTART') {
+                clearActiveJob();
+                if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                    try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch (_) { }
+                }
+                const jobOpts = {
                     reset: true,
-                    targetCount: DEFAULT_BATCH_SIZE,
+                    targetCount: request.targetBatch || request.targetCount || DEFAULT_BATCH_SIZE,
+                    maxSessionItems: request.maxSessionItems || MAX_SESSION_ITEMS,
+                    autoPaginate: Boolean(request.autoPaginate),
+                    currentPage: 1,
                     url: request.url,
                     keyword: request.keyword,
                     marketplace: request.marketplace
-                }).then((res) => sendResponse({ ok: true, state: res }))
-                    .catch((err) => sendResponse({ ok: false, error: err.message }));
-                return true;
+                };
+                collectProgressive(jobOpts).catch((err) => {
+                    console.warn('[SrpCollector] restart error:', err);
+                });
+                sendResponse({ ok: true, started: true, state: buildProgressPayload() });
+                return false;
             }
 
             if (request.action === 'SRP_COLLECT_PAUSE') {
@@ -620,7 +940,7 @@
                 return false;
             }
 
-            if (request.action === 'SRP_COLLECT_GET_STATE') {
+            if (request.action === 'SRP_COLLECT_GET_STATE' || request.action === 'SRP_GET_CURRENT_DATA') {
                 sendResponse({ ok: true, state: buildProgressPayload() });
                 return false;
             }
@@ -629,14 +949,50 @@
         });
     }
 
+    // Auto-resume job auto-pagination apabila perpindahan halaman menyebabkan full page reload di browser
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof location !== 'undefined' && typeof chrome !== 'undefined' && chrome.storage?.local) {
+        setTimeout(async () => {
+            try {
+                const job = await loadActiveJob();
+                if (!job || !job.active || !job.autoPaginate) return;
+                if (Date.now() - (job.updatedAt || 0) > 180000) {
+                    await clearActiveJob();
+                    return;
+                }
+                const classifier = root.PdpUrlClassifier || window.PdpUrlClassifier;
+                const info = classifier?.classifyPageType ? classifier.classifyPageType(location.href) : null;
+                if (!info || info.pageType !== 'SRP') return;
+                const pageKw = extractNaturalKeyword(document, location.href, info.keyword || '').toLowerCase();
+                if (job.marketplace === info.marketplace && (!job.keyword || !pageKw || pageKw === String(job.keyword).toLowerCase())) {
+                    collectProgressive({
+                        reset: false,
+                        seedItems: job.items || [],
+                        targetCount: job.targetCount || 200,
+                        maxSessionItems: job.maxSessionItems || MAX_SESSION_ITEMS,
+                        autoPaginate: true,
+                        currentPage: job.currentPage || detectPageNumber(location.href, info.marketplace),
+                        url: location.href,
+                        keyword: job.keyword || pageKw,
+                        marketplace: info.marketplace
+                    });
+                }
+            } catch (_) { }
+        }, 900);
+    }
+
     const api = {
         DEFAULT_BATCH_SIZE,
+        MAX_SESSION_ITEMS,
+        ACTIVE_JOB_STORAGE_KEY,
         MIN_SCROLL_DELAY_MS,
         MAX_SCROLL_DELAY_MS,
         SCROLL_DELAY_MS,
         computePoliteDelay,
+        extractNaturalKeyword,
         canonicalizeUrl,
         parsePriceRupiah,
+        parseSrpPriceRange,
+        findNextPageButton,
         parseRatingValue,
         detectOfficialBadge,
         checkSrpBlocked,
