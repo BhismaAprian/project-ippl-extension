@@ -424,7 +424,7 @@ describe('v1.1.0 — Auto Multi-Star Review Harvester, 3 Pillars & MV3 Guard', (
             scrollDelayMs: 5,
             returnOnRateLimit: true
         });
-        assert.strictEqual(state.status, 'rate_limited_paused');
+        assert.strictEqual(state.status, 'paused_rate_limit');
     });
 
     it('Side Panel HTML & seluruh skrip UMD-Lite v1.1.0 patuh MV3 CSP, bebas kata promosi terlarang, dan termuat bersih di VM', () => {

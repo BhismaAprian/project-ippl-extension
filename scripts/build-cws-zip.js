@@ -25,7 +25,7 @@ const { execFileSync } = require('node:child_process');
 const ROOT_DIR = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(ROOT_DIR, 'extension');
 const STAGING_DIR = path.join(ROOT_DIR, 'dist-cws');
-const RELEASE_VERSION = '1.1.3';
+const RELEASE_VERSION = '1.2.0';
 const OUTPUT_ZIP = path.join(ROOT_DIR, `shopping-intelligence-v${RELEASE_VERSION}.zip`);
 const MAX_PACKAGE_BYTES = 5 * 1024 * 1024; // 5.0 MB (NFR-04)
 
