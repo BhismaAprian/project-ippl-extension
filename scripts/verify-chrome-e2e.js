@@ -115,6 +115,52 @@ document.querySelectorAll('.product-rating-overview__filter').forEach((btn) => {
 </body></html>`;
 }
 
+function buildMockTokopediaSrpHtml() {
+    const organic = [1, 2, 3].map((i) => `
+      <a data-theme="default" href="https://www.tokopedia.com/tokobotol/botol-minum-1l-seri-${i}" style="display:block;border:1px solid #ddd;padding:10px;margin:8px 0;">
+        <div data-testid="spnSRPProdName">Botol Minum Stainless 1L Seri ${i}</div>
+        <div data-testid="spnSRPProdPrice">Rp ${(85000 + i * 5000).toLocaleString('id-ID')}</div>
+        <div data-testid="spnSRPProdShopName">Toko Botol Resmi</div>
+        <div data-testid="spnSRPProdShopLoc">Kota Bandung</div>
+        <div>4.9 · 120 terjual · Official Store</div>
+      </a>`).join('');
+
+    return `<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><title>Mock SRP Tokopedia</title></head><body>
+<h1>Jual botol minum stainless</h1>
+<div data-testid="result-header-wrapper" style="padding:10px;border:1px solid #ddd;margin-bottom:12px;">
+  Urutkan: Paling Sesuai | Terbaru | Terlaris
+</div>
+<div data-testid="divSRPContentProducts">
+  ${organic}
+  <div data-testid="topadsCPMWrapper">
+    <a data-theme="default" href="https://ta.tokopedia.com/promo/v1/clicks?ad=1">
+      <div data-testid="spnSRPProdName">IKLAN SPONSOR TopAds Botol</div>
+      <div data-testid="spnSRPProdPrice">Rp 50.000</div>
+    </a>
+  </div>
+</div>
+</body></html>`;
+}
+
+function buildMockShopHtml() {
+    const cards = [1, 2, 3].map((i) => `
+      <div data-sqe="item" style="border:1px solid #ddd;padding:10px;margin:8px 0;">
+        <a href="https://shopee.co.id/RAM-Laptop-Unit-${i}-i.200.${3000 + i}" aria-label="Product card: RAM Laptop Unit ${i}">
+          RAM Laptop Unit ${i}
+        </a>
+        <div>Rp ${(240000 + i * 10000).toLocaleString('id-ID')}</div>
+        <div>4.9 | 210 terjual</div>
+      </div>`).join('');
+
+    return `<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"><title>Mock Toko Shopee</title></head><body>
+<div class="section-seller-overview-horizontal__portrait-name">Toko RAM Resmi Jakarta</div>
+<div>Shopee Mall · Kota Jakarta Barat</div>
+<div id="shopProducts">${cards}</div>
+</body></html>`;
+}
+
 async function startFixtureServer() {
     const server = http.createServer((req, res) => {
         if (req.url && req.url.startsWith('/mock-srp')) {
@@ -125,6 +171,16 @@ async function startFixtureServer() {
         if (req.url && req.url.startsWith('/mock-pdp')) {
             res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
             res.end(buildMockShopeePdpHtml());
+            return;
+        }
+        if (req.url && req.url.startsWith('/mock-tokopedia-srp')) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(buildMockTokopediaSrpHtml());
+            return;
+        }
+        if (req.url && req.url.startsWith('/mock-shop')) {
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            res.end(buildMockShopHtml());
             return;
         }
         res.writeHead(404);
@@ -632,6 +688,418 @@ async function main() {
         assert.deepStrictEqual(harvestResult.meta.harvestedBuckets, ['all', '1_star', '2_star']);
         assert.strictEqual(harvestResult.activeLabel, 'Semua', 'Filter DOM harus kembali ke Semua (NFR-09)');
         console.log('[E2E] ✅ Auto Multi-Star Review Harvester (Shopee) terverifikasi:', harvestResult.reviews.length, 'ulasan, aktif kembali:', harvestResult.activeLabel);
+
+        // 5. Uji In-Page PDP Action Bar (#si-pdp-seller-bar) pada mock PDP Shopee (v1.4.0)
+        const pdpBarErrors = [];
+        pdpPage.on('pageerror', (err) => pdpBarErrors.push(err.message));
+        await pdpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/pdp-url-classifier.js') });
+        await pdpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/seller-project-store.js') });
+        await pdpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/pdp-action-bar.js') });
+        const pdpBarCheck = await pdpPage.evaluate(async () => {
+            window.PdpActionBar.mountPdpActionBar({
+                url: 'https://shopee.co.id/RAM-Laptop-DDR4-i.100.9001',
+                pageInfo: { pageType: 'PDP', marketplace: 'shopee' }
+            });
+            const host = document.getElementById('si-pdp-seller-bar');
+            const sr = host?.shadowRoot;
+            const hasAdd = Boolean(sr?.querySelector('[data-action="open-add-project"]'));
+            const hasAudit = Boolean(sr?.querySelector('[data-action="audit-deal"]'));
+            const hasCompare = Boolean(sr?.querySelector('[data-action="compare-4mp"]'));
+            sr?.querySelector('[data-action="hide-bar"]')?.click();
+            return {
+                mounted: Boolean(host && sr),
+                hasAdd,
+                hasAudit,
+                hasCompare,
+                hiddenAfterClick: host?.style?.display === 'none'
+            };
+        });
+        assert.strictEqual(pdpBarCheck.mounted && pdpBarCheck.hasAdd && pdpBarCheck.hasAudit && pdpBarCheck.hasCompare, true, 'PDP Action Bar harus menampilkan 3 tombol aksi utama di Shadow DOM');
+        assert.strictEqual(pdpBarCheck.hiddenAfterClick, true, 'Tombol Sembunyikan wajib menyembunyikan #si-pdp-seller-bar');
+        assert.strictEqual(pdpBarErrors.length, 0);
+        console.log('[E2E] ✅ In-Page PDP Action Bar (#si-pdp-seller-bar) terverifikasi dengan 3 tombol + Sembunyikan.');
+
+        // 6. Uji Tokopedia PCRV4 SRP In-Page Overlay (#si-srp-market-host) & ad rejection (v1.4.0)
+        const tkpPage = await context.newPage();
+        const tkpErrors = [];
+        tkpPage.on('pageerror', (err) => tkpErrors.push(err.message));
+        await tkpPage.goto(`${baseUrl}/mock-tokopedia-srp`, { waitUntil: 'domcontentloaded' });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/pdp-url-classifier.js') });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/keyword-research-store.js') });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/seller-project-store.js') });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'manifest/marketplace-manifest/tokopedia.js') });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/srp-collector.js') });
+        await tkpPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/srp-inpage-overlay.js') });
+        const tkpCheck = await tkpPage.evaluate(async () => {
+            await window.SrpInpageOverlay.mountInPageOverlay({
+                url: 'https://www.tokopedia.com/search?st=product&q=botol%20minum',
+                pageInfo: { pageType: 'SRP', marketplace: 'tokopedia', keyword: 'botol minum' }
+            });
+            const host = document.getElementById('si-srp-market-host');
+            const sr = host?.shadowRoot;
+            const prevTestId = host?.previousElementSibling?.getAttribute('data-testid');
+            const cards = Array.from(sr?.querySelectorAll('.si-prod-card') || []);
+            const hasSponsoredText = cards.some((el) => (el.textContent || '').includes('IKLAN SPONSOR'));
+            const hasAddProjectBtn = Boolean(sr?.querySelector('[data-action="open-save-project"]'));
+            return {
+                mounted: Boolean(host && sr),
+                prevTestId,
+                cardCount: cards.length,
+                hasSponsoredText,
+                hasAddProjectBtn
+            };
+        });
+        assert.strictEqual(tkpCheck.mounted, true, 'Tokopedia SRP Market Overlay harus terpasang');
+        assert.strictEqual(tkpCheck.prevTestId, 'result-header-wrapper', 'Host Tokopedia wajib menempel tepat di bawah [data-testid="result-header-wrapper"]');
+        assert.strictEqual(tkpCheck.cardCount, 3, `Harus mengekstrak tepat 3 produk organik Tokopedia, aktual: ${tkpCheck.cardCount}`);
+        assert.strictEqual(tkpCheck.hasSponsoredText, false, 'Iklan ta.tokopedia.com wajib ditolak');
+        assert.strictEqual(tkpCheck.hasAddProjectBtn, true, 'Kartu produk SRP harus menyediakan tombol + Riset Produk');
+        assert.strictEqual(tkpErrors.length, 0);
+        console.log('[E2E] ✅ Tokopedia PCRV4 SRP Overlay (#si-srp-market-host) terverifikasi: 3 organik, iklan ditolak, + Riset Produk OK.');
+
+        // 7. Uji In-Page Shop Research Bar (#si-shop-research-bar) pada mock halaman toko (v1.4.0)
+        const shopPage = await context.newPage();
+        const shopErrors = [];
+        shopPage.on('pageerror', (err) => shopErrors.push(err.message));
+        await shopPage.goto(`${baseUrl}/mock-shop`, { waitUntil: 'domcontentloaded' });
+        await shopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/pdp-url-classifier.js') });
+        await shopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/shop-research-store.js') });
+        await shopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/shop-research-bar.js') });
+        const shopCheck = await shopPage.evaluate(() => {
+            window.ShopResearchBar.mountShopResearchBar({
+                url: 'https://shopee.co.id/toko-ram-resmi',
+                pageInfo: { pageType: 'SHOP', marketplace: 'shopee', shopSlug: 'toko-ram-resmi' }
+            });
+            const host = document.getElementById('si-shop-research-bar');
+            const sr = host?.shadowRoot;
+            const analyzeBtnText = sr?.querySelector('[data-action="analyze-shop"]')?.textContent?.trim() || '';
+            const extracted = window.ShopResearchBar.extractShopProducts(document, 'shopee', 'https://shopee.co.id/toko-ram-resmi');
+            return {
+                mounted: Boolean(host && sr),
+                analyzeBtnText,
+                extractedCount: extracted.length
+            };
+        });
+        assert.strictEqual(shopCheck.mounted, true, 'Shop Research Bar (#si-shop-research-bar) wajib terpasang');
+        assert.ok(shopCheck.analyzeBtnText.includes('Analisa Toko Ini'), `Tombol Analisa Toko harus tampil, aktual: ${shopCheck.analyzeBtnText}`);
+        assert.strictEqual(shopCheck.extractedCount, 3, `Harus mengekstrak 3 produk toko, aktual: ${shopCheck.extractedCount}`);
+        assert.strictEqual(shopErrors.length, 0);
+        console.log('[E2E] ✅ In-Page Shop Research Bar (#si-shop-research-bar) terverifikasi: 3 produk toko terdeteksi.');
+
+        // 8. Uji Offline Snapshot Lazada (pencarian-Lazada.html: 40/40 kartu, 29.8K -> 29800, 0 data:image/, Shadow DOM + Delta Strip)
+        const lzdPage = await context.newPage();
+        const lzdErrors = [];
+        await lzdPage.route('**/*', (route) => {
+            const u = route.request().url();
+            if (u.startsWith('file://') && !u.includes('_files/')) return route.continue();
+            return route.abort();
+        });
+        await lzdPage.addInitScript(() => {
+            const mem = {};
+            window.chrome = window.chrome || {};
+            window.chrome.storage = window.chrome.storage || {
+                local: {
+                    get: async (keys) => {
+                        const out = {};
+                        (Array.isArray(keys) ? keys : [keys]).forEach((k) => { if (k in mem) out[k] = mem[k]; });
+                        return out;
+                    },
+                    set: async (obj) => { Object.assign(mem, obj); },
+                    remove: async (keys) => { (Array.isArray(keys) ? keys : [keys]).forEach((k) => { delete mem[k]; }); }
+                }
+            };
+            window.chrome.runtime = window.chrome.runtime || { sendMessage: (_m, cb) => { if (typeof cb === 'function') cb({ ok: true }); } };
+        });
+        await lzdPage.goto('file://' + path.join(ROOT_DIR, 'pencarian-Lazada.html'), { waitUntil: 'domcontentloaded' });
+        lzdPage.on('pageerror', (err) => lzdErrors.push(err.message));
+        for (const relScript of [
+            'shared/pdp-url-classifier.js',
+            'shared/keyword-research-store.js',
+            'shared/seller-project-store.js',
+            'manifest/marketplace-manifest/lazada.js',
+            'content/native-search-parser.js',
+            'content/srp-collector.js',
+            'content/srp-inpage-overlay.js'
+        ]) {
+            await lzdPage.addScriptTag({ path: path.join(EXTENSION_DIR, relScript) });
+        }
+        const lzdCheck = await lzdPage.evaluate(async () => {
+            const simUrl = 'https://www.lazada.co.id/tag/hijab-oval/?q=hijab%20oval';
+            const cards = window.SrpCollector.extractSrpCards(document, null, simUrl, 'lazada');
+            const nextBtn = window.SrpCollector.findNextPageButton(document);
+            const badImages = cards.filter((c) => String(c.imageUrl || '').toLowerCase().startsWith('data:image'));
+            const has29800 = cards.some((c) => c.sold === 29800);
+
+            // Seed >= 2 snapshots to verify #siDeltaStrip renders in #si-srp-market-host
+            await window.KeywordResearchStore.recordKeywordSnapshot(
+                { keyword: 'hijab oval', marketplace: 'lazada', items: cards },
+                { capturedAt: '2026-12-01T10:00:00.000Z' }
+            );
+            await window.KeywordResearchStore.recordKeywordSnapshot(
+                { keyword: 'hijab oval', marketplace: 'lazada', items: cards },
+                { forceSnapshot: true, capturedAt: '2026-12-08T10:00:00.000Z' }
+            );
+            await window.SrpInpageOverlay.mountInPageOverlay({
+                url: simUrl,
+                pageInfo: { pageType: 'SRP', marketplace: 'lazada', keyword: 'hijab oval' },
+                initialItems: cards
+            });
+            const host = document.getElementById('si-srp-market-host');
+            const sr = host?.shadowRoot;
+            return {
+                cardCount: cards.length,
+                hasNextBtn: Boolean(nextBtn),
+                badImagesCount: badImages.length,
+                has29800,
+                mounted: Boolean(host && sr),
+                deltaStripText: sr?.getElementById('siDeltaStrip')?.textContent?.trim() || ''
+            };
+        });
+        assert.strictEqual(lzdCheck.cardCount, 40, `Offline Lazada harus mengekstrak 40 kartu, aktual: ${lzdCheck.cardCount}`);
+        assert.strictEqual(lzdCheck.has29800, true, 'Lazada "29.8K sold" harus menjadi 29800');
+        assert.strictEqual(lzdCheck.badImagesCount, 0, 'Lazada tidak boleh loloskan data:image/');
+        assert.strictEqual(lzdCheck.hasNextBtn, true, 'Lazada ant-pagination-next harus terdeteksi');
+        assert.strictEqual(lzdCheck.mounted, true, 'Lazada #si-srp-market-host harus terpasang');
+        assert.ok(lzdCheck.deltaStripText.includes('Delta vs Snapshot Lalu'), 'Strip delta 1-baris harus tampil saat >= 2 snapshot');
+        assert.strictEqual(lzdErrors.length, 0);
+        await lzdPage.close();
+        console.log('[E2E] ✅ Snapshot Offline Lazada (pencarian-Lazada.html): 40/40 kartu, 29.8K->29800, 0 data:image/, Delta Strip OK.');
+
+        // 9. Uji Offline Snapshot Blibli (pencarian-blibli.html: 36/36 kartu organik, 0 b-ads/carousel) + Parity PDP & Shop Lazada/Blibli
+        const bliPage = await context.newPage();
+        const bliErrors = [];
+        await bliPage.route('**/*', (route) => {
+            const u = route.request().url();
+            if (u.startsWith('file://') && !u.includes('_files/')) return route.continue();
+            return route.abort();
+        });
+        await bliPage.goto('file://' + path.join(ROOT_DIR, 'pencarian-blibli.html'), { waitUntil: 'domcontentloaded' });
+        bliPage.on('pageerror', (err) => bliErrors.push(err.message));
+        for (const relScript of [
+            'shared/pdp-url-classifier.js',
+            'shared/keyword-research-store.js',
+            'shared/seller-project-store.js',
+            'manifest/marketplace-manifest/blibli.js',
+            'content/native-search-parser.js',
+            'content/srp-collector.js',
+            'content/srp-inpage-overlay.js'
+        ]) {
+            await bliPage.addScriptTag({ path: path.join(EXTENSION_DIR, relScript) });
+        }
+        const bliCheck = await bliPage.evaluate(async () => {
+            const simUrl = 'https://www.blibli.com/cari/kasur%20dingin';
+            const cards = window.SrpCollector.extractSrpCards(document, null, simUrl, 'blibli');
+            const nextBtn = window.SrpCollector.findNextPageButton(document);
+            const badImages = cards.filter((c) => String(c.imageUrl || '').toLowerCase().startsWith('data:image'));
+            const anchor = window.SrpInpageOverlay.findSortBarAnchor(document);
+            await window.SrpInpageOverlay.mountInPageOverlay({
+                url: simUrl,
+                pageInfo: { pageType: 'SRP', marketplace: 'blibli', keyword: 'kasur dingin' },
+                initialItems: cards
+            });
+            const host = document.getElementById('si-srp-market-host');
+            return {
+                cardCount: cards.length,
+                hasNextBtn: Boolean(nextBtn),
+                badImagesCount: badImages.length,
+                anchorSelector: anchor?.selector || '',
+                mounted: Boolean(host && host.shadowRoot)
+            };
+        });
+        assert.strictEqual(bliCheck.cardCount, 36, `Offline Blibli harus mengekstrak tepat 36 kartu organik, aktual: ${bliCheck.cardCount}`);
+        assert.strictEqual(bliCheck.badImagesCount, 0, 'Blibli tidak boleh loloskan data:image/');
+        assert.strictEqual(bliCheck.hasNextBtn, true, 'Blibli .blu-pagination next harus terdeteksi');
+        assert.strictEqual(bliCheck.anchorSelector, '.search-page__right-section.header-wrapper');
+        assert.strictEqual(bliCheck.mounted, true, 'Blibli #si-srp-market-host harus terpasang');
+        assert.strictEqual(bliErrors.length, 0);
+        await bliPage.close();
+        console.log('[E2E] ✅ Snapshot Offline Blibli (pencarian-blibli.html): 36/36 organik (0 b-ads, 0 carousel), 0 data:image/, Shadow DOM OK.');
+
+        // Paritas #si-pdp-seller-bar & #si-shop-research-bar pada konteks Lazada & Blibli
+        const parityPage = await context.newPage();
+        await parityPage.setContent('<html><body><div id="module_product_title_1"><h1>Hijab Lazada</h1></div><div class="product-info__product-name"><h1>Kasur Blibli</h1></div></body></html>');
+        await parityPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/pdp-url-classifier.js') });
+        await parityPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/seller-project-store.js') });
+        await parityPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/shop-research-store.js') });
+        await parityPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/pdp-action-bar.js') });
+        await parityPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/shop-research-bar.js') });
+        const parityCheck = await parityPage.evaluate(() => {
+            const lzdPdp = window.PdpActionBar.mountPdpActionBar({
+                url: 'https://www.lazada.co.id/products/hijab-i8260-s123.html',
+                pageInfo: { pageType: 'PDP', marketplace: 'lazada' }
+            });
+            document.getElementById('si-pdp-seller-bar')?.remove();
+            const bliPdp = window.PdpActionBar.mountPdpActionBar({
+                url: 'https://www.blibli.com/p/kasur-dingin/ps--QUD-70035-00004',
+                pageInfo: { pageType: 'PDP', marketplace: 'blibli' }
+            });
+            const lzdShop = window.ShopResearchBar.mountShopResearchBar({
+                url: 'https://www.lazada.co.id/shop/hijab-official',
+                pageInfo: { pageType: 'SHOP', marketplace: 'lazada', shopSlug: 'hijab-official' }
+            });
+            document.getElementById('si-shop-research-bar')?.remove();
+            const bliShop = window.ShopResearchBar.mountShopResearchBar({
+                url: 'https://www.blibli.com/merchant/quantum-sleep/QUD-70035',
+                pageInfo: { pageType: 'SHOP', marketplace: 'blibli', shopSlug: 'quantum-sleep' }
+            });
+            return { lzdPdp, bliPdp, lzdShop, bliShop };
+        });
+        assert.deepStrictEqual(parityCheck, { lzdPdp: true, bliPdp: true, lzdShop: true, bliShop: true });
+        await parityPage.close();
+        console.log('[E2E] ✅ Paritas PDP Action Bar & Shop Research Bar Lazada + Blibli terverifikasi.');
+
+        // 10. Uji Offline Snapshot Toko Shopee (Contoh-Toko-Shopee.html: Caoshop_, produk 140, 30 kartu katalog + isolasi highlight)
+        const shopeeShopPage = await context.newPage();
+        const shopeeShopErrors = [];
+        await shopeeShopPage.route('**/*', (route) => {
+            const u = route.request().url();
+            if (u.startsWith('file://') && !u.includes('_files/')) return route.continue();
+            return route.abort();
+        });
+        await shopeeShopPage.goto('file://' + path.join(ROOT_DIR, 'Contoh-Toko-Shopee.html'), { waitUntil: 'domcontentloaded' });
+        shopeeShopPage.on('pageerror', (err) => shopeeShopErrors.push(err.message));
+        for (const relScript of [
+            'shared/pdp-url-classifier.js',
+            'shared/shop-research-store.js',
+            'content/shop-research-bar.js'
+        ]) {
+            await shopeeShopPage.addScriptTag({ path: path.join(EXTENSION_DIR, relScript) });
+        }
+        const shopeeShopCheck = await shopeeShopPage.evaluate(() => {
+            const simUrl = 'https://shopee.co.id/caoshop_?page=0&sortBy=pop';
+            const info = window.PdpUrlClassifier.classifyPageType(simUrl);
+            const meta = window.ShopResearchBar.detectShopMeta(document, simUrl, info);
+            const products = window.ShopResearchBar.extractShopProducts(document, 'shopee', simUrl);
+            const nextBtn = window.ShopResearchBar.findShopNextPageButton(document, 'shopee');
+            const mounted = window.ShopResearchBar.mountShopResearchBar({ url: simUrl, pageInfo: info });
+            const host = document.getElementById('si-shop-research-bar');
+            return {
+                pageType: info.pageType,
+                shopSlug: info.shopSlug,
+                shopName: meta.shopName,
+                reportedTotalProducts: meta.reportedTotalProducts,
+                productCount: products.length,
+                hasNextBtn: Boolean(nextBtn),
+                mounted: Boolean(mounted && host && host.shadowRoot)
+            };
+        });
+        assert.strictEqual(shopeeShopCheck.pageType, 'SHOP');
+        assert.ok(shopeeShopCheck.shopName.includes('Caoshop_'), `Shopee shopName harus Caoshop_, aktual: ${shopeeShopCheck.shopName}`);
+        assert.strictEqual(shopeeShopCheck.reportedTotalProducts, 140, `Shopee reportedTotalProducts harus 140, aktual: ${shopeeShopCheck.reportedTotalProducts}`);
+        assert.strictEqual(shopeeShopCheck.productCount, 30, `Shopee catalog harus mengekstrak 30 kartu (isolasi 44 highlight), aktual: ${shopeeShopCheck.productCount}`);
+        assert.strictEqual(shopeeShopCheck.hasNextBtn, true, 'Shopee Next Page <button> di toko harus terdeteksi');
+        assert.strictEqual(shopeeShopCheck.mounted, true, '#si-shop-research-bar harus terpasang di toko Shopee');
+        assert.strictEqual(shopeeShopErrors.length, 0);
+        await shopeeShopPage.close();
+        console.log('[E2E] ✅ Snapshot Offline Toko Shopee (Contoh-Toko-Shopee.html): Caoshop_, 140 reported, 30/30 katalog, 0 highlight bocor.');
+
+        // 11. Uji Offline Snapshot Toko Tokopedia (contoh-toko-tokopedia.html: YYTHome, Kab. Tangerang, /yythome/product -> SHOP, 10 PCRV4)
+        const tkpShopPage = await context.newPage();
+        const tkpShopErrors = [];
+        await tkpShopPage.route('**/*', (route) => {
+            const u = route.request().url();
+            if (u.startsWith('file://') && !u.includes('_files/')) return route.continue();
+            return route.abort();
+        });
+        await tkpShopPage.goto('file://' + path.join(ROOT_DIR, 'contoh-toko-tokopedia.html'), { waitUntil: 'domcontentloaded' });
+        tkpShopPage.on('pageerror', (err) => tkpShopErrors.push(err.message));
+        for (const relScript of [
+            'shared/pdp-url-classifier.js',
+            'shared/shop-research-store.js',
+            'content/shop-research-bar.js'
+        ]) {
+            await tkpShopPage.addScriptTag({ path: path.join(EXTENSION_DIR, relScript) });
+        }
+        const tkpShopCheck = await tkpShopPage.evaluate(() => {
+            const simUrl = 'https://www.tokopedia.com/yythome/product';
+            const info = window.PdpUrlClassifier.classifyPageType(simUrl);
+            const meta = window.ShopResearchBar.detectShopMeta(document, simUrl, info);
+            const products = window.ShopResearchBar.extractShopProducts(document, 'tokopedia', simUrl);
+            const mounted = window.ShopResearchBar.mountShopResearchBar({ url: simUrl, pageInfo: info });
+            const host = document.getElementById('si-shop-research-bar');
+            return {
+                pageType: info.pageType,
+                shopSlug: info.shopSlug,
+                shopName: meta.shopName,
+                location: meta.location || '',
+                productCount: products.length,
+                mounted: Boolean(mounted && host && host.shadowRoot)
+            };
+        });
+        assert.strictEqual(tkpShopCheck.pageType, 'SHOP');
+        assert.strictEqual(tkpShopCheck.shopSlug, 'yythome');
+        assert.ok(tkpShopCheck.shopName.includes('YYTHome'), `Tokopedia shopName harus YYTHome, aktual: ${tkpShopCheck.shopName}`);
+        assert.ok(tkpShopCheck.location.includes('Tangerang'), `Tokopedia location harus Kab. Tangerang, aktual: ${tkpShopCheck.location}`);
+        assert.strictEqual(tkpShopCheck.productCount, 10, `Tokopedia toko harus mengekstrak 10 kartu PCRV4, aktual: ${tkpShopCheck.productCount}`);
+        assert.strictEqual(tkpShopCheck.mounted, true, '#si-shop-research-bar harus terpasang di toko Tokopedia');
+        assert.strictEqual(tkpShopErrors.length, 0);
+        await tkpShopPage.close();
+        console.log('[E2E] ✅ Snapshot Offline Toko Tokopedia (contoh-toko-tokopedia.html): /yythome/product -> SHOP, YYTHome, 10/10 kartu.');
+
+        // 12. Uji Sintetis Isolasi OOS Shopee (.shop-sold-out-items-view), Checkbox Filter OOS, Health Badge & Tombol Stop
+        const synthShopPage = await context.newPage();
+        await synthShopPage.setContent(`
+            <html><body>
+                <div class="shop-page-menu"><span>Semua Produk</span></div>
+                <div class="section-seller-overview__item">produk: 3</div>
+                <div class="shop-search-result-view">
+                    <div class="shop-search-result-view__item"><a href="https://shopee.co.id/Produk-Aktif-Satu-i.11.101"><div>Produk Aktif Satu</div><div>Rp50.000</div><div>100 terjual</div></a></div>
+                    <div class="shop-search-result-view__item"><a href="https://shopee.co.id/Produk-Aktif-Dua-i.11.102"><div>Produk Aktif Dua</div><div>Rp60.000</div><div>80 terjual</div></a></div>
+                </div>
+                <div class="shop-collection-view">
+                    <div class="shop-collection-view__item"><a href="https://shopee.co.id/Highlight-Bukan-OOS-i.11.999"><div>Highlight Carousel Luar</div><div>Rp75.000</div><div>40 terjual</div></a></div>
+                </div>
+                <div class="shop-sold-out-items-view shop-collection-view">
+                    <div class="shop-collection-view__item"><a href="https://shopee.co.id/Produk-OOS-Laris-i.11.303"><div>Produk Habis Laris</div><div>Rp45.000</div><div>500 terjual</div><span>Habis</span></a></div>
+                </div>
+            </body></html>
+        `);
+        await synthShopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/pdp-url-classifier.js') });
+        await synthShopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'shared/shop-research-store.js') });
+        await synthShopPage.addScriptTag({ path: path.join(EXTENSION_DIR, 'content/shop-research-bar.js') });
+        const synthCheck = await synthShopPage.evaluate(async () => {
+            const mem = {};
+            window.chrome = {
+                storage: {
+                    local: {
+                        async get(k) { const keys = Array.isArray(k) ? k : [k]; const o = {}; keys.forEach((x) => { if (x in mem) o[x] = mem[x]; }); return o; },
+                        async set(v) { Object.assign(mem, v); },
+                        async remove(k) { (Array.isArray(k) ? k : [k]).forEach((x) => delete mem[x]); }
+                    }
+                },
+                runtime: { sendMessage(_m, cb) { if (cb) cb({ ok: true }); } }
+            };
+            const simUrl = 'https://shopee.co.id/toko_sintetis?page=0';
+            const info = window.PdpUrlClassifier.classifyPageType(simUrl);
+            const extracted = window.ShopResearchBar.extractShopProducts(document, 'shopee', simUrl);
+            window.ShopResearchBar.mountShopResearchBar({ url: simUrl, pageInfo: info });
+            await window.ShopResearchBar.runShopAnalysis({ url: simUrl, pageInfo: info, skipTabSwitch: true });
+            const sr = document.getElementById('si-shop-research-bar').shadowRoot;
+            const oosCheckbox = sr.querySelector('[data-role="toggle-include-oos"]');
+            const healthText = sr.getElementById('siShopHealthBadge')?.textContent || '';
+            await window.ShopResearchBar.saveShopJob({ active: true, marketplace: 'shopee', shopSlug: 'toko_sintetis', items: extracted, updatedAt: Date.now() });
+            const jobBeforeStop = Boolean(mem.si_active_shop_job_v1);
+            await window.ShopResearchBar.stopShopAnalysis();
+            const jobAfterStop = Boolean(mem.si_active_shop_job_v1);
+            return {
+                extractedCount: extracted.length,
+                hasHighlightLeak: extracted.some((x) => x.url.includes('Highlight-Bukan-OOS')),
+                oosItemCount: extracted.filter((x) => x.isOutOfStock).length,
+                hasOosCheckbox: Boolean(oosCheckbox),
+                healthText,
+                jobBeforeStop,
+                jobAfterStop
+            };
+        });
+        assert.strictEqual(synthCheck.extractedCount, 3, 'Harus mengekstrak 2 aktif + 1 OOS (3 total)');
+        assert.strictEqual(synthCheck.hasHighlightLeak, false, 'Highlight .shop-collection-view__item luar OOS tidak boleh bocor');
+        assert.strictEqual(synthCheck.oosItemCount, 1, 'Item dalam .shop-sold-out-items-view harus bertanda isOutOfStock: true');
+        assert.strictEqual(synthCheck.hasOosCheckbox, true, 'Checkbox Sertakan produk habis harus tampil saat ada OOS');
+        assert.ok(synthCheck.healthText.includes('Health Score:'), `Health Badge harus muncul, aktual: ${synthCheck.healthText}`);
+        assert.strictEqual(synthCheck.jobBeforeStop, true);
+        assert.strictEqual(synthCheck.jobAfterStop, false, 'stopShopAnalysis() harus segera hapus si_active_shop_job_v1');
+        await synthShopPage.close();
+        console.log('[E2E] ✅ Isolasi OOS Shopee (.shop-sold-out-items-view), Filter OOS, Health Badge, dan Stop Job clearing OK.');
 
         console.log('\n=== PLAYWRIGHT BROWSER E2E VERIFICATION: ALL PASSED ===');
     } finally {
