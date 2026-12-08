@@ -666,84 +666,6 @@
         };
     }
 
-    async function syncWatchlistItem(payload = {}, deps = {}) {
-        const product = payload.product || {};
-        const cleanUrl = canonicalizeUrlSimple(product.url || '');
-        if (!cleanUrl) return { ok: false, error: 'URL produk tidak valid.' };
-        const session = await ensureValidSession(deps);
-        if (!session) return { ok: false, needsAuth: true };
-
-        const marketplace = String(product.source || product.marketplace || 'shopee').toLowerCase();
-        const canonicalKey = product.itemId ? `${marketplace}:${product.itemId}` : `${marketplace}:${cleanUrl}`;
-        const priceNum = Math.max(0, Math.round(Number(product.price) || 0));
-        const targetPrice = Math.max(100, Math.round(Number(payload.targetPrice) || priceNum * 0.9 || 1000));
-
-        const prodRes = await restRequest(
-            'POST',
-            'products?on_conflict=canonical_key',
-            {
-                body: [{
-                    canonical_key: canonicalKey,
-                    marketplace,
-                    external_item_id: product.itemId ? String(product.itemId) : null,
-                    url: cleanUrl,
-                    title: String(product.title || 'Produk Marketplace').slice(0, 240),
-                    image_url: product.imageUrl || null,
-                    last_scraped_at: new Date().toISOString()
-                }],
-                prefer: 'resolution=merge-duplicates,return=representation',
-                session
-            },
-            deps
-        );
-        const savedProduct = Array.isArray(prodRes.data) ? prodRes.data[0] : prodRes.data;
-        if (!prodRes.ok || !savedProduct?.id) {
-            if (prodRes.status !== 401 && deps.queueOnFail !== false) {
-                await enqueueSyncOp({ opType: 'watchlist', opKey: `wl:${canonicalKey}`, payload }, deps);
-            }
-            return { ok: false, error: prodRes.error || 'PRODUCT_UPSERT_FAILED' };
-        }
-
-        await restRequest(
-            'POST',
-            'price_history',
-            {
-                body: [{
-                    product_id: savedProduct.id,
-                    price: priceNum,
-                    original_price: Number(product.originalPrice) > 0 ? Math.round(Number(product.originalPrice)) : null
-                }],
-                session
-            },
-            deps
-        );
-
-        const wlRes = await restRequest(
-            'POST',
-            'watchlists?on_conflict=user_id,product_id',
-            {
-                body: [{
-                    user_id: session.userId,
-                    product_id: savedProduct.id,
-                    target_price: targetPrice,
-                    alert_enabled: true
-                }],
-                prefer: 'resolution=merge-duplicates,return=representation',
-                session
-            },
-            deps
-        );
-        if (!wlRes.ok && wlRes.status !== 401 && deps.queueOnFail !== false) {
-            await enqueueSyncOp({ opType: 'watchlist', opKey: `wl:${canonicalKey}`, payload }, deps);
-        }
-        return {
-            ok: wlRes.ok,
-            product: savedProduct,
-            watchlist: Array.isArray(wlRes.data) ? wlRes.data[0] : wlRes.data,
-            error: wlRes.error
-        };
-    }
-
     async function flushSyncQueue(deps = {}) {
         const storage = resolveStorage(deps);
         if (!storage) return { ok: false, processed: 0, remaining: 0 };
@@ -771,8 +693,6 @@
                 res = await upsertHistorySnapshot(item.payload?.kind, item.payload?.entityKey, item.payload?.snapshot, innerDeps);
             } else if (item.opType === 'pdp_audit') {
                 res = await upsertPdpAudit(item.payload, innerDeps);
-            } else if (item.opType === 'watchlist') {
-                res = await syncWatchlistItem(item.payload, innerDeps);
             }
             if (res.ok || res.skipped) {
                 processed += 1;
@@ -942,7 +862,6 @@
         pullHistorySnapshots,
         upsertPdpAudit,
         pullLatestPdpAudit,
-        syncWatchlistItem,
         syncAllExtensionData
     };
 

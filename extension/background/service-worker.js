@@ -612,10 +612,7 @@ function getSupabaseCloudClient() {
 const BACKEND_SYNC_BASE = 'http://localhost:3001/api';
 const WEB_DASHBOARD_BASE = 'http://localhost:3001';
 const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
-const LOCAL_WATCHLIST_ALARM_NAME = 'si-local-watchlist-check';
 const CLOUD_SYNC_ALARM_NAME = 'si-cloud-sync-retry';
-const LOCAL_WATCHLIST_STORAGE_KEY = 'si_local_watchlist_v1';
-const LOCAL_HISTORY_STORAGE_KEY = 'si_price_history_v1';
 const KEYWORD_RESEARCH_STORAGE_KEY = 'si_keyword_research_v1';
 const SELLER_RESEARCH_STORAGE_KEY = 'si_seller_keyword_research_v1';
 const KEYWORD_HISTORY_STORAGE_KEY = 'si_keyword_history_v1';
@@ -627,7 +624,6 @@ const PENDING_PDP_ACTION_STORAGE_KEY = 'si_pending_pdp_action_v1';
 const HISTORY_MAX_SNAPSHOTS_PER_KEY = 20;
 const HISTORY_MAX_TOP_ITEMS = 30;
 const HISTORY_DEDUP_WINDOW_MS = 5 * 60 * 1000;
-const WATCHLIST_ALERT_COOLDOWN_MS = 12 * 60 * 60 * 1000;
 const DEV_LOCAL_BYPASS_TOKEN = 'dev-local-bypass-token';
 
 /**
@@ -918,125 +914,6 @@ function extractPassivePriceFromHtml(html) {
     return null;
 }
 
-function ensureLocalWatchlistAlarm() {
-    if (typeof chrome !== 'undefined' && chrome.alarms && typeof chrome.alarms.create === 'function') {
-        try {
-            chrome.alarms.create(LOCAL_WATCHLIST_ALARM_NAME, { periodInMinutes: 60 });
-        } catch (_) { }
-    }
-}
-
-/**
- * T5.4: Pemeriksaan harga Watchlist lokal secara sopan (maks 3 item/siklus, passive HTTPS, ADR-08)
- * dan memicu chrome.notifications saat latestPrice <= targetPrice.
- */
-async function checkLocalWatchlistPrices(deps = {}) {
-    const chromeObj = typeof chrome !== 'undefined' ? chrome : null;
-    const storage = deps.storage || chromeObj?.storage?.local;
-    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
-    const notificationsApi = deps.notifications || chromeObj?.notifications;
-    const nowMs = typeof deps.nowMs === 'number' ? deps.nowMs : Date.now();
-    const maxPerCycle = typeof deps.maxPerCycle === 'number' ? deps.maxPerCycle : 3;
-
-    if (!storage || !fetchFn) {
-        return { checked: 0, alertsTriggered: 0, blocked: false, updatedItems: [] };
-    }
-
-    const stored = await storage.get([LOCAL_WATCHLIST_STORAGE_KEY, LOCAL_HISTORY_STORAGE_KEY]);
-    const list = Array.isArray(stored?.[LOCAL_WATCHLIST_STORAGE_KEY]) ? [...stored[LOCAL_WATCHLIST_STORAGE_KEY]] : [];
-    const historyMap = (stored?.[LOCAL_HISTORY_STORAGE_KEY] && typeof stored[LOCAL_HISTORY_STORAGE_KEY] === 'object')
-        ? { ...stored[LOCAL_HISTORY_STORAGE_KEY] }
-        : {};
-
-    const activeIndices = [];
-    for (let i = 0; i < list.length; i++) {
-        if (list[i] && list[i].alertEnabled !== false && /^https:\/\//i.test(String(list[i].url || ''))) {
-            activeIndices.push(i);
-            if (activeIndices.length >= maxPerCycle) break;
-        }
-    }
-
-    if (activeIndices.length === 0) {
-        return { checked: 0, alertsTriggered: 0, blocked: false, updatedItems: list };
-    }
-
-    let checked = 0;
-    let alertsTriggered = 0;
-    let blocked = false;
-    const nowIso = new Date(nowMs).toISOString();
-
-    for (const idx of activeIndices) {
-        const item = { ...list[idx] };
-        try {
-            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-            const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
-            const res = await fetchFn(item.url, {
-                method: 'GET',
-                headers: { 'Accept': 'text/html' },
-                signal: controller?.signal
-            });
-            if (timer) clearTimeout(timer);
-
-            if (!res) continue;
-            if (res.status === 403 || res.status === 429) {
-                blocked = true;
-                break; // ADR-08: hentikan seketika saat proteksi / rate-limit
-            }
-            if (!res.ok) continue;
-
-            const html = await res.text();
-            checked += 1;
-            item.lastCheckedAt = nowIso;
-
-            const latestPrice = extractPassivePriceFromHtml(html);
-            if (latestPrice !== null) {
-                item.currentPrice = latestPrice;
-
-                // Catat juga titik harga baru ke si_price_history_v1
-                const canon = String(item.canonicalUrl || item.url).split('?')[0].replace(/\/+$/, '').toLowerCase();
-                const hist = historyMap[canon] || {
-                    url: canon,
-                    title: item.title,
-                    marketplace: item.marketplace || 'unknown',
-                    points: [],
-                    updatedAt: nowIso
-                };
-                const pts = Array.isArray(hist.points) ? [...hist.points] : [];
-                pts.push({ price: latestPrice, originalPrice: null, discountPct: 0, observedAt: nowIso });
-                historyMap[canon] = { ...hist, points: pts.slice(-60), updatedAt: nowIso };
-
-                const lastNotifMs = item.lastNotifiedAt ? Date.parse(item.lastNotifiedAt) : 0;
-                const cooldownPassed = !lastNotifMs || (nowMs - lastNotifMs) >= WATCHLIST_ALERT_COOLDOWN_MS;
-                if (latestPrice <= Number(item.targetPrice) && cooldownPassed) {
-                    item.lastNotifiedAt = nowIso;
-                    alertsTriggered += 1;
-                    if (notificationsApi && typeof notificationsApi.create === 'function') {
-                        try {
-                            notificationsApi.create(`si-price-drop-${item.id}-${nowMs}`, {
-                                type: 'basic',
-                                iconUrl: 'icons/icon128.png',
-                                title: 'Target Harga Tercapai — Shopping Intelligence',
-                                message: `${item.title.slice(0, 70)} kini Rp ${latestPrice.toLocaleString('id-ID')} (target Rp ${Number(item.targetPrice).toLocaleString('id-ID')}).`
-                            });
-                        } catch (_) { }
-                    }
-                }
-            }
-            list[idx] = item;
-        } catch (_) {
-            item.lastCheckedAt = nowIso;
-            list[idx] = item;
-        }
-    }
-
-    await storage.set({
-        [LOCAL_WATCHLIST_STORAGE_KEY]: list,
-        [LOCAL_HISTORY_STORAGE_KEY]: historyMap
-    });
-
-    return { checked, alertsTriggered, blocked, updatedItems: list };
-}
-
 function isLocalBackendUrl(url) {
     return /^http:\/\/(localhost|127\.0\.0\.1):(?:3000|3001)(\/|$)/i.test(String(url || ''));
 }
@@ -1225,107 +1102,6 @@ async function pollPendingCheckoutBundles(deps = {}) {
         return { checked: true, handledCount, totalFound: bundles.length };
     } catch (err) {
         return { checked: false, error: err.message, handledCount: 0 };
-    }
-}
-
-/**
- * Mengirim produk dari Chrome Extension ke Backend Sync API & Watchlist.
- * Jika sesi OAuth belum tersimpan dan target backend lokal menggunakan dev bypass token (T6.8).
- */
-async function syncProductToWatchlist(payload = {}, deps = {}) {
-    const session = deps.session !== undefined ? deps.session : await getStoredSupabaseSession({ storage: deps.storage });
-    const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
-    const baseUrl = deps.backendBaseUrl || BACKEND_SYNC_BASE;
-    const allowLocalFallback = payload.allowLocalDevBypass !== false && isLocalBackendUrl(baseUrl);
-    const token = session?.accessToken || (allowLocalFallback ? DEV_LOCAL_BYPASS_TOKEN : null);
-
-    if (!token) {
-        return {
-            success: false,
-            needsAuth: true,
-            error: 'Masuk terlebih dahulu di Web Command Center untuk menyinkronkan Watchlist.'
-        };
-    }
-    if (!fetchFn) {
-        return { success: false, error: 'Fetch API tidak tersedia.' };
-    }
-
-    const product = payload.product || {};
-    const targetPrice = Number(payload.targetPrice) || Math.max(100, Math.round((Number(product.price) || 1000) * 0.9));
-
-    // Jika sesi Supabase nyata terhubung (memiliki userId, bukan mock legacy / backendBaseUrl eksplisit), tulis langsung ke PostgREST Supabase
-    const cloud = getSupabaseCloudClient();
-    const shouldUseDirectSupabase = Boolean(
-        cloud &&
-        !deps.backendBaseUrl &&
-        session?.accessToken &&
-        session.accessToken !== DEV_LOCAL_BYPASS_TOKEN &&
-        (session.userId || deps.useSupabaseDirect === true)
-    );
-    if (shouldUseDirectSupabase) {
-        try {
-            const directRes = await cloud.syncWatchlistItem(
-                { product, targetPrice },
-                { storage: deps.storage, fetchFn, session }
-            );
-            return {
-                success: Boolean(directRes?.ok),
-                needsAuth: Boolean(directRes?.needsAuth),
-                product: directRes?.product || null,
-                watchlist: directRes?.watchlist || null,
-                error: directRes?.error || null,
-                via: 'supabase_direct'
-            };
-        } catch (err) {
-            return { success: false, error: err?.message || 'Gagal sinkronisasi Watchlist ke Supabase.' };
-        }
-    }
-
-    try {
-        const syncRes = await fetchFn(`${baseUrl}/sync/product`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({
-                marketplace: product.source || product.marketplace || 'shopee',
-                external_item_id: product.itemId || null,
-                url: product.url,
-                title: product.title,
-                image_url: product.imageUrl || null,
-                price: product.price
-            })
-        });
-        const syncData = await syncRes.json();
-        if (!syncRes.ok || !syncData?.success || !syncData?.product?.id) {
-            return { success: false, error: syncData?.error || 'Gagal menyinkronkan produk ke backend.' };
-        }
-
-        const wlRes = await fetchFn(`${baseUrl}/watchlist`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${token}`
-            },
-            body: JSON.stringify({
-                product_id: syncData.product.id,
-                target_price: targetPrice,
-                alert_enabled: true
-            })
-        });
-        const wlData = await wlRes.json();
-        if (!wlRes.ok || !wlData?.success) {
-            return { success: false, error: wlData?.error || 'Gagal menyimpan produk ke Watchlist.' };
-        }
-
-        return {
-            success: true,
-            product: syncData.product,
-            watchlist: wlData.watchlist
-        };
-    } catch (err) {
-        return { success: false, error: err.message };
     }
 }
 
@@ -1916,8 +1692,6 @@ if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
     chrome.alarms.onAlarm.addListener((alarm) => {
         if (alarm?.name === PENDING_BUNDLES_ALARM_NAME) {
             pollPendingCheckoutBundles();
-        } else if (alarm?.name === LOCAL_WATCHLIST_ALARM_NAME) {
-            checkLocalWatchlistPrices();
         } else if (alarm?.name === CLOUD_SYNC_ALARM_NAME) {
             const cloud = getSupabaseCloudClient();
             if (cloud && typeof cloud.flushSyncQueue === 'function') {
@@ -1926,7 +1700,6 @@ if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
         }
     });
     ensurePendingBundlesAlarm();
-    ensureLocalWatchlistAlarm();
     ensureCloudSyncAlarm();
 }
 
@@ -1935,13 +1708,6 @@ if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
 // =========================================================================
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-        if (request.action === 'SYNC_PRODUCT_TO_WATCHLIST') {
-            syncProductToWatchlist(request)
-                .then(sendResponse)
-                .catch(err => sendResponse({ success: false, error: err.message }));
-            return true;
-        }
-
         if (request.action === 'PROCESS_READY_BUNDLE') {
             handleReadyForCheckoutBundle(request.bundle)
                 .then(sendResponse)
@@ -1953,14 +1719,6 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             pollPendingCheckoutBundles()
                 .then(sendResponse)
                 .catch(err => sendResponse({ checked: false, error: err.message }));
-            return true;
-        }
-
-        if (request.action === 'CHECK_LOCAL_WATCHLIST_NOW') {
-            ensureLocalWatchlistAlarm();
-            checkLocalWatchlistPrices()
-                .then((res) => sendResponse({ success: true, ...res }))
-                .catch(err => sendResponse({ success: false, error: err.message }));
             return true;
         }
 
@@ -2334,7 +2092,6 @@ if (typeof module !== 'undefined' && module.exports) {
 
         handleReadyForCheckoutBundle,
         pollPendingCheckoutBundles,
-        syncProductToWatchlist,
         ensurePendingBundlesAlarm,
         saveSupabaseSession,
         clearSupabaseSession,
@@ -2342,10 +2099,7 @@ if (typeof module !== 'undefined' && module.exports) {
         ensureCloudSyncAlarm,
         CLOUD_SYNC_ALARM_NAME,
         PENDING_BUNDLES_ALARM_NAME,
-        LOCAL_WATCHLIST_ALARM_NAME,
         extractPassivePriceFromHtml,
-        ensureLocalWatchlistAlarm,
-        checkLocalWatchlistPrices,
         testExaConnection,
         runExaGeminiMarketValidation,
         getKeywordSessionsForWeb,

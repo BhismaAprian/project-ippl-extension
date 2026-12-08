@@ -4,8 +4,8 @@
  * In-Page Marketplace SRP Market Research UI terisolasi di dalam Shadow DOM (NFR-09 & ADR-25):
  * Mengadopsi sistem visual DESIGN.md (Warm-Paper Editorial Ledger):
  * - Kanvas hangat #F4F4F2, permukaan kartu #FFFFFF (1px #E6E6E0), sub-kartu #F9F9F7
- * - Tepat 1 blok fokus vermilion (#D44318 -> #C73B12) untuk Skor Peluang Pasar
- * - Batang chart berarsir diagonal 45deg (#E85324/#D44318) & meter track arsir diagonal
+ * - Clean Light Editorial Bento: kartu putih #FFFFFF + garis aksen kiri #D44318 (0 blok full-oranye)
+ * - Batang chart berarsir diagonal 45deg (#E85324/#D44318), meter track arsir diagonal & paginasi ringkas < 1 2 3 >
  * - Tipografi tunggal Plus Jakarta Sans dengan angka KPI besar weight 400 tabular-nums
  * - Chip identitas marketplace (Shopee #EE4D2D, Tokopedia #00AA5B, Lazada #0F146D, Blibli #0086CA)
  * - Mendukung Shopee (fieldset.shopee-sort-bar) & Tokopedia PCRV4 ([data-testid="result-header-wrapper"])
@@ -257,11 +257,11 @@
         }
         .si-btn-primary:hover:not(:disabled) { background: #2E2D2B; border-color: #2E2D2B; }
         .si-btn-vermilion {
-            background: #D44318;
+            background: #1A1918;
             color: #FFFFFF;
-            border-color: #D44318;
+            border-color: #1A1918;
         }
-        .si-btn-vermilion:hover:not(:disabled) { background: #C73B12; border-color: #C73B12; }
+        .si-btn-vermilion:hover:not(:disabled) { background: #2E2D2B; border-color: #2E2D2B; }
         .si-btn-success {
             background: #166534 !important;
             color: #FFFFFF !important;
@@ -280,12 +280,13 @@
             font-weight: 600;
         }
 
-        /* Tepat 1 Kartu Fokus Vermilion sesuai DESIGN.md */
+        /* Kartu Skor Peluang Pasar Clean Light Editorial Bento (Zero Full-Orange Block) */
         .si-opp-wrap {
-            background: linear-gradient(155deg, #D44318 0%, #C73B12 100%);
-            color: #FFFFFF;
+            background: #FFFFFF;
+            color: #1A1918;
+            border: 1px solid #E6E6E0;
+            border-left: 4px solid #D44318;
             border-radius: 14px;
-            box-shadow: 0 6px 18px rgba(212, 67, 24, 0.16);
             padding: 14px 16px;
             display: flex;
             flex-direction: column;
@@ -299,24 +300,38 @@
             line-height: 1.1;
             letter-spacing: -0.025em;
             font-variant-numeric: tabular-nums;
-            color: #FFFFFF;
+            color: #1A1918;
         }
-        .si-opp-label { font-size: 14px; font-weight: 600; color: #FFFFFF; }
-        .si-opp-cat { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.9); }
-        .si-acc-btn {
-            background: rgba(255, 255, 255, 0.16);
-            border: 1px solid rgba(255, 255, 255, 0.35);
+        .si-opp-label { font-size: 14px; font-weight: 700; color: #1A1918; }
+        .si-opp-cat { font-size: 12.5px; font-weight: 500; color: #52524C; }
+        .si-opp-meter-track {
+            width: 100%;
+            height: 8px;
             border-radius: 9999px;
-            color: #FFFFFF;
+            background: repeating-linear-gradient(45deg, #EAEAE4 0 4px, #F4F4F2 4px 8px);
+            border: 1px solid #E6E6E0;
+            overflow: hidden;
+        }
+        .si-opp-meter-fill {
+            height: 100%;
+            border-radius: 9999px;
+            background: repeating-linear-gradient(45deg, #E85324 0 4px, #D44318 4px 8px);
+        }
+        .si-acc-btn {
+            background: #F9F9F7;
+            border: 1px solid #DCDCD4;
+            border-radius: 9999px;
+            color: #1A1918;
             font-size: 12px;
             font-weight: 600;
             padding: 5px 12px;
         }
-        .si-acc-btn:hover { background: rgba(255, 255, 255, 0.24); }
+        .si-acc-btn:hover { background: #EFEFEA; }
         .si-acc-body {
             font-size: 12.5px;
             color: #1A1918;
-            background: #FFFFFF;
+            background: #F9F9F7;
+            border: 1px solid #E6E6E0;
             border-radius: 10px;
             padding: 10px 12px;
             line-height: 1.5;
@@ -530,6 +545,32 @@
 
         .si-rank-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
         .si-rank-title { font-size: 15px; font-weight: 600; color: #1A1918; margin: 0; }
+        .si-pagination {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding-top: 10px;
+            border-top: 1px solid #E6E6E0;
+        }
+        .si-page-info { font-size: 12px; color: #52524C; font-variant-numeric: tabular-nums; }
+        .si-page-btns { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+        .si-page-btn {
+            min-width: 30px;
+            height: 30px;
+            padding: 0 9px;
+            border-radius: 9999px;
+            border: 1px solid #E6E6E0;
+            background: #FFFFFF;
+            color: #1A1918;
+            font-size: 12px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+        .si-page-btn:hover:not(:disabled) { background: #F9F9F7; }
+        .si-page-btn.active { background: #1A1918; border-color: #1A1918; color: #FFFFFF; }
+        .si-page-btn:disabled { opacity: 0.4; cursor: not-allowed; }
         .si-prod-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
         .si-prod-card {
             background: #FFFFFF;
@@ -709,8 +750,8 @@
         .pill-btn:hover:not(:disabled) { background: #F4F4F2; }
         .pill-btn-primary { background: #1A1918; color: #FFFFFF; border-color: #1A1918; width: 100%; }
         .pill-btn-primary:hover:not(:disabled) { background: #2E2D2B; }
-        .pill-btn-vermilion { background: #D44318; color: #FFFFFF; border-color: #D44318; width: 100%; }
-        .pill-btn-vermilion:hover:not(:disabled) { background: #C73B12; }
+        .pill-btn-vermilion { background: #1A1918; color: #FFFFFF; border-color: #1A1918; width: 100%; }
+        .pill-btn-vermilion:hover:not(:disabled) { background: #2E2D2B; }
         .pill-btn-xs { min-height: 28px; padding: 3px 10px; font-size: 11.5px; }
         .pill-hist-title { font-size: 11.5px; font-weight: 600; color: #52524C; margin-bottom: 5px; }
         .pill-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow-y: auto; }
@@ -740,6 +781,7 @@
         sessionId: '',
         status: 'idle',
         currentPage: 1,
+        gridPage: 1,
         targetCount: 40,
         estimatedTotal: 200,
         notice: '',
@@ -962,8 +1004,28 @@
             }).join('');
         };
 
-        const displayLimit = uiState.showAllProducts ? rankedItems.length : Math.min(rankedItems.length, 60);
-        const visibleGrid = rankedItems.slice(0, displayLimit);
+        const GRID_PAGE_SIZE = 12;
+        const totalRanked = rankedItems.length;
+        const totalGridPages = Math.max(1, Math.ceil(totalRanked / GRID_PAGE_SIZE));
+        uiState.gridPage = Math.min(Math.max(1, uiState.gridPage || 1), totalGridPages);
+        const gridStart = (uiState.gridPage - 1) * GRID_PAGE_SIZE;
+        const visibleGrid = rankedItems.slice(gridStart, gridStart + GRID_PAGE_SIZE);
+
+        const gridWinStart = Math.max(1, Math.min(uiState.gridPage - 1, totalGridPages - 2));
+        const gridWinEnd = Math.min(totalGridPages, gridWinStart + 2);
+        const gridPageButtons = [];
+        for (let p = gridWinStart; p <= gridWinEnd; p++) gridPageButtons.push(p);
+
+        const paginationHtml = totalRanked > GRID_PAGE_SIZE ? `
+            <div class="si-pagination" id="siGridPagination" aria-label="Paginasi produk overlay">
+                <span class="si-page-info">Menampilkan ${gridStart + 1}-${Math.min(totalRanked, gridStart + GRID_PAGE_SIZE)} dari ${totalRanked} produk</span>
+                <div class="si-page-btns">
+                    <button type="button" class="si-page-btn" data-action="goto-page" data-page="${Math.max(1, uiState.gridPage - 1)}" ${uiState.gridPage <= 1 ? 'disabled' : ''} aria-label="Halaman sebelumnya">&lt;</button>
+                    ${gridPageButtons.map((p) => `<button type="button" class="si-page-btn ${p === uiState.gridPage ? 'active' : ''}" data-action="goto-page" data-page="${p}" aria-current="${p === uiState.gridPage ? 'page' : 'false'}">${p}</button>`).join('')}
+                    <button type="button" class="si-page-btn" data-action="goto-page" data-page="${Math.min(totalGridPages, uiState.gridPage + 1)}" ${uiState.gridPage >= totalGridPages ? 'disabled' : ''} aria-label="Halaman berikutnya">&gt;</button>
+                </div>
+            </div>
+        ` : '';
 
         const productCardsHtml = visibleGrid.map((rawIt, idx) => {
             const it = store ? (store.normalizeItem(rawIt, uiState.marketplace) || rawIt) : rawIt;
@@ -984,7 +1046,7 @@
                 <article class="si-prod-card ${isExcluded ? 'excluded' : ''}" data-prod-url="${escapeHtml(it.url)}">
                     <div class="si-prod-img-wrap">
                         ${it.imageUrl ? `<img class="si-prod-img" src="${escapeHtml(it.imageUrl)}" alt="${escapeHtml(it.title)}" loading="lazy" />` : ''}
-                        <span class="si-prod-rank">#${idx + 1}</span>
+                        <span class="si-prod-rank">#${gridStart + idx + 1}</span>
                         <div class="si-hover-actions">
                             <button type="button" class="si-hover-btn ${isSaved ? 'saved' : 'save-proj'}" data-action="open-save-project" data-url="${escapeHtml(it.url)}">
                                 ${isSaved ? 'Tersimpan ✓' : '+ Riset Produk'}
@@ -1073,12 +1135,15 @@
                             <span class="si-opp-score" id="siOppScore">${opp.score}</span>
                             <div>
                                 <div class="si-opp-label">Skor Peluang Pasar (0-100)</div>
-                                <div class="si-opp-cat">${escapeHtml(opp.categoryLabel)}${opp.excludedCount > 0 ? ` | ${opp.excludedCount} produk dikecualikan` : ''}</div>
+                                <div class="si-opp-cat">${escapeHtml(opp.categoryLabel)}${opp.excludedCount > 0 ? ` · ${opp.excludedCount} produk dikecualikan` : ''} · Skor di atas 70 menandakan permintaan tinggi &amp; persaingan terbuka</div>
                             </div>
                         </div>
                         <button type="button" class="si-acc-btn" data-action="toggle-guide" aria-expanded="${uiState.showScoreGuide ? 'true' : 'false'}">
                             ${uiState.showScoreGuide ? 'Tutup panduan skor' : 'Cara membaca skor ini'}
                         </button>
+                    </div>
+                    <div class="si-opp-meter-track" aria-hidden="true">
+                        <div class="si-opp-meter-fill" style="width:${Math.max(6, Math.min(100, opp.score))}%;"></div>
                     </div>
                     <div class="si-acc-body ${uiState.showScoreGuide ? '' : 'hidden'}">
                         Skor 0-100 adalah rata-rata 4 indikator deterministik: <strong>Besar Pasar</strong> (omzet est. 30 hari), <strong>Konsentrasi Top 3</strong> (makin rendah dominasi makin sehat), <strong>Peluang Listing Baru</strong> (porsi produk muda/ulasan rendah), dan <strong>Lebar Rentang Harga</strong>. Kategori: >=75 Peluang Besar, 55-74 Layak, 35-54 Perlu Strategi, &lt;35 Berat.
@@ -1184,11 +1249,11 @@
 
                 <div class="si-rank-head">
                     <h3 class="si-rank-title" id="siRankHeading">Peringkat seluruh produk (${rankedItems.length})</h3>
-                    ${rankedItems.length > 60 && !uiState.showAllProducts ? `<button type="button" class="si-btn" data-action="show-all-products">Tampilkan semua (${rankedItems.length})</button>` : ''}
                 </div>
                 <div class="si-prod-grid" id="siProdGrid">
                     ${productCardsHtml || '<div style="grid-column:1/-1;padding:18px;text-align:center;color:#52524C;">Belum ada produk cocok dengan filter aktif.</div>'}
                 </div>
+                ${paginationHtml}
             </section>
         `;
     }
@@ -1428,11 +1493,13 @@
                 } else {
                     uiState.activeRangeFilter = { axis, min, max, label };
                 }
+                uiState.gridPage = 1;
                 renderMarketCard();
                 return;
             }
             if (action === 'reset-range') {
                 uiState.activeRangeFilter = null;
+                uiState.gridPage = 1;
                 renderMarketCard();
                 return;
             }
@@ -1523,8 +1590,9 @@
                 await triggerValidateExaGemini();
                 return;
             }
-            if (action === 'show-all-products') {
-                uiState.showAllProducts = true;
+            if (action === 'goto-page') {
+                const nextP = parseInt(btn.getAttribute('data-page') || '1', 10);
+                uiState.gridPage = Number.isFinite(nextP) && nextP >= 1 ? nextP : 1;
                 renderMarketCard();
             }
         });
@@ -1538,9 +1606,11 @@
                 renderMarketCard();
             } else if (role === 'sort-select') {
                 uiState.sortBy = target.value || 'avg_monthly_revenue';
+                uiState.gridPage = 1;
                 renderMarketCard();
             } else if (role === 'filter-select') {
                 uiState.filterBy = target.value || 'all';
+                uiState.gridPage = 1;
                 renderMarketCard();
             }
         });

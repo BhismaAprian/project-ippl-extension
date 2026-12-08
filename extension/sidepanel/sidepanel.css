@@ -516,11 +516,12 @@ h4,
 }
 
 .deal-focal-hero {
-    background: linear-gradient(155deg, var(--accent-vermilion) 0%, var(--accent-vermilion-deep) 100%);
-    color: #FFFFFF;
+    background: #FFFFFF;
+    color: var(--ink-primary);
+    border: 1px solid var(--border-hairline);
+    border-left: 3px solid var(--accent-vermilion);
     border-radius: var(--radius-subcard);
     padding: 16px;
-    box-shadow: 0 6px 18px rgba(212, 67, 24, 0.16);
 }
 
 .deal-header {
@@ -533,8 +534,8 @@ h4,
 
 .deal-title {
     font-size: 0.84rem;
-    font-weight: 500;
-    color: #FFFFFF;
+    font-weight: 600;
+    color: var(--ink-primary);
 }
 
 .verdict-badge {
@@ -580,13 +581,13 @@ h4,
     font-weight: 400;
     letter-spacing: -0.03em;
     font-variant-numeric: tabular-nums;
-    color: #FFFFFF;
+    color: var(--ink-primary);
 }
 
 .score-unit {
     font-size: 1.05rem;
     font-weight: 400;
-    color: #FFFFFF;
+    color: var(--ink-secondary);
     margin-left: 2px;
 }
 
@@ -597,16 +598,15 @@ h4,
 
 .deal-score-label {
     font-size: 0.74rem;
-    font-weight: 500;
-    color: #FFFFFF;
-    opacity: 0.92;
+    font-weight: 600;
+    color: var(--ink-primary);
 }
 
 .deal-reason-text {
     font-size: 0.80rem;
     font-weight: 400;
     line-height: 1.4;
-    color: #FFFFFF;
+    color: var(--ink-secondary);
     margin-top: 2px;
 }
 
@@ -662,11 +662,23 @@ h4,
 }
 
 .fill-price {
-    background: var(--accent-fill-graphic);
+    background-image: repeating-linear-gradient(
+        45deg,
+        #E85324 0px,
+        #E85324 4px,
+        #D44318 4px,
+        #D44318 8px
+    );
 }
 
 .fill-review {
-    background: var(--accent-fill-graphic);
+    background-image: repeating-linear-gradient(
+        45deg,
+        #E85324 0px,
+        #E85324 4px,
+        #D44318 4px,
+        #D44318 8px
+    );
 }
 
 .fill-warranty {
@@ -1771,25 +1783,25 @@ h4,
 }
 
 /* =========================================================================
-   v1.1.2 - BUYER-ONLY WORKSPACE, 3 SUB-TABS & SETTINGS DRAWER
+   v1.9.0 - UNIFIED LIGHT EDITORIAL BENTO WORKSPACE & COMPACT PAGINATION
    ========================================================================= */
 
 body[data-mode="buyer"] {
-    --mode-accent: #00AA5B;
-    --mode-accent-deep: #047857;
-    --mode-accent-soft: #E6F8EF;
-    --mode-highlight: #FFE600;
-    --mode-hero-bg: linear-gradient(135deg, #00AA5B 0%, #059669 100%);
-    --mode-hero-ink: #FFFFFF;
+    --mode-accent: #1A1918;
+    --mode-accent-deep: #1A1918;
+    --mode-accent-soft: #F4F4F2;
+    --mode-highlight: #D44318;
+    --mode-hero-bg: #FFFFFF;
+    --mode-hero-ink: #1A1918;
 }
 
 body[data-mode="buyer"] .brand-mark {
-    color: #00AA5B;
+    color: var(--ink-primary);
 }
 
 body[data-mode="buyer"] .btn-primary {
-    background: #00AA5B;
-    border-color: #047857;
+    background: var(--ink-primary);
+    border-color: var(--ink-primary);
     color: #FFFFFF;
 }
 
@@ -1868,11 +1880,11 @@ body[data-mode="buyer"] .btn-primary {
 
 .subtab-nav {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 5px;
-    background: var(--mode-accent-soft);
+    background: #EFEFEA;
     padding: 4px;
-    border-radius: 11px;
+    border-radius: 9999px;
     border: 1px solid var(--border-hairline);
 }
 
@@ -1881,10 +1893,10 @@ body[data-mode="buyer"] .btn-primary {
     background: transparent;
     color: var(--ink-secondary);
     font-family: inherit;
-    font-size: 0.71rem;
+    font-size: 0.74rem;
     font-weight: 600;
-    padding: 7px 5px;
-    border-radius: 8px;
+    padding: 8px 10px;
+    border-radius: 9999px;
     cursor: pointer;
     text-align: center;
     white-space: nowrap;
@@ -1894,26 +1906,76 @@ body[data-mode="buyer"] .btn-primary {
 
 .subtab-pill.active,
 .subtab-pill[aria-selected="true"] {
-    background: var(--bg-surface);
-    color: var(--mode-accent-deep);
-    border-color: var(--mode-accent);
+    background: var(--ink-primary);
+    color: #FFFFFF;
+    border-color: var(--ink-primary);
     font-weight: 700;
 }
 
 .subtab-panel {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-}
-
-.buyer-hero-accent {
-    background: linear-gradient(135deg, #00AA5B 0%, #047857 100%) !important;
-    color: #FFFFFF !important;
-    border-bottom: 3px solid #FFE600;
+    gap: 12px;
 }
 
 .mini-skeleton {
-    border-left: 3px solid var(--mode-accent);
+    border-left: 3px solid var(--accent-vermilion);
+}
+
+.compact-pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 8px;
+    margin-top: 6px;
+    border-top: 1px solid var(--border-hairline);
+}
+
+.compact-page-info {
+    font-size: 12px;
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.compact-page-btns {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.compact-page-btn {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--border-hairline);
+    background: #FFFFFF;
+    color: var(--ink-primary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.compact-page-btn:hover:not(:disabled) {
+    background: #F9F9F7;
+}
+
+.compact-page-btn.active {
+    background: #1A1918;
+    border-color: #1A1918;
+    color: #FFFFFF;
+}
+
+.compact-page-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .copilot-dock {
@@ -1976,15 +2038,13 @@ body[data-mode="buyer"] .btn-primary {
     border-color: var(--mode-accent);
 }
 
-.copilot-input-row,
-.watchlist-form-row {
+.copilot-input-row {
     display: flex;
     gap: 6px;
     align-items: center;
 }
 
 .copilot-input,
-.watchlist-form-row input,
 .calc-field input,
 .calc-field select {
     flex: 1;
@@ -2124,15 +2184,6 @@ body[data-mode="buyer"] .btn-primary {
     cursor: pointer;
 }
 
-.sparkline-wrap {
-    background: var(--bg-subsurface);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-subcard);
-    padding: 8px;
-    margin-bottom: 8px;
-}
-
-.fake-discount-desc,
 .seller-health-note {
     font-size: 0.75rem;
     color: var(--ink-secondary);
@@ -2184,8 +2235,8 @@ body[data-mode="buyer"] .btn-primary {
    ============================================================ */
 .deepsearch-progress-box {
     background: var(--bg-subsurface);
-    border: 1px solid var(--border-control);
-    border-left: 3px solid var(--mode-accent, #00AA5B);
+    border: 1px solid var(--border-hairline);
+    border-left: 3px solid var(--accent-vermilion);
     border-radius: var(--radius-subcard);
     padding: 12px;
     margin-bottom: 12px;
@@ -2227,10 +2278,14 @@ body[data-mode="buyer"] .btn-primary {
 .deepsearch-fill {
     height: 100%;
     border-radius: var(--radius-pill);
-    background: linear-gradient(90deg, #00AA5B 0%, #10B981 50%, #00AA5B 100%);
-    background-size: 200% 100%;
+    background-image: repeating-linear-gradient(
+        45deg,
+        #E85324 0px,
+        #E85324 4px,
+        #D44318 4px,
+        #D44318 8px
+    );
     transition: width 320ms ease;
-    animation: deepsearchShimmer 1.6s linear infinite;
 }
 
 @keyframes deepsearchShimmer {
@@ -2297,7 +2352,6 @@ h3,
 .empty-notice-box,
 .review-empty-message,
 .copilot-answer,
-.fake-discount-desc,
 .deal-card-reason,
 .other-deal-reason,
 .blocked-desc,
@@ -2337,7 +2391,6 @@ h3,
 .btn-sm,
 .btn-xs,
 .copilot-input,
-.watchlist-form-row input,
 .settings-content label,
 .settings-content input,
 .srp-market-pill,
@@ -2365,7 +2418,6 @@ h3,
 }
 
 .copilot-input,
-.watchlist-form-row input,
 .settings-content input {
     font-size: 14px;
 }
@@ -2382,25 +2434,23 @@ h3,
 }
 
 /* ============================================================
-   v1.2.0: Risetika-Style SRP Keyword Research Mode
+   v1.9.0: Clean Light Editorial Bento SRP Research Mode
    ============================================================ */
 .back-to-srp-btn {
     align-self: flex-start;
-    border: 2px solid #000000;
-    box-shadow: 3px 3px 0px #000000;
-    font-weight: 700;
+    border: 1px solid var(--border-hairline);
+    font-weight: 600;
 }
 
 .card-srp {
-    border: 2px solid #000000;
-    box-shadow: 4px 4px 0px #000000;
+    border: 1px solid var(--border-hairline);
 }
 
 .srp-history-chip-wrap {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    border: 2px solid #000000;
+    border: 1px solid var(--border-hairline);
     border-radius: var(--radius-pill);
     background: var(--bg-surface);
     padding: 3px 8px;
@@ -2409,7 +2459,8 @@ h3,
 }
 
 .srp-history-chip-wrap.active {
-    background: #00AA5B;
+    background: #1A1918;
+    border-color: #1A1918;
     color: #FFFFFF;
 }
 
@@ -2473,8 +2524,8 @@ h3,
 
 .srp-opportunity-card,
 .srp-charts-card {
-    background: var(--bg-subsurface);
-    border: 2px solid #000000;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
     border-radius: var(--radius-subcard);
     padding: 12px;
     margin-top: 10px;
@@ -2482,6 +2533,10 @@ h3,
     flex-direction: column;
     gap: 10px;
     position: relative;
+}
+
+.srp-opportunity-card {
+    border-left: 3px solid var(--accent-vermilion);
 }
 
 .srp-opp-head {
@@ -2493,22 +2548,24 @@ h3,
 .srp-opp-title {
     font-size: 14px;
     font-weight: 700;
+    color: var(--ink-primary);
 }
 
 .srp-opp-cat {
     font-size: 12px;
-    font-weight: 700;
-    color: #047857;
+    font-weight: 600;
+    color: var(--ink-secondary);
 }
 
 .srp-opp-score-badge {
-    font-size: 20px;
-    font-weight: 800;
-    background: #00AA5B;
-    color: #FFFFFF;
+    font-size: 18px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: #F9F9F7;
+    color: #1A1918;
     padding: 4px 10px;
     border-radius: 10px;
-    border: 2px solid #000000;
+    border: 1px solid var(--border-hairline);
 }
 
 .srp-opp-subgrid,
@@ -2547,9 +2604,10 @@ h3,
     font-family: inherit;
     font-size: 12px;
     padding: 5px 8px;
-    border: 1.5px solid #000000;
+    border: 1px solid var(--border-hairline);
     border-radius: 8px;
     background: var(--bg-surface);
+    color: var(--ink-primary);
 }
 
 .srp-chart-block {
@@ -2600,8 +2658,13 @@ h3,
 .bar-fill {
     width: 100%;
     max-width: 34px;
-    background: #00AA5B;
-    border: 1.5px solid #000000;
+    background-image: repeating-linear-gradient(
+        45deg,
+        #E85324 0px,
+        #E85324 4px,
+        #D44318 4px,
+        #D44318 8px
+    );
     border-radius: 5px 5px 0 0;
     min-height: 8px;
     transition: height 200ms ease, background-color 150ms ease;
@@ -2609,7 +2672,7 @@ h3,
 
 .bar-col:hover .bar-fill,
 .bar-col:focus-visible .bar-fill {
-    background: #D44318;
+    background: #1A1918;
 }
 
 .exa-diag-links {

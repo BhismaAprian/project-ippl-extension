@@ -42,6 +42,7 @@
         .bar-card {
             background: #FFFFFF;
             border: 1px solid #E6E6E0;
+            border-left: 3px solid #D44318;
             border-radius: 16px;
             padding: 12px 14px;
             display: flex;
@@ -95,11 +96,11 @@
         }
         .btn-primary:hover { background: #2E2D2B; }
         .btn-vermilion {
-            background: #D44318;
+            background: #1A1918;
             color: #FFFFFF;
-            border-color: #D44318;
+            border-color: #1A1918;
         }
-        .btn-vermilion:hover { background: #C73B12; }
+        .btn-vermilion:hover { background: #2E2D2B; }
         .btn-close {
             min-height: 30px;
             padding: 4px 10px;

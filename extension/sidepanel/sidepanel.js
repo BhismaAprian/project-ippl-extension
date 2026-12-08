@@ -97,9 +97,7 @@ const els = (typeof document !== 'undefined') ? {
     cloudSyncNowBtn: document.getElementById('cloudSyncNowBtn'),
     cloudSyncStatusText: document.getElementById('cloudSyncStatusText'),
     webCommandCenterBar: document.getElementById('webCommandCenterBar'),
-    saveToWatchlistBtn: document.getElementById('saveToWatchlistBtn'),
     openWebCommandCenterLink: document.getElementById('openWebCommandCenterLink'),
-    watchlistSyncFeedback: document.getElementById('watchlistSyncFeedback'),
     assistiveCartSection: document.getElementById('assistiveCartSection'),
     assistiveCartList: document.getElementById('assistiveCartList'),
 
@@ -163,15 +161,17 @@ const els = (typeof document !== 'undefined') ? {
     srpHistoryTitle: document.getElementById('srpHistoryTitle'),
     srpHistoryChips: document.getElementById('srpHistoryChips'),
     srpResultsList: document.getElementById('srpResultsList'),
+    srpPaginationBar: document.getElementById('srpPaginationBar'),
+    otherResultsPaginationBar: document.getElementById('otherResultsPaginationBar'),
+    searchResultsPaginationBar: document.getElementById('searchResultsPaginationBar'),
 
-    // v1.1.2 - Buyer-Only Workspace, Settings Drawer, Quick Actions & Copilot
+    // v1.9.0 - Unified Bento Buyer Workspace & Settings Drawer
     settingsDrawerToggleBtn: document.getElementById('settingsDrawerToggleBtn'),
     apiStatusDot: document.getElementById('apiStatusDot'),
     settingsDrawerOverlay: document.getElementById('settingsDrawerOverlay'),
     settingsDrawer: document.getElementById('settingsDrawer'),
     settingsDrawerCloseBtn: document.getElementById('settingsDrawerCloseBtn'),
     quickActionsBar: document.getElementById('quickActionsBar'),
-    quickWatchlistBtn: document.getElementById('quickWatchlistBtn'),
     quickProjectBtn: document.getElementById('quickProjectBtn'),
     buyerWorkspace: document.getElementById('buyer-workspace'),
     buyerSubTabs: document.getElementById('buyerSubTabs'),
@@ -185,24 +185,7 @@ const els = (typeof document !== 'undefined') ? {
     copilotAnswerBox: document.getElementById('copilotAnswerBox'),
     variantReviewSection: document.getElementById('variantReviewSection'),
     variantReviewBadge: document.getElementById('variantReviewBadge'),
-    variantReviewList: document.getElementById('variantReviewList'),
-    priceHistoryWatchlistSection: document.getElementById('priceHistoryWatchlistSection'),
-    fakeDiscountBadge: document.getElementById('fakeDiscountBadge'),
-    priceHistorySvgWrap: document.getElementById('priceHistorySvgWrap'),
-    fakeDiscountDesc: document.getElementById('fakeDiscountDesc'),
-    watchlistTargetInput: document.getElementById('watchlistTargetInput'),
-    addLocalWatchlistBtn: document.getElementById('addLocalWatchlistBtn'),
-    checkWatchlistNowBtn: document.getElementById('checkWatchlistNowBtn'),
-    localWatchlistNotice: document.getElementById('localWatchlistNotice'),
-    localWatchlistList: document.getElementById('localWatchlistList'),
-    projectBasketSection: document.getElementById('projectBasketSection'),
-    basketSummaryLine: document.getElementById('basketSummaryLine'),
-    basketProjectInput: document.getElementById('basketProjectInput'),
-    addCurrentToBasketBtn: document.getElementById('addCurrentToBasketBtn'),
-    basketExportCsvBtn: document.getElementById('basketExportCsvBtn'),
-    basketCopyJsonBtn: document.getElementById('basketCopyJsonBtn'),
-    projectBasketNotice: document.getElementById('projectBasketNotice'),
-    projectBasketList: document.getElementById('projectBasketList')
+    variantReviewList: document.getElementById('variantReviewList')
 } : {};
 
 // Versi Manifest
@@ -919,18 +902,83 @@ function renderOriginalProduct(product, marketplace = 'Shopee') {
     show(els.originalProduct);
 }
 
+let srpUiPage = 1;
+const SRP_UI_PAGE_SIZE = 8;
+let otherResultsPage = 1;
+const OTHER_RESULTS_PAGE_SIZE = 6;
+let searchResultsPage = 1;
+const SEARCH_RESULTS_PAGE_SIZE = 6;
+
+function renderCompactPagination(containerEl, totalItems, currentPage, pageSize, onPageChange) {
+    if (!containerEl || typeof document === 'undefined') return 1;
+    const totalPages = Math.max(1, Math.ceil(totalItems / Math.max(1, pageSize)));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    containerEl.innerHTML = '';
+
+    if (totalItems <= pageSize) {
+        hide(containerEl);
+        return safePage;
+    }
+
+    const start = (safePage - 1) * pageSize + 1;
+    const end = Math.min(totalItems, safePage * pageSize);
+
+    const info = document.createElement('span');
+    info.className = 'compact-page-info';
+    info.textContent = `${start}-${end} dari ${totalItems}`;
+    containerEl.appendChild(info);
+
+    const bar = document.createElement('div');
+    bar.className = 'compact-page-btns';
+
+    const prevBtn = document.createElement('button');
+    prevBtn.type = 'button';
+    prevBtn.className = 'compact-page-btn';
+    prevBtn.textContent = '<';
+    prevBtn.disabled = safePage <= 1;
+    prevBtn.setAttribute('aria-label', 'Halaman sebelumnya');
+    prevBtn.addEventListener('click', () => onPageChange(Math.max(1, safePage - 1)));
+    bar.appendChild(prevBtn);
+
+    const winStart = Math.max(1, Math.min(safePage - 1, totalPages - 2));
+    const winEnd = Math.min(totalPages, winStart + 2);
+    for (let p = winStart; p <= winEnd; p++) {
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        pBtn.className = `compact-page-btn${p === safePage ? ' active' : ''}`;
+        pBtn.textContent = String(p);
+        pBtn.setAttribute('aria-current', p === safePage ? 'page' : 'false');
+        pBtn.addEventListener('click', () => onPageChange(p));
+        bar.appendChild(pBtn);
+    }
+
+    const nextBtn = document.createElement('button');
+    nextBtn.type = 'button';
+    nextBtn.className = 'compact-page-btn';
+    nextBtn.textContent = '>';
+    nextBtn.disabled = safePage >= totalPages;
+    nextBtn.setAttribute('aria-label', 'Halaman berikutnya');
+    nextBtn.addEventListener('click', () => onPageChange(Math.min(totalPages, safePage + 1)));
+    bar.appendChild(nextBtn);
+
+    containerEl.appendChild(bar);
+    show(containerEl);
+    return safePage;
+}
+
 /**
- * 2. Render Weighted Deal Checker (BUY / CHECK / WAIT)
+ * 2. Render Weighted Deal Checker (LAYAK BELI / PERLU CEK / TUNDA)
  */
 function renderDealChecker(deal) {
     if (!els.dealCheckerSection || !deal) return;
 
     const verdict = deal.verdict || 'CHECK';
+    const verdictLabels = { BUY: 'LAYAK BELI', CHECK: 'PERLU CEK', WAIT: 'TUNDA' };
     els.dealCheckerSection.className = `card card-deal verdict-${verdict.toLowerCase()}`;
 
     if (els.dealVerdictBadge) {
         els.dealVerdictBadge.className = `verdict-badge ${verdict.toLowerCase()}`;
-        els.dealVerdictBadge.textContent = verdict;
+        els.dealVerdictBadge.textContent = verdictLabels[verdict] || verdict;
     }
 
     if (els.dealScoreNumber) {
@@ -1526,14 +1574,24 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
         const prioritizedOthers = prioritizeCandidates(uniqueOthers);
         const others = balanceByMarketplace(prioritizedOthers);
 
-        if (others.length > 0 && els.otherResultsSection) {
-            const displayCount = Math.min(others.length, MAX_DISPLAY_CANDIDATES);
+        const renderPagedOthers = () => {
+            if (!(others.length > 0 && els.otherResultsSection)) {
+                hide(els.otherResultsSection);
+                if (els.otherResultsPaginationBar) hide(els.otherResultsPaginationBar);
+                return;
+            }
+            const capped = others.slice(0, MAX_DISPLAY_CANDIDATES);
+            const totalPages = Math.max(1, Math.ceil(capped.length / OTHER_RESULTS_PAGE_SIZE));
+            otherResultsPage = Math.min(Math.max(1, otherResultsPage), totalPages);
+            const start = (otherResultsPage - 1) * OTHER_RESULTS_PAGE_SIZE;
+            const visibleOthers = capped.slice(start, start + OTHER_RESULTS_PAGE_SIZE);
+
             els.otherResultsSection.innerHTML = `
                 <div class="section-title-wrap" style="margin-bottom: 6px;">
-                    <h3 class="section-title font-heading">Alternatif Lainnya (${displayCount})</h3>
+                    <h3 class="section-title font-heading">Pilihan Toko Lainnya (${capped.length})</h3>
                 </div>
                 <div class="other-deals-list">
-                    ${others.slice(0, MAX_DISPLAY_CANDIDATES).map(o => {
+                    ${visibleOthers.map(o => {
                         const m = getMarketplaceBadge(o.marketplace || (o.url ? new window.SearchClient().getMarketplace(o.url) : 'Marketplace'));
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
@@ -1563,9 +1621,20 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                 </div>
             `;
             show(els.otherResultsSection);
-        } else {
-            hide(els.otherResultsSection);
-        }
+            if (els.otherResultsPaginationBar) {
+                renderCompactPagination(
+                    els.otherResultsPaginationBar,
+                    capped.length,
+                    otherResultsPage,
+                    OTHER_RESULTS_PAGE_SIZE,
+                    (p) => {
+                        otherResultsPage = p;
+                        renderPagedOthers();
+                    }
+                );
+            }
+        };
+        renderPagedOthers();
     } else {
         // Kasus 2: RESILIENT FALLBACK (Groq offline atau format error)
         console.warn('[SI:CrossMarket] Evaluasi AI Groq null -> Menjalankan Fallback Deterministik dari Exa');
@@ -1601,14 +1670,24 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
         }
 
         const remaining = balanceByMarketplace(prioritized.filter(c => c !== bestPick && c !== cheapestPick));
-        if (remaining.length > 0 && els.otherResultsSection) {
-            const displayCount = Math.min(remaining.length, MAX_DISPLAY_CANDIDATES);
+        const renderPagedFallbackOthers = () => {
+            if (!(remaining.length > 0 && els.otherResultsSection)) {
+                hide(els.otherResultsSection);
+                if (els.otherResultsPaginationBar) hide(els.otherResultsPaginationBar);
+                return;
+            }
+            const capped = remaining.slice(0, MAX_DISPLAY_CANDIDATES);
+            const totalPages = Math.max(1, Math.ceil(capped.length / OTHER_RESULTS_PAGE_SIZE));
+            otherResultsPage = Math.min(Math.max(1, otherResultsPage), totalPages);
+            const start = (otherResultsPage - 1) * OTHER_RESULTS_PAGE_SIZE;
+            const visibleOthers = capped.slice(start, start + OTHER_RESULTS_PAGE_SIZE);
+
             els.otherResultsSection.innerHTML = `
                 <div class="section-title-wrap" style="margin-bottom: 6px;">
-                    <h3 class="section-title font-heading">Alternatif Lainnya (${displayCount})</h3>
+                    <h3 class="section-title font-heading">Pilihan Toko Lainnya (${capped.length})</h3>
                 </div>
                 <div class="other-deals-list">
-                    ${remaining.slice(0, MAX_DISPLAY_CANDIDATES).map(o => {
+                    ${visibleOthers.map(o => {
                         const m = getMarketplaceBadge(o.marketplace || (o.url ? new window.SearchClient().getMarketplace(o.url) : 'Marketplace'));
                         const sStatus = o.spec_status || o.specStatus || 'EXACT';
                         const sInfo = specMap[sStatus] || specMap.EXACT;
@@ -1638,9 +1717,20 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                 </div>
             `;
             show(els.otherResultsSection);
-        } else {
-            hide(els.otherResultsSection);
-        }
+            if (els.otherResultsPaginationBar) {
+                renderCompactPagination(
+                    els.otherResultsPaginationBar,
+                    capped.length,
+                    otherResultsPage,
+                    OTHER_RESULTS_PAGE_SIZE,
+                    (p) => {
+                        otherResultsPage = p;
+                        renderPagedFallbackOthers();
+                    }
+                );
+            }
+        };
+        renderPagedFallbackOthers();
     }
 }
 
@@ -2433,6 +2523,8 @@ function resetPanelState({ keepSrp = false } = {}) {
     if (!keepSrp) hide(els.srpCollectorSection);
 
     if (els.searchResults) els.searchResults.innerHTML = '';
+    if (els.searchResultsPaginationBar) hide(els.searchResultsPaginationBar);
+    if (els.otherResultsPaginationBar) hide(els.otherResultsPaginationBar);
     if (els.similarRecsList) els.similarRecsList.innerHTML = '';
     setLoadingState(true, 'Mendeteksi halaman produk...');
 }
@@ -2579,9 +2671,6 @@ async function init() {
     if (els.exaSearchBtn) {
         els.exaSearchBtn.addEventListener('click', onExaSearchClick);
     }
-    if (els.saveToWatchlistBtn) {
-        els.saveToWatchlistBtn.addEventListener('click', onSaveToWatchlistClick);
-    }
     if (els.verifyWarrantyDeepBtn) {
         els.verifyWarrantyDeepBtn.addEventListener('click', onVerifyWarrantyDeepClick);
     }
@@ -2600,6 +2689,7 @@ async function init() {
             btn.classList.add('active');
             btn.setAttribute('aria-selected', 'true');
             activeMarketplaceTab = btn.getAttribute('data-source') || 'all';
+            searchResultsPage = 1;
             renderMarketplaceTabResults();
         });
     });
@@ -2834,22 +2924,42 @@ function renderMarketplaceTabResults() {
         else if (activeMarketplaceTab === 'exa') emptyMsg = 'Tidak ada produk ditemukan di Exa';
 
         els.searchResults.innerHTML = `
-            <div class="marketplace-empty-notice font-heading" style="font-size: 0.82rem; color: #64748B; padding: 18px 12px; text-align: center; border: 2px dashed #CBD5E1; border-radius: 12px; background: #F8FAFC;">
+            <div class="marketplace-empty-notice font-heading" style="font-size: 0.82rem; color: #52524C; padding: 18px 12px; text-align: center; border: 1px dashed #E6E6E0; border-radius: 12px; background: #F9F9F7;">
                 ${emptyMsg}
             </div>
         `;
+        if (els.searchResultsPaginationBar) hide(els.searchResultsPaginationBar);
         return;
     }
 
+    const totalPages = Math.max(1, Math.ceil(activeCandidates.length / SEARCH_RESULTS_PAGE_SIZE));
+    searchResultsPage = Math.min(Math.max(1, searchResultsPage), totalPages);
+    const start = (searchResultsPage - 1) * SEARCH_RESULTS_PAGE_SIZE;
+    const pagedCandidates = activeCandidates.slice(start, start + SEARCH_RESULTS_PAGE_SIZE);
+
     const showBadge = (activeMarketplaceTab === 'all');
-    activeCandidates.forEach(cand => {
+    pagedCandidates.forEach(cand => {
         const card = createCandidateCard(cand, showBadge);
         els.searchResults.appendChild(card);
     });
+
+    if (els.searchResultsPaginationBar) {
+        renderCompactPagination(
+            els.searchResultsPaginationBar,
+            activeCandidates.length,
+            searchResultsPage,
+            SEARCH_RESULTS_PAGE_SIZE,
+            (p) => {
+                searchResultsPage = p;
+                renderMarketplaceTabResults();
+            }
+        );
+    }
 }
 
 function renderNativeCandidates(candidates = []) {
     currentCandidatesList = Array.isArray(candidates) ? candidates : [];
+    searchResultsPage = 1;
     renderMarketplaceTabResults();
 }
 
@@ -3133,46 +3243,6 @@ function renderBundleChecklist(bundle) {
     });
 
     show(els.assistiveCartSection);
-}
-
-async function onSaveToWatchlistClick() {
-    if (!currentAnalysisData || !currentAnalysisData.product) {
-        if (els.watchlistSyncFeedback) {
-            show(els.watchlistSyncFeedback);
-            els.watchlistSyncFeedback.textContent = 'Analisis produk belum selesai. Buka halaman produk terlebih dahulu.';
-        }
-        return;
-    }
-
-    if (els.saveToWatchlistBtn) els.saveToWatchlistBtn.disabled = true;
-    if (els.watchlistSyncFeedback) {
-        show(els.watchlistSyncFeedback);
-        els.watchlistSyncFeedback.textContent = 'Menyimpan produk ke Watchlist...';
-    }
-
-    try {
-        const res = await new Promise((resolve) => {
-            chrome.runtime.sendMessage({
-                action: 'SYNC_PRODUCT_TO_WATCHLIST',
-                product: currentAnalysisData.product,
-                allowLocalDevBypass: true
-            }, (reply) => resolve(reply));
-        });
-
-        if (els.watchlistSyncFeedback) {
-            if (res && res.success) {
-                els.watchlistSyncFeedback.textContent = '✅ Tersimpan ke Smart Watchlist! Pantau grafik di Web Command Center.';
-            } else {
-                els.watchlistSyncFeedback.textContent = `⚠️ ${res?.error || 'Gagal menyimpan ke Watchlist.'}`;
-            }
-        }
-    } catch (err) {
-        if (els.watchlistSyncFeedback) {
-            els.watchlistSyncFeedback.textContent = `❌ ${err.message}`;
-        }
-    } finally {
-        if (els.saveToWatchlistBtn) els.saveToWatchlistBtn.disabled = false;
-    }
 }
 
 /**
@@ -3821,8 +3891,14 @@ function renderSrpSection() {
             els.srpResultsList.innerHTML = hasItems
                 ? '<div class="empty-note">Tidak ada kandidat yang cocok dengan filter aktif.</div>'
                 : '';
+            if (els.srpPaginationBar) hide(els.srpPaginationBar);
         } else {
-            els.srpResultsList.innerHTML = visibleItems.map((it, idx) => {
+            const totalSrpPages = Math.max(1, Math.ceil(visibleItems.length / SRP_UI_PAGE_SIZE));
+            srpUiPage = Math.min(Math.max(1, srpUiPage), totalSrpPages);
+            const srpStart = (srpUiPage - 1) * SRP_UI_PAGE_SIZE;
+            const pagedSrpItems = visibleItems.slice(srpStart, srpStart + SRP_UI_PAGE_SIZE);
+
+            els.srpResultsList.innerHTML = pagedSrpItems.map((it, idx) => {
                 const priceDisplay = (it.hasPriceRange && it.priceMax > it.priceMin)
                     ? `${formatShortRupiah(it.priceMin)} - ${formatShortRupiah(it.priceMax)}`
                     : formatSrpRupiah(it.price);
@@ -3837,11 +3913,26 @@ function renderSrpSection() {
                             ${it.rating ? `<span class="similar-rating-tag">★ ${escapeHtml(String(it.rating))}</span>` : ''}
                         </div>
                     </div>
-                    <button type="button" class="compact-card-cta" data-srp-audit-url="${escapeHtml(it.url || '')}" data-srp-basket-idx="${idx}">Audit</button>
+                    <button type="button" class="compact-card-cta" data-srp-audit-url="${escapeHtml(it.url || '')}" data-srp-basket-idx="${srpStart + idx}">Audit</button>
                 </div>
             `;
             }).join('');
+
+            if (els.srpPaginationBar) {
+                renderCompactPagination(
+                    els.srpPaginationBar,
+                    visibleItems.length,
+                    srpUiPage,
+                    SRP_UI_PAGE_SIZE,
+                    (p) => {
+                        srpUiPage = p;
+                        renderSrpSection();
+                    }
+                );
+            }
         }
+    } else if (els.srpPaginationBar) {
+        hide(els.srpPaginationBar);
     }
 
     renderSrpHistoryChips();
@@ -4307,6 +4398,7 @@ function initSrpControls() {
         btn.addEventListener('click', () => {
             srpState.filters[key] = !srpState.filters[key];
             btn.setAttribute('aria-pressed', srpState.filters[key] ? 'true' : 'false');
+            srpUiPage = 1;
             renderSrpSection();
         });
     };
@@ -4431,7 +4523,7 @@ function initSrpControls() {
             const chosen = items[idx];
             if (!chosen) return;
             await window.ProjectBasket.addItem({
-                projectName: els.basketProjectInput?.value || srpState.keyword || 'Proyek Belanja',
+                projectName: srpState.keyword || 'Riset Produk',
                 url: chosen.url,
                 title: chosen.title,
                 marketplace: chosen.marketplace || srpState.marketplace,
@@ -4439,11 +4531,7 @@ function initSrpControls() {
                 rating: chosen.rating,
                 seller: chosen.shopName || null
             });
-            await refreshProjectBasketUi();
-            if (els.projectBasketNotice) {
-                els.projectBasketNotice.textContent = 'Kandidat SRP ditambahkan ke Project Basket.';
-                show(els.projectBasketNotice);
-            }
+            btn.textContent = 'Tersimpan';
         });
     }
 }
@@ -4453,7 +4541,6 @@ function initSrpControls() {
 // =========================================================================
 
 let latestVariantReport = null;
-let latestFakeDiscount = null;
 
 function renderCopilotQuickChips() {
     if (!els.copilotQuickChips) return;
@@ -4478,7 +4565,7 @@ function renderCopilotQuickChips() {
 
 function setBuyerSubTab(tabName) {
     if (typeof document === 'undefined') return;
-    const valid = ['decision', 'reviews', 'saved'].includes(tabName) ? tabName : 'decision';
+    const valid = ['decision', 'reviews'].includes(tabName) ? tabName : 'decision';
     document.querySelectorAll('[data-buyer-tab]').forEach((btn) => {
         const active = btn.getAttribute('data-buyer-tab') === valid;
         btn.classList.toggle('active', active);
@@ -4561,161 +4648,6 @@ function renderVariantPainPoints(reviews, tabId) {
     show(els.variantReviewSection);
 }
 
-function buildPriceHistorySvgElement(points) {
-    if (!window.PriceHistoryStore || typeof document === 'undefined') return null;
-    const metrics = window.PriceHistoryStore.buildSparklineMetrics(points, 240, 56, 6);
-    if (!metrics.valid) return null;
-
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${metrics.width} ${metrics.height}`);
-    svg.setAttribute('width', '100%');
-    svg.setAttribute('height', String(metrics.height));
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', 'Grafik tren harga lokal');
-
-    const polyline = document.createElementNS(svgNS, 'polyline');
-    polyline.setAttribute('fill', 'none');
-    polyline.setAttribute('stroke', '#D44318');
-    polyline.setAttribute('stroke-width', '2.2');
-    polyline.setAttribute('points', metrics.polyline);
-    svg.appendChild(polyline);
-
-    metrics.coords.forEach((pt) => {
-        const dot = document.createElementNS(svgNS, 'circle');
-        dot.setAttribute('cx', String(pt.x));
-        dot.setAttribute('cy', String(pt.y));
-        dot.setAttribute('r', '2.8');
-        dot.setAttribute('fill', '#111827');
-        svg.appendChild(dot);
-    });
-    return svg;
-}
-
-async function updatePriceHistoryUi(product) {
-    if (!window.PriceHistoryStore || !product?.url || !product?.price) return;
-    const record = await window.PriceHistoryStore.recordPriceObservation(product);
-    const points = record?.points || [];
-    const report = window.PriceHistoryStore.detectFakeDiscount(points, product.price, product.originalPrice);
-    latestFakeDiscount = report;
-
-    if (els.fakeDiscountBadge) {
-        const clsMap = {
-            GENUINE_DISCOUNT: 'status-badge green',
-            SUSPICIOUS_MARKUP: 'status-badge red',
-            NORMAL_PRICE: 'status-badge neutral',
-            INSUFFICIENT_HISTORY: 'status-badge neutral'
-        };
-        els.fakeDiscountBadge.className = clsMap[report.status] || 'status-badge neutral';
-        els.fakeDiscountBadge.textContent = report.badgeLabel;
-    }
-    if (els.fakeDiscountDesc) {
-        els.fakeDiscountDesc.textContent = report.explanation;
-    }
-    if (els.priceHistorySvgWrap) {
-        els.priceHistorySvgWrap.innerHTML = '';
-        const svg = buildPriceHistorySvgElement(points);
-        if (svg) {
-            els.priceHistorySvgWrap.appendChild(svg);
-            show(els.priceHistorySvgWrap);
-        } else {
-            hide(els.priceHistorySvgWrap);
-        }
-    }
-    if (els.watchlistTargetInput && !els.watchlistTargetInput.value && product.price > 100) {
-        els.watchlistTargetInput.value = String(Math.max(100, Math.round(product.price * 0.9)));
-    }
-}
-
-async function refreshLocalWatchlistUi() {
-    if (!window.PriceHistoryStore || !els.localWatchlistList) return;
-    const items = await window.PriceHistoryStore.listWatchlist();
-    els.localWatchlistList.innerHTML = '';
-    if (items.length === 0) {
-        els.localWatchlistList.innerHTML = '<div class="empty-note">Belum ada produk dalam Watchlist lokal.</div>';
-        return;
-    }
-    items.slice(0, 12).forEach((item) => {
-        const row = document.createElement('div');
-        row.className = 'local-item-row';
-
-        const info = document.createElement('div');
-        info.className = 'local-item-info';
-        const link = document.createElement('a');
-        link.className = 'local-item-title';
-        link.href = item.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = item.title;
-        const sub = document.createElement('div');
-        sub.className = 'local-item-sub tabular-nums';
-        sub.textContent = `Saat ini ${formatPrice(item.currentPrice)} · Target ${formatPrice(item.targetPrice)}`;
-        info.appendChild(link);
-        info.appendChild(sub);
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-secondary btn-xs';
-        delBtn.textContent = 'Hapus';
-        delBtn.addEventListener('click', async () => {
-            await window.PriceHistoryStore.removeFromWatchlist(item.id);
-            await refreshLocalWatchlistUi();
-        });
-
-        row.appendChild(info);
-        row.appendChild(delBtn);
-        els.localWatchlistList.appendChild(row);
-    });
-}
-
-async function refreshProjectBasketUi() {
-    if (!window.ProjectBasket || !els.projectBasketList) return;
-    const items = await window.ProjectBasket.listItems();
-    const summary = window.ProjectBasket.computeBasketSummary(items);
-
-    if (els.basketSummaryLine) {
-        els.basketSummaryLine.textContent = `${summary.itemCount} produk tersimpan · Estimasi Total ${formatPrice(summary.totalEstimatedIdr)}`;
-    }
-
-    els.projectBasketList.innerHTML = '';
-    if (items.length === 0) {
-        els.projectBasketList.innerHTML = '<div class="empty-note">Belum ada produk di Project Basket.</div>';
-        return;
-    }
-
-    items.slice(0, 15).forEach((it) => {
-        const row = document.createElement('div');
-        row.className = 'local-item-row';
-
-        const info = document.createElement('div');
-        info.className = 'local-item-info';
-        const link = document.createElement('a');
-        link.className = 'local-item-title';
-        link.href = it.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = `[${it.projectName}] ${it.title}`;
-        const sub = document.createElement('div');
-        sub.className = 'local-item-sub tabular-nums';
-        sub.textContent = `${String(it.marketplace || '').toUpperCase()} · ${formatPrice(it.price)}`;
-        info.appendChild(link);
-        info.appendChild(sub);
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'btn btn-secondary btn-xs';
-        delBtn.textContent = 'Hapus';
-        delBtn.addEventListener('click', async () => {
-            await window.ProjectBasket.removeItem(it.id);
-            await refreshProjectBasketUi();
-        });
-
-        row.appendChild(info);
-        row.appendChild(delBtn);
-        els.projectBasketList.appendChild(row);
-    });
-}
-
 async function onCopilotAsk(customQuestion = null) {
     const question = String(customQuestion !== null ? customQuestion : (els.copilotInput?.value || '')).trim();
     if (!question || !els.copilotAnswerBox) return;
@@ -4730,8 +4662,7 @@ async function onCopilotAsk(customQuestion = null) {
         const context = {
             product: currentAnalysisData?.product || null,
             ultimateDeal: currentAnalysisData?.ultimateDeal || null,
-            variantReport: latestVariantReport,
-            fakeDiscount: latestFakeDiscount
+            variantReport: latestVariantReport
         };
         const res = await withTimeout(
             ai.answerProductQuestion(question, context, 'buyer'),
@@ -4764,7 +4695,6 @@ function updateBuyerWorkspaceFromAnalysis(data, tabId) {
         renderVariantPainPoints(reviews, tabId);
     }
     if (product) {
-        updatePriceHistoryUi(product).catch(() => {});
         // Simpan ringkasan audit PDP non-PII untuk Web App Command Center (/assistant) dan sinkronkan ke Supabase Cloud
         const pdpAuditPayload = {
             marketplace: data.marketplace || product.source || 'shopee',
@@ -4831,17 +4761,41 @@ function initThreePillarsControls() {
         });
     }
 
-    // Quick Action Buttons (+ Watchlist & + Project)
-    if (els.quickWatchlistBtn) {
-        els.quickWatchlistBtn.addEventListener('click', () => {
-            setBuyerSubTab('saved');
-            if (els.addLocalWatchlistBtn) els.addLocalWatchlistBtn.click();
-        });
-    }
+    // Quick Action (+ Riset Produk)
     if (els.quickProjectBtn) {
-        els.quickProjectBtn.addEventListener('click', () => {
-            setBuyerSubTab('saved');
-            if (els.addCurrentToBasketBtn) els.addCurrentToBasketBtn.click();
+        els.quickProjectBtn.addEventListener('click', async () => {
+            const product = currentAnalysisData?.product;
+            if (!product || !product.url) return;
+            if (window.ProjectBasket) {
+                await window.ProjectBasket.addItem({
+                    projectName: 'Riset Produk',
+                    url: product.url,
+                    title: product.title,
+                    marketplace: currentAnalysisData?.marketplace || product.source,
+                    price: product.price,
+                    rating: product.rating,
+                    seller: product.seller?.name || product.seller || null
+                });
+            }
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                chrome.runtime.sendMessage({
+                    action: 'UPSERT_SELLER_PROJECT_CLOUD',
+                    product: {
+                        url: product.url,
+                        title: product.title,
+                        marketplace: currentAnalysisData?.marketplace || product.source,
+                        price: product.price,
+                        rating: product.rating,
+                        shopName: product.seller?.name || product.seller || null
+                    }
+                }, () => {});
+            }
+            if (els.quickProjectBtn) {
+                els.quickProjectBtn.textContent = 'Tersimpan';
+                setTimeout(() => {
+                    if (els.quickProjectBtn) els.quickProjectBtn.textContent = '+ Riset Produk';
+                }, 2000);
+            }
         });
     }
 
@@ -4861,115 +4815,7 @@ function initThreePillarsControls() {
         });
     }
 
-    if (els.addLocalWatchlistBtn) {
-        els.addLocalWatchlistBtn.addEventListener('click', async () => {
-            const product = currentAnalysisData?.product;
-            const targetPrice = Number(els.watchlistTargetInput?.value || 0);
-            if (!product || !product.url || targetPrice < 100 || !window.PriceHistoryStore) {
-                if (els.localWatchlistNotice) {
-                    els.localWatchlistNotice.textContent = 'Buka produk aktif dan isi target harga valid (>= Rp 100).';
-                    show(els.localWatchlistNotice);
-                }
-                return;
-            }
-            await window.PriceHistoryStore.addToWatchlist({
-                url: product.url,
-                title: product.title,
-                marketplace: currentAnalysisData?.marketplace || product.source,
-                currentPrice: product.price,
-                targetPrice,
-                imageUrl: product.imageUrl
-            });
-            await refreshLocalWatchlistUi();
-            if (els.localWatchlistNotice) {
-                els.localWatchlistNotice.textContent = `Produk ditambahkan ke Watchlist lokal (target ${formatPrice(targetPrice)}).`;
-                show(els.localWatchlistNotice);
-            }
-        });
-    }
-
-    if (els.checkWatchlistNowBtn) {
-        els.checkWatchlistNowBtn.addEventListener('click', async () => {
-            if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
-            els.checkWatchlistNowBtn.disabled = true;
-            try {
-                const res = await new Promise((resolve) => {
-                    chrome.runtime.sendMessage({ action: 'CHECK_LOCAL_WATCHLIST_NOW' }, (r) => resolve(r));
-                });
-                await refreshLocalWatchlistUi();
-                if (els.localWatchlistNotice) {
-                    els.localWatchlistNotice.textContent = res?.success
-                        ? `Pemeriksaan selesai: ${res.checked || 0} item dicek, ${res.alertsTriggered || 0} notifikasi terpicu.`
-                        : 'Pemeriksaan Watchlist selesai.';
-                    show(els.localWatchlistNotice);
-                }
-            } finally {
-                els.checkWatchlistNowBtn.disabled = false;
-            }
-        });
-    }
-
-    if (els.addCurrentToBasketBtn) {
-        els.addCurrentToBasketBtn.addEventListener('click', async () => {
-            const product = currentAnalysisData?.product;
-            if (!product || !product.url || !window.ProjectBasket) {
-                if (els.projectBasketNotice) {
-                    els.projectBasketNotice.textContent = 'Buka halaman produk terlebih dahulu untuk menambah ke Project Basket.';
-                    show(els.projectBasketNotice);
-                }
-                return;
-            }
-            await window.ProjectBasket.addItem({
-                projectName: els.basketProjectInput?.value || 'Proyek Belanja',
-                url: product.url,
-                title: product.title,
-                marketplace: currentAnalysisData?.marketplace || product.source,
-                price: product.price,
-                rating: product.rating,
-                seller: product.seller?.name || product.seller || null
-            });
-            await refreshProjectBasketUi();
-            if (els.projectBasketNotice) {
-                els.projectBasketNotice.textContent = 'Produk ditambahkan ke Project Basket.';
-                show(els.projectBasketNotice);
-            }
-        });
-    }
-
-    if (els.basketExportCsvBtn) {
-        els.basketExportCsvBtn.addEventListener('click', async () => {
-            if (!window.ProjectBasket) return;
-            const items = await window.ProjectBasket.listItems();
-            if (!items.length) return;
-            const csv = window.ProjectBasket.exportBasketCsv(items);
-            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `project-basket-${Date.now()}.csv`;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-        });
-    }
-
-    if (els.basketCopyJsonBtn) {
-        els.basketCopyJsonBtn.addEventListener('click', async () => {
-            if (!window.ProjectBasket || !navigator.clipboard) return;
-            const items = await window.ProjectBasket.listItems();
-            if (!items.length) return;
-            try {
-                await navigator.clipboard.writeText(window.ProjectBasket.exportBasketJson(items));
-                if (els.projectBasketNotice) {
-                    els.projectBasketNotice.textContent = `${items.length} item Project Basket disalin sebagai JSON.`;
-                    show(els.projectBasketNotice);
-                }
-            } catch (_) { }
-        });
-    }
-
     renderCopilotQuickChips();
-    refreshLocalWatchlistUi().catch(() => {});
-    refreshProjectBasketUi().catch(() => {});
 
     if (typeof window !== 'undefined') {
         window.__SI_DEBUG__ = {
@@ -5006,7 +4852,7 @@ if (typeof module !== 'undefined' && module.exports) {
         analyzeActiveProduct,
         withTimeout,
         isSupportedMarketplaceUrl,
-        buildPriceHistorySvgElement,
+        renderCompactPagination,
         getAnalyzeDebugState: () => ({
             runCount: analyzeRunCount,
             isAnalyzing,

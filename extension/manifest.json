@@ -1,8 +1,8 @@
 {
     "manifest_version": 3,
     "name": "Shopping Intelligence",
-    "version": "0.3.0",
-    "description": "Sebelum checkout, cek dulu — hemat duit, nggak nyesel.",
+    "version": "1.9.0",
+    "description": "Sebelum checkout, cek kelayakan, bandingkan 4 marketplace, dan lakukan riset pasar dalam satu klik.",
     "permissions": [
         "activeTab",
         "tabs",

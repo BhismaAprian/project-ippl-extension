@@ -42,6 +42,7 @@
         .shop-card {
             background: #FFFFFF;
             border: 1px solid #E6E6E0;
+            border-left: 3px solid #D44318;
             border-radius: 18px;
             padding: 13px 16px;
             display: flex;
@@ -84,11 +85,11 @@
         }
         .btn-primary:hover:not(:disabled) { background: #2E2D2B; }
         .btn-vermilion {
-            background: #D44318;
+            background: #1A1918;
             color: #FFFFFF;
-            border-color: #D44318;
+            border-color: #1A1918;
         }
-        .btn-vermilion:hover:not(:disabled) { background: #C73B12; }
+        .btn-vermilion:hover:not(:disabled) { background: #2E2D2B; }
         .status-pill {
             background: #EBF7EE;
             color: #166534;

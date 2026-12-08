@@ -10,7 +10,7 @@
 const _win = typeof window !== 'undefined' ? window : root;
 if (_win) {
     _win.APP_NAME = 'Shopping Intelligence';
-    _win.APP_VERSION = '0.3.0';
+    _win.APP_VERSION = '1.9.0';
 
     _win.MESSAGES = {
         NOT_PRODUCT_PAGE: 'Halaman ini bukan halaman produk MARKETPLACE',
