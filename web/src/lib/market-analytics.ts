@@ -570,7 +570,7 @@ export function calculateMarginAndRoas(
     if (vsMedianPct < -10) {
       vsMedianLabel = `${Math.abs(vsMedianPct)}% lebih murah dari Median Pasar (${formatRp(marketMedianPrice)})`;
     } else if (vsMedianPct > 15) {
-      vsMedianLabel = `${vsMedianPct}% di atas Median Pasar (${formatRp(marketMedianPrice)}) — butuh diferensiasi kuat`;
+      vsMedianLabel = `${vsMedianPct}% di atas Median Pasar (${formatRp(marketMedianPrice)}) - butuh diferensiasi kuat`;
     } else {
       vsMedianLabel = `Selaras dengan Median Pasar (${formatRp(marketMedianPrice)}, selisih ${vsMedianPct >= 0 ? '+' : ''}${vsMedianPct}%)`;
     }

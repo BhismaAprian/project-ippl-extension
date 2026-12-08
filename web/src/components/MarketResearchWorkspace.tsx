@@ -46,6 +46,7 @@ import {
 import type { WebSrpItem } from '@/lib/extension-bridge';
 import { saveCompetitorLabTarget } from '@/lib/session-store';
 import { HistoricalTrendDiffPanel } from '@/components/HistoricalTrendDiffPanel';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
@@ -120,7 +121,8 @@ export function MarketResearchWorkspace() {
   const [tableFilter, setTableFilter] = useState<TableFilterKey>('all');
   const [bucketFilter, setBucketFilter] = useState<BucketFilter | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showAllRows, setShowAllRows] = useState(false);
+  const [tablePage, setTablePage] = useState(1);
+  const [tablePageSize, setTablePageSize] = useState(10);
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({});
@@ -279,7 +281,15 @@ export function MarketResearchWorkspace() {
   }, [activeSession, searchQuery, tableFilter, bucketFilter]);
 
   const excludedSet = useMemo(() => new Set(activeSession?.excludedIds || []), [activeSession]);
-  const visibleRows = showAllRows ? filteredTableItems : filteredTableItems.slice(0, 50);
+
+  useEffect(() => {
+    setTablePage(1);
+  }, [activeSession?.id, searchQuery, tableFilter, bucketFilter]);
+
+  const { pageItems: pagedRows, safePage: safeTablePage, startIndex: tableStartIndex } = useMemo(
+    () => paginateItems(filteredTableItems, tablePage, tablePageSize),
+    [filteredTableItems, tablePage, tablePageSize]
+  );
 
   function handleToggleExclude(url: string) {
     if (!activeSession) return;
@@ -574,28 +584,28 @@ export function MarketResearchWorkspace() {
         </div>
       </section>
 
-      {/* 8 KPI Ledger Grid (Hanya 1 Vermilion Focus Card) */}
+      {/* 8 KPI Ledger Grid (Clean Light Editorial Bento - Zero Full-Orange Card) */}
       <section aria-label="8 Metrik Utama Pasar" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="ledger-focus-card p-5 flex flex-col justify-between gap-2">
+        <div className="ledger-highlight-card p-5 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-white/85">Estimasi Market Size (30 hari)</span>
-            <span className="px-2 py-0.5 rounded-full bg-white/20 text-[11px] font-semibold">
+            <span className="text-xs font-semibold text-[#52524C]">Estimasi Omzet Pasar (30 Hari)</span>
+            <span className="px-2 py-0.5 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-[11px] font-semibold text-[#1A1918] tabular-nums">
               Skor {kpis.opportunityScore}/100
             </span>
           </div>
-          <div className="text-2xl sm:text-[32px] leading-none display-num text-white">
+          <div className="text-2xl sm:text-[32px] leading-none display-num text-[#1A1918]">
             ~{formatShortRp(kpis.marketSizeEst30d)}
           </div>
           <div className="space-y-1.5">
-            <div className="h-2 rounded-full bg-white/20 overflow-hidden">
+            <div className="h-2.5 rounded-[6px] hatch-neutral border border-[#E6E6E0]/70 overflow-hidden">
               <div
-                className="h-full rounded-full bg-white"
+                className="h-full rounded-[5px] hatch-vermilion"
                 style={{ width: `${Math.min(100, Math.max(8, kpis.opportunityScore))}%` }}
               />
             </div>
-            <div className="text-xs text-white/90">
-              Peluang: {kpis.opportunityLabel}
-              {compareKpis ? ` • Pembanding: ~${formatShortRp(compareKpis.marketSizeEst30d)}` : ''}
+            <div className="text-xs text-[#52524C]">
+              Perkiraan penjualan seluruh toko/bln ({kpis.opportunityLabel})
+              {compareKpis ? ` · B: ~${formatShortRp(compareKpis.marketSizeEst30d)}` : ''}
             </div>
           </div>
         </div>
@@ -1104,7 +1114,7 @@ export function MarketResearchWorkspace() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6E6E0]">
-              {visibleRows.map((it, idx) => {
+              {pagedRows.map((it, idx) => {
                 const isExcluded = excludedSet.has(it.url);
                 const isSaved = Boolean(savedUrls[it.url]);
                 const mSold = computeMonthlySold(it);
@@ -1113,7 +1123,7 @@ export function MarketResearchWorkspace() {
 
                 return (
                   <tr key={it.url} className={isExcluded ? 'bg-[#F4F4F2] opacity-60' : 'bg-white hover:bg-[#F9F9F7]'}>
-                    <td className="p-3 font-semibold tabular-nums text-[#52524C]">{idx + 1}</td>
+                    <td className="p-3 font-semibold tabular-nums text-[#52524C]">{tableStartIndex + idx + 1}</td>
                     <td className="p-3">
                       <a
                         href={it.url}
@@ -1200,17 +1210,17 @@ export function MarketResearchWorkspace() {
           </table>
         </div>
 
-        {filteredTableItems.length > 50 && (
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => setShowAllRows((prev) => !prev)}
-              className="btn-secondary text-xs min-h-[40px]"
-            >
-              {showAllRows ? 'Tampilkan 50 Baris Pertama' : `Tampilkan Semua (${filteredTableItems.length} Produk)`}
-            </button>
-          </div>
-        )}
+        <LedgerPagination
+          totalItems={filteredTableItems.length}
+          currentPage={safeTablePage}
+          pageSize={tablePageSize}
+          onPageChange={setTablePage}
+          onPageSizeChange={(sz) => {
+            setTablePageSize(sz);
+            setTablePage(1);
+          }}
+          itemLabel="produk"
+        />
       </section>
 
       {activeSession && (

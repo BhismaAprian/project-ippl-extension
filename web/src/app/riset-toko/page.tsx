@@ -23,6 +23,7 @@ import {
 import type { StoreMirrorResponse } from '@/lib/extension-bridge';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
 import { HistoricalTrendDiffPanel } from '@/components/HistoricalTrendDiffPanel';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 export default function RisetTokoPage() {
@@ -46,6 +47,10 @@ export default function RisetTokoPage() {
   const [mirrorLoading, setMirrorLoading] = useState(false);
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [mirrorResult, setMirrorResult] = useState<StoreMirrorResponse | null>(null);
+  const [oosPage, setOosPage] = useState(1);
+  const [prodPage, setProdPage] = useState(1);
+  const [prodPageSize, setProdPageSize] = useState(10);
+  const [complaintPage, setComplaintPage] = useState(1);
   const [oosArbState, setOosArbState] = useState<
     Record<string, { loading?: boolean; text?: string; error?: string }>
   >({});
@@ -87,7 +92,26 @@ export default function RisetTokoPage() {
     setMirrorResult(null);
     setMirrorError(null);
     setOosArbState({});
-  }, [activeShop?.id]);
+    setOosPage(1);
+    setProdPage(1);
+    setComplaintPage(1);
+  }, [activeShop?.id, includeOutOfStock]);
+
+  const { pageItems: pagedOos, safePage: safeOosPage } = useMemo(
+    () => paginateItems(oosOpportunities, oosPage, 10),
+    [oosOpportunities, oosPage]
+  );
+
+  const { pageItems: pagedTopProducts, safePage: safeProdPage } = useMemo(
+    () => paginateItems(displayedTopProducts, prodPage, prodPageSize),
+    [displayedTopProducts, prodPage, prodPageSize]
+  );
+
+  const complaintsList = activeShop?.lowStarComplaints || [];
+  const { pageItems: pagedComplaints, safePage: safeComplaintPage } = useMemo(
+    () => paginateItems(complaintsList, complaintPage, 10),
+    [complaintsList, complaintPage]
+  );
 
   async function handleRunStoreMirror() {
     if (!activeShop || !summary) return;
@@ -263,15 +287,15 @@ export default function RisetTokoPage() {
 
       {activeShop && summary ? (
         <>
-          {/* KPI Grid (Single Vermilion Focus Card) */}
+          {/* KPI Grid (Clean Light Editorial Bento) */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="ledger-focus-card p-5 space-y-1.5">
-              <span className="text-xs text-white/85 font-medium">Estimasi Omzet Bulanan Toko</span>
-              <div className="text-2xl sm:text-[32px] leading-none display-num text-white">
+            <div className="ledger-highlight-card p-5 space-y-1.5">
+              <span className="text-xs text-[#52524C] font-semibold">Estimasi Omzet Toko (30 Hari)</span>
+              <div className="text-2xl sm:text-[32px] leading-none display-num text-[#1A1918]">
                 ~{formatShortRp(activeShop.estMonthlyRevenueIdr)}
               </div>
-              <p className="text-xs text-white/85">
-                ~{activeShop.estMonthlySold.toLocaleString('id-ID')} pcs terjual/bln
+              <p className="text-xs text-[#52524C]">
+                Perkiraan pemasukan toko (~{activeShop.estMonthlySold.toLocaleString('id-ID')} pcs/bln)
               </p>
             </div>
 
@@ -553,10 +577,10 @@ export default function RisetTokoPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-bold text-[#1A1918]">
-                  Out-of-Stock Opportunity Sniper ({oosOpportunities.length} SKU Habis Terjual Tinggi)
+                  Produk Kompetitor yang Sedang Habis Stok ({oosOpportunities.length})
                 </h2>
                 <p className="text-xs text-[#52524C] mt-0.5">
-                  Produk kompetitor yang stoknya habis saat permintaan masih tinggi; peluang langsung merebut pembeli yang sedang mencari pengganti.
+                  Lihat produk kompetitor yang sedang habis stok agar Anda bisa mengisi kekosongan pasar.
                 </p>
               </div>
             </div>
@@ -566,8 +590,9 @@ export default function RisetTokoPage() {
                 Belum terdeteksi SKU stok habis dengan volume terjual tinggi (&ge;30 pcs) pada snapshot toko ini. Saat memanen halaman toko Shopee/Tokopedia, gulir hingga bagian &quot;Produk Habis&quot; untuk menangkap peluang kekosongan stok.
               </p>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {oosOpportunities.map((opp) => {
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {pagedOos.map((opp) => {
                   const arb = oosArbState[opp.id];
                   const saved = Boolean(savedUrls[opp.url]);
                   return (
@@ -634,7 +659,15 @@ export default function RisetTokoPage() {
                     </div>
                   );
                 })}
-              </div>
+                </div>
+                <LedgerPagination
+                  totalItems={oosOpportunities.length}
+                  currentPage={safeOosPage}
+                  pageSize={10}
+                  onPageChange={setOosPage}
+                  itemLabel="produk habis stok"
+                />
+              </>
             )}
           </section>
 
@@ -658,7 +691,7 @@ export default function RisetTokoPage() {
                 )}
               </div>
               <div className="space-y-2.5">
-                {displayedTopProducts.map((prod) => {
+                {pagedTopProducts.map((prod) => {
                   const saved = Boolean(savedUrls[prod.url]);
                   return (
                     <div
@@ -737,6 +770,18 @@ export default function RisetTokoPage() {
                   );
                 })}
               </div>
+
+              <LedgerPagination
+                totalItems={displayedTopProducts.length}
+                currentPage={safeProdPage}
+                pageSize={prodPageSize}
+                onPageChange={setProdPage}
+                onPageSizeChange={(sz) => {
+                  setProdPageSize(sz);
+                  setProdPage(1);
+                }}
+                itemLabel="produk toko"
+              />
             </div>
 
             <div className="lg:col-span-4 ledger-card p-6 space-y-4">
@@ -748,20 +793,29 @@ export default function RisetTokoPage() {
                   Belum ada catatan keluhan bintang rendah pada snapshot toko ini. Gunakan tab Bedah Kompetitor untuk menganalisa ulasan mentah produk tertentu.
                 </p>
               ) : (
-                <ul className="space-y-2.5 text-xs">
-                  {activeShop.lowStarComplaints.map((c, idx) => (
-                    <li key={idx} className="ledger-subcard p-3.5 space-y-1">
-                      <div className="flex items-center justify-between font-semibold text-[#D44318]">
-                        <span>Bintang {c.starRating || 1}</span>
-                        {c.variant && <span className="text-[#52524C]">Varian: {c.variant}</span>}
-                      </div>
-                      <p className="text-[#1A1918] leading-relaxed">{c.text}</p>
-                      {c.productTitle && (
-                        <p className="text-[11px] text-[#52524C] truncate">{c.productTitle}</p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="space-y-2.5 text-xs">
+                    {pagedComplaints.map((c, idx) => (
+                      <li key={idx} className="ledger-subcard p-3.5 space-y-1">
+                        <div className="flex items-center justify-between font-semibold text-[#D44318]">
+                          <span>Bintang {c.starRating || 1}</span>
+                          {c.variant && <span className="text-[#52524C]">Varian: {c.variant}</span>}
+                        </div>
+                        <p className="text-[#1A1918] leading-relaxed">{c.text}</p>
+                        {c.productTitle && (
+                          <p className="text-[11px] text-[#52524C] truncate">{c.productTitle}</p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                  <LedgerPagination
+                    totalItems={complaintsList.length}
+                    currentPage={safeComplaintPage}
+                    pageSize={10}
+                    onPageChange={setComplaintPage}
+                    itemLabel="keluhan"
+                  />
+                </>
               )}
             </div>
           </section>

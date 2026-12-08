@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bot,
@@ -22,7 +22,19 @@ import {
 import { formatRp } from '@/lib/market-analytics';
 import { loadLocalPdpAudit, saveLocalPdpAudit } from '@/lib/session-store';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
+
+function mapVerdictLabel(verdict?: string): { text: string; badgeCls: string } {
+  const v = String(verdict || '').toUpperCase();
+  if (v === 'BUY' || v === 'LAYAK BELI') {
+    return { text: 'LAYAK BELI', badgeCls: 'bg-[#EBF7EE] text-[#166534] border-emerald-200' };
+  }
+  if (v === 'WAIT' || v === 'TUNDA') {
+    return { text: 'TUNDA', badgeCls: 'bg-[#FDECEC] text-[#B91C1C] border-red-200' };
+  }
+  return { text: 'PERLU CEK', badgeCls: 'bg-[#FEF3C7] text-[#92400E] border-amber-200' };
+}
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -62,7 +74,10 @@ export default function AssistantPage() {
     recommendedAction: string;
     savingsAmount: number;
     marketplaceSummary: Array<{ marketplace: string; count: number; minPrice: number | null; topUrl: string | null }>;
+    matches: Array<{ title: string; url: string; marketplace: string; price: number | null }>;
   } | null>(null);
+  const [offerPage, setOfferPage] = useState(1);
+  const [offerPageSize, setOfferPageSize] = useState(10);
 
   useEffect(() => {
     if (workspacePdpAudit?.product) {
@@ -133,8 +148,10 @@ export default function AssistantPage() {
           summaryNote: data.summaryNote,
           recommendedAction: data.recommendedAction,
           savingsAmount: Number(data.savingsAmount || 0),
-          marketplaceSummary: Array.isArray(data.marketplaceSummary) ? data.marketplaceSummary : []
+          marketplaceSummary: Array.isArray(data.marketplaceSummary) ? data.marketplaceSummary : [],
+          matches: Array.isArray(data.matches) ? data.matches : []
         });
+        setOfferPage(1);
       }
     } finally {
       setComparing(false);
@@ -260,80 +277,153 @@ export default function AssistantPage() {
         </div>
       </section>
 
-      {/* PDP Audit Snapshot */}
-      {pdpAudit && pdpAudit.product && (
-        <section aria-label="Audit Produk PDP dari Extension" className="ledger-focus-card p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-5 h-5 text-white shrink-0" aria-hidden="true" />
-              <h2 className="text-base font-bold text-white">Audit Produk PDP Aktif dari Chrome Extension</h2>
-            </div>
-            {pdpAudit.deal && (
-              <span className="px-3 py-1 rounded-full bg-white text-[#1A1918] font-bold text-xs">
-                {pdpAudit.deal.verdict} · Skor {pdpAudit.deal.dealScore}/100
-              </span>
-            )}
-          </div>
-
-          <div className="rounded-[14px] bg-white text-[#1A1918] p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-            <div className="md:col-span-8 space-y-2">
-              <div className="flex items-center gap-2 flex-wrap">
-                <MarketplaceBadge marketplace={pdpAudit.marketplace} />
-                {pdpAudit.product.seller && (
-                  <span className="text-xs font-medium text-[#52524C]">{pdpAudit.product.seller}</span>
-                )}
+      {/* Pilar 1 & 3 Pembeli: Kelayakan Produk + Ringkasan Ulasan & Garansi (Zero Full-Orange Card) */}
+      {pdpAudit && pdpAudit.product && (() => {
+        const verdictMeta = mapVerdictLabel(pdpAudit.deal?.verdict);
+        const altList = pdpAudit.alternatives || [];
+        const prosList = pdpAudit.reviewSummary?.pros || [];
+        const consList = pdpAudit.reviewSummary?.cons || [];
+        return (
+          <section aria-label="Audit Produk PDP dari Extension" className="ledger-highlight-card p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-[#E6E6E0]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[#D44318] shrink-0" aria-hidden="true" />
+                  <h2 className="text-base font-bold text-[#1A1918]">1. Cek Kelayakan Produk</h2>
+                </div>
+                <p className="text-xs text-[#52524C] mt-0.5">
+                  Penilaian otomatis harga, ulasan pembeli, dan kejelasan garansi dari halaman produk aktif.
+                </p>
               </div>
-              <h3 className="font-bold text-base text-[#1A1918]">{pdpAudit.product.title}</h3>
-              <div className="text-2xl display-num text-[#D44318]">
-                {formatRp(pdpAudit.product.price)}
-              </div>
-              {pdpAudit.deal?.verdictReason && (
-                <p className="text-xs text-[#52524C] leading-relaxed">{pdpAudit.deal.verdictReason}</p>
+              {pdpAudit.deal && (
+                <span className={`px-3 py-1 rounded-[8px] border font-bold text-xs tabular-nums ${verdictMeta.badgeCls}`}>
+                  {verdictMeta.text} · Skor {pdpAudit.deal.dealScore}/100
+                </span>
               )}
             </div>
 
-            <div className="md:col-span-4 flex flex-col gap-2">
-              <a
-                href={pdpAudit.product.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-secondary text-xs min-h-[38px]"
-              >
-                <span>Buka Halaman Produk</span>
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              </a>
-              <button
-                type="button"
-                onClick={() => void handleCheckCheapest4Mp(pdpAudit.product.title)}
-                disabled={comparing}
-                className="btn-accent text-xs min-h-[38px]"
-              >
-                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{comparing ? 'Mencari Termurah…' : 'Cek Termurah 4 Marketplace'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  sendMessage(
-                    `Carikan paket atau alternatif untuk "${pdpAudit.product.title.slice(0, 50)}" dengan budget ${formatRp(pdpAudit.product.price)}`
-                  )
-                }
-                className="btn-primary text-xs min-h-[38px]"
-              >
-                <span>Cari Alternatif di Bundler</span>
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+              <div className="md:col-span-8 space-y-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <MarketplaceBadge marketplace={pdpAudit.marketplace} />
+                  {pdpAudit.product.seller && (
+                    <span className="text-xs font-medium text-[#52524C]">{pdpAudit.product.seller}</span>
+                  )}
+                </div>
+                <h3 className="font-bold text-base text-[#1A1918]">{pdpAudit.product.title}</h3>
+                <div className="text-2xl sm:text-[28px] leading-none display-num text-[#1A1918]">
+                  {formatRp(pdpAudit.product.price)}
+                </div>
+                {pdpAudit.deal?.verdictReason && (
+                  <p className="text-xs text-[#52524C] leading-relaxed">{pdpAudit.deal.verdictReason}</p>
+                )}
 
-      {/* Buyer 4-Marketplace Cheapest Price Checker */}
+                {pdpAudit.deal && (
+                  <div className="grid grid-cols-3 gap-3 pt-1">
+                    {[
+                      { label: 'Harga', val: pdpAudit.deal.priceScore ?? 0 },
+                      { label: 'Ulasan', val: pdpAudit.deal.reviewScore ?? 0 },
+                      { label: 'Garansi', val: pdpAudit.deal.warrantyScore ?? 0 }
+                    ].map((metric) => (
+                      <div key={metric.label} className="ledger-subcard p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-[#52524C]">{metric.label}</span>
+                          <span className="font-bold text-[#1A1918] tabular-nums">{metric.val}%</span>
+                        </div>
+                        <div className="h-2 rounded-full hatch-neutral overflow-hidden">
+                          <div
+                            className="h-full hatch-vermilion rounded-full"
+                            style={{ width: `${Math.max(0, Math.min(100, metric.val))}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-4 flex flex-col gap-2">
+                <a
+                  href={pdpAudit.product.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary text-xs min-h-[38px]"
+                >
+                  <span>Buka Halaman Produk</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckCheapest4Mp(pdpAudit.product.title)}
+                  disabled={comparing}
+                  className="btn-secondary text-xs min-h-[38px]"
+                >
+                  <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{comparing ? 'Mencari Termurah…' : 'Cek Harga 4 Marketplace'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    sendMessage(
+                      `Carikan paket atau alternatif untuk "${pdpAudit.product.title.slice(0, 50)}" dengan budget ${formatRp(pdpAudit.product.price)}`
+                    )
+                  }
+                  className="btn-primary text-xs min-h-[38px]"
+                >
+                  <span>Cari Alternatif di Asisten</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Pilar 3 Pembeli: Ringkasan Ulasan & Garansi */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-[#E6E6E0] text-xs">
+              <div className="ledger-subcard p-4 space-y-2">
+                <div className="font-bold text-[#1A1918]">3. Ringkasan Ulasan Pembeli</div>
+                {prosList.length === 0 && consList.length === 0 ? (
+                  <p className="text-[#52524C]">
+                    Buka bagian ulasan pada halaman produk agar poin kelebihan dan kekurangan ikut terekam.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 text-[#52524C]">
+                    {prosList.slice(0, 2).map((item, idx) => (
+                      <p key={`pro-${idx}`} className="text-[#166534]">
+                        + {typeof item === 'string' ? item : item.text}
+                      </p>
+                    ))}
+                    {consList.slice(0, 2).map((item, idx) => (
+                      <p key={`con-${idx}`} className="text-[#92400E]">
+                        - {typeof item === 'string' ? item : item.text}
+                      </p>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="ledger-subcard p-4 space-y-2">
+                <div className="font-bold text-[#1A1918]">Status Garansi Produk</div>
+                <p className="text-[#52524C]">
+                  {pdpAudit.warranty?.type
+                    ? `${pdpAudit.warranty.type}${pdpAudit.warranty.duration ? ` (${pdpAudit.warranty.duration})` : ''}`
+                    : 'Keterangan garansi belum tertulis jelas; periksa deskripsi toko dan simpan video unboxing.'}
+                </p>
+                {altList.length > 0 && (
+                  <p className="text-[11px] font-semibold text-[#1A1918] tabular-nums">
+                    {altList.length} alternatif marketplace tercatat pada audit terakhir.
+                  </p>
+                )}
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Pilar 2 Pembeli: Perbandingan Harga 4 Marketplace */}
       <section className="ledger-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-bold text-[#1A1918] flex items-center gap-2">
               <Globe className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-              <span>Cek Harga Termurah Lintas 4 Marketplace</span>
+              <span>2. Perbandingan Harga 4 Marketplace</span>
             </h2>
             <p className="text-xs text-[#52524C] mt-0.5">
               Bandingkan penawaran serupa di Shopee, Tokopedia, Lazada, dan Blibli sebelum memutuskan membeli.
@@ -361,37 +451,96 @@ export default function AssistantPage() {
           </button>
         </form>
 
-        {compareResult && (
-          <div className="space-y-3 pt-2 border-t border-[#E6E6E0] text-xs">
-            <div className="ledger-subcard p-4 space-y-1">
-              <p className="font-semibold text-[#1A1918]">{compareResult.summaryNote}</p>
-              <p className="text-[#52524C]">{compareResult.recommendedAction}</p>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {compareResult.marketplaceSummary.map((row) => (
-                <div key={row.marketplace} className="ledger-subcard p-3.5 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <MarketplaceBadge marketplace={row.marketplace} />
-                    <span className="text-[#52524C]">{row.count}</span>
+        {compareResult && (() => {
+          const allOffers = compareResult.matches || [];
+          const { pageItems: pagedOffers, safePage: safeOfferPage } = paginateItems(
+            allOffers,
+            offerPage,
+            offerPageSize
+          );
+          return (
+            <div className="space-y-4 pt-2 border-t border-[#E6E6E0] text-xs">
+              <div className="ledger-subcard p-4 space-y-1">
+                <p className="font-semibold text-[#1A1918]">{compareResult.summaryNote}</p>
+                <p className="text-[#52524C]">{compareResult.recommendedAction}</p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {compareResult.marketplaceSummary.map((row) => (
+                  <div key={row.marketplace} className="ledger-subcard p-3.5 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <MarketplaceBadge marketplace={row.marketplace} />
+                      <span className="text-[#52524C] tabular-nums">{row.count}</span>
+                    </div>
+                    <div className="text-sm font-bold text-[#1A1918] tabular-nums">
+                      {row.minPrice ? formatRp(row.minPrice) : 'Cek listing'}
+                    </div>
+                    {row.topUrl && (
+                      <a
+                        href={row.topUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-semibold text-[#D44318] hover:underline block"
+                      >
+                        Buka penawaran
+                      </a>
+                    )}
                   </div>
-                  <div className="text-sm font-bold text-[#1A1918] tabular-nums">
-                    {row.minPrice ? formatRp(row.minPrice) : 'Cek listing'}
+                ))}
+              </div>
+
+              {allOffers.length > 0 && (
+                <div className="space-y-3">
+                  <div className="overflow-x-auto border border-[#E6E6E0] rounded-[12px]">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#F9F9F7] border-b border-[#E6E6E0] text-[#52524C]">
+                          <th className="p-3 font-semibold">Marketplace</th>
+                          <th className="p-3 font-semibold">Nama Produk</th>
+                          <th className="p-3 font-semibold text-right">Harga</th>
+                          <th className="p-3 font-semibold text-right">Tautan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E6E6E0]">
+                        {pagedOffers.map((item, idx) => (
+                          <tr key={`${item.url}-${idx}`} className="bg-white hover:bg-[#F9F9F7]">
+                            <td className="p-3">
+                              <MarketplaceBadge marketplace={item.marketplace} />
+                            </td>
+                            <td className="p-3 font-medium text-[#1A1918]">{item.title}</td>
+                            <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
+                              {item.price ? formatRp(item.price) : 'Lihat toko'}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap">
+                              <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-[#D44318] hover:underline"
+                              >
+                                Buka
+                              </a>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  {row.topUrl && (
-                    <a
-                      href={row.topUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-semibold text-[#D44318] hover:underline block"
-                    >
-                      Buka penawaran
-                    </a>
-                  )}
+                  <LedgerPagination
+                    totalItems={allOffers.length}
+                    currentPage={safeOfferPage}
+                    pageSize={offerPageSize}
+                    onPageChange={setOfferPage}
+                    onPageSizeChange={(sz) => {
+                      setOfferPageSize(sz);
+                      setOfferPage(1);
+                    }}
+                    itemLabel="penawaran"
+                  />
                 </div>
-              ))}
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* AI Conversational Bundler + Daftar Paket */}

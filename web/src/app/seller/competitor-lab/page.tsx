@@ -325,44 +325,61 @@ export default function CompetitorLabPage() {
             </div>
           </div>
 
-          {/* Single Vermilion Focus Card on Results */}
-          <div className="lg:col-span-5 ledger-focus-card p-5 space-y-4">
+          {/* Clean Light Bento Simulation Result Card (Zero Full-Orange Card) */}
+          <div className="lg:col-span-5 ledger-highlight-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-white/85">Hasil Simulasi Unit Ekonomi</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-white text-[#1A1918] font-bold text-xs">
+              <div>
+                <span className="text-xs font-semibold text-[#1A1918] block">Hasil Hitung Keuntungan Produk</span>
+                <span className="text-[11px] text-[#52524C]">Perkiraan untung bersih per 1 barang terjual</span>
+              </div>
+              <span className="px-2.5 py-1 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-[#1A1918] font-bold text-xs">
                 {margin.healthStatus}
               </span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-[12px] bg-white/10 p-3">
-                <div className="text-[11px] text-white/80">Margin Bersih</div>
-                <div className="text-xl display-num text-white mt-0.5">
+              <div className="ledger-subcard p-3">
+                <div className="text-[11px] text-[#52524C]">Untung Bersih / Pcs</div>
+                <div className="text-xl display-num text-[#1A1918] mt-0.5">
                   {formatRp(margin.netContribution)}
                 </div>
-                <div className="text-xs font-semibold text-white/90 tabular-nums">
-                  {margin.netMarginPct}%
+                <div className="text-xs font-semibold text-[#D44318] tabular-nums">
+                  Margin {margin.netMarginPct}%
                 </div>
               </div>
-              <div className="rounded-[12px] bg-white/10 p-3">
-                <div className="text-[11px] text-white/80">Break-Even ROAS</div>
-                <div className="text-xl display-num text-white mt-0.5">
+              <div className="ledger-subcard p-3">
+                <div className="text-[11px] text-[#52524C]">Minimal Hasil Iklan (ROAS)</div>
+                <div className="text-xl display-num text-[#1A1918] mt-0.5">
                   {margin.breakEvenRoas ? `${margin.breakEvenRoas}x` : '-'}
                 </div>
-                <div className="text-[11px] text-white/85 tabular-nums">
-                  Maks CPA: {formatRp(margin.maxCpaIdr)}
+                <div className="text-[11px] text-[#52524C] tabular-nums">
+                  Batas biaya iklan: {formatRp(margin.maxCpaIdr)}
                 </div>
               </div>
             </div>
 
-            <div className="text-xs text-white/90 space-y-1">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[#52524C] tabular-nums">
+                <span>Porsi Margin Bersih terhadap Harga Jual</span>
+                <span className="font-semibold text-[#1A1918]">{Math.max(0, margin.netMarginPct)}%</span>
+              </div>
+              <div className="h-2.5 w-full rounded-[6px] overflow-hidden hatch-neutral border border-[#E6E6E0]/70">
+                <div
+                  className="h-full hatch-vermilion rounded-[5px]"
+                  style={{ width: `${Math.max(4, Math.min(100, margin.netMarginPct))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="text-xs text-[#52524C] space-y-1 pt-1 border-t border-[#E6E6E0]">
               <div>
-                <strong>Potongan Platform ({margin.totalFeePct}%):</strong> {formatRp(margin.totalPlatformFee)}
+                <strong className="text-[#1A1918]">Potongan Marketplace ({margin.totalFeePct}%):</strong>{' '}
+                {formatRp(margin.totalPlatformFee)}
               </div>
               <div>
-                <strong>Vs Median Pasar:</strong> {margin.vsMedianLabel}
+                <strong className="text-[#1A1918]">Dibanding Harga Pasar:</strong> {margin.vsMedianLabel}
               </div>
-              <p className="pt-1 text-white/85">{margin.healthNote}</p>
+              <p className="pt-1 text-[#52524C]">{margin.healthNote}</p>
             </div>
           </div>
         </div>

@@ -27,6 +27,7 @@ import {
 import type { WebSellerProjectProduct } from '@/lib/extension-bridge';
 import { saveCompetitorLabTarget } from '@/lib/session-store';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 interface GeneratedListingResult {
@@ -60,6 +61,8 @@ export default function RisetProdukPage() {
   const [keywordFilter, setKeywordFilter] = useState('all');
   const [verdictFilter, setVerdictFilter] = useState<'all' | 'GO' | 'CAUTION' | 'SKIP'>('all');
   const [activeVariantDrawerId, setActiveVariantDrawerId] = useState<string | null>(null);
+  const [productPage, setProductPage] = useState(1);
+  const [productPageSize, setProductPageSize] = useState(10);
 
   const [generatingForUrl, setGeneratingForUrl] = useState<string | null>(null);
   const [generatedListing, setGeneratedListing] = useState<GeneratedListingResult | null>(null);
@@ -129,6 +132,15 @@ export default function RisetProdukPage() {
   const totalMonthlyRevenue = useMemo(
     () => filteredProducts.reduce((acc, p) => acc + (p.monthlyRevenueEst || 0), 0),
     [filteredProducts]
+  );
+
+  useEffect(() => {
+    setProductPage(1);
+  }, [activeProjectId, searchQuery, keywordFilter, verdictFilter]);
+
+  const { pageItems: pagedProducts, safePage: safeProductPage } = useMemo(
+    () => paginateItems(filteredProducts, productPage, productPageSize),
+    [filteredProducts, productPage, productPageSize]
   );
   const avgPrice = useMemo(() => {
     if (filteredProducts.length === 0) return 0;
@@ -428,28 +440,28 @@ export default function RisetProdukPage() {
       ) : (
         <>
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="ledger-focus-card p-5 space-y-1">
-          <span className="text-xs text-white/85 font-medium">Total Omzet Bulanan Kandidat</span>
-          <div className="text-2xl sm:text-[30px] display-num text-white">
+        <div className="ledger-highlight-card p-5 space-y-1.5">
+          <span className="text-xs text-[#52524C] font-semibold">Potensi Omzet Bulanan</span>
+          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
             ~{formatShortRp(totalMonthlyRevenue)}
           </div>
-          <p className="text-xs text-white/85">Akumulasi {filteredProducts.length} produk di folder ini</p>
+          <p className="text-xs text-[#52524C]">Perkiraan total penjualan {filteredProducts.length} produk terpilih per bulan</p>
         </div>
 
-        <div className="ledger-card p-5 space-y-1">
-          <span className="text-xs text-[#52524C] font-medium">Harga Jual Rata-rata</span>
-          <div className="text-2xl sm:text-[30px] display-num text-[#1A1918]">
+        <div className="ledger-card p-5 space-y-1.5">
+          <span className="text-xs text-[#52524C] font-semibold">Harga Jual Rata-rata</span>
+          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
             {formatRp(avgPrice)}
           </div>
-          <p className="text-xs text-[#52524C]">Acuan pembandingan kompetitor langsung</p>
+          <p className="text-xs text-[#52524C]">Patokan harga pasaran produk di folder ini</p>
         </div>
 
-        <div className="ledger-card p-5 space-y-1">
-          <span className="text-xs text-[#52524C] font-medium">Bahan Optimasi Ulasan</span>
-          <div className="text-2xl sm:text-[30px] display-num text-[#1A1918]">
+        <div className="ledger-card p-5 space-y-1.5">
+          <span className="text-xs text-[#52524C] font-semibold">Catatan Keluhan Pembeli</span>
+          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
             {filteredProducts.reduce((acc, p) => acc + (p.lowStarReviews?.length || 0), 0)} Keluhan
           </div>
-          <p className="text-xs text-[#52524C]">Sampel ulasan bintang 1-2 tersimpan</p>
+          <p className="text-xs text-[#52524C]">Kumpulan ulasan bintang 1-2 untuk perbaikan produk Anda</p>
         </div>
       </section>
 
@@ -562,9 +574,9 @@ export default function RisetProdukPage() {
               {(
                 [
                   { id: 'all', label: `Semua (${verdictCounts.total})`, activeCls: 'bg-[#1A1918] text-white border-[#1A1918]' },
-                  { id: 'GO', label: `GO (${verdictCounts.go})`, activeCls: 'bg-emerald-700 text-white border-emerald-700' },
-                  { id: 'CAUTION', label: `CAUTION (${verdictCounts.caution})`, activeCls: 'bg-amber-700 text-white border-amber-700' },
-                  { id: 'SKIP', label: `SKIP (${verdictCounts.skip})`, activeCls: 'bg-red-700 text-white border-red-700' }
+                  { id: 'GO', label: `Layak Jual · GO (${verdictCounts.go})`, activeCls: 'bg-emerald-700 text-white border-emerald-700' },
+                  { id: 'CAUTION', label: `Perlu Cek · CAUTION (${verdictCounts.caution})`, activeCls: 'bg-amber-700 text-white border-amber-700' },
+                  { id: 'SKIP', label: `Risiko Tinggi · SKIP (${verdictCounts.skip})`, activeCls: 'bg-red-700 text-white border-red-700' }
                 ] as const
               ).map((tab) => (
                 <button
@@ -621,7 +633,7 @@ export default function RisetProdukPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            {filteredProducts.map((item) => {
+            {pagedProducts.map((item) => {
               const evalRes = verdictsById.get(item.id) || evaluateSellerProductVerdict(item);
               const verdictBadgeCls =
                 evalRes.verdict === 'GO'
@@ -858,6 +870,18 @@ export default function RisetProdukPage() {
               </article>
               );
             })}
+
+            <LedgerPagination
+              totalItems={filteredProducts.length}
+              currentPage={safeProductPage}
+              pageSize={productPageSize}
+              onPageChange={setProductPage}
+              onPageSizeChange={(sz) => {
+                setProductPageSize(sz);
+                setProductPage(1);
+              }}
+              itemLabel="produk"
+            />
           </div>
         )}
       </section>

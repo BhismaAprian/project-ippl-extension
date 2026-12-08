@@ -23,6 +23,7 @@ import {
   type SnapshotDiffRow
 } from '@/lib/market-analytics';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 
 interface HistoricalTrendDiffPanelProps {
   mode: 'keyword' | 'shop';
@@ -71,6 +72,12 @@ export function HistoricalTrendDiffPanel({
 
   const [currIdx, setCurrIdx] = useState(0);
   const [prevIdx, setPrevIdx] = useState(1);
+  const [diffPage, setDiffPage] = useState(1);
+  const [diffPageSize, setDiffPageSize] = useState(10);
+
+  useEffect(() => {
+    setDiffPage(1);
+  }, [currIdx, prevIdx, title, snapshots.length]);
 
   useEffect(() => {
     setCurrIdx(0);
@@ -135,6 +142,10 @@ export function HistoricalTrendDiffPanel({
 
   const series = buildHistoricalTrendSeries(sorted);
   const rows: SnapshotDiffRow[] = keywordDiff?.rows || shopDiff?.rows || [];
+  const { pageItems: pagedRows, safePage: safeDiffPage } = useMemo(
+    () => paginateItems(rows, diffPage, diffPageSize),
+    [rows, diffPage, diffPageSize]
+  );
   const risingStarsCount = keywordDiff?.risingStarsCount ?? shopDiff?.risingStarsCount ?? 0;
 
   const priceDeltaIdr = keywordDiff
@@ -170,7 +181,9 @@ export function HistoricalTrendDiffPanel({
               </span>
             )}
           </div>
-          <p className="text-xs text-[#52524C] mt-0.5">{title}</p>
+          <p className="text-xs text-[#52524C] mt-0.5">
+            {title} · Bandingkan perubahan harga, peringkat, dan penjualan dari waktu ke waktu.
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -339,7 +352,7 @@ export function HistoricalTrendDiffPanel({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E6E6E0]">
-              {rows.map((r) => {
+              {pagedRows.map((r) => {
                 const rankBadge =
                   r.status === 'BARU'
                     ? 'bg-sky-50 text-sky-800 border-sky-200'
@@ -411,6 +424,18 @@ export function HistoricalTrendDiffPanel({
             </tbody>
           </table>
         </div>
+
+        <LedgerPagination
+          totalItems={rows.length}
+          currentPage={safeDiffPage}
+          pageSize={diffPageSize}
+          onPageChange={setDiffPage}
+          onPageSizeChange={(sz) => {
+            setDiffPageSize(sz);
+            setDiffPage(1);
+          }}
+          itemLabel="perbandingan produk"
+        />
       </div>
     </section>
   );

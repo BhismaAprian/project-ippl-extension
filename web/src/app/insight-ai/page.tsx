@@ -9,6 +9,7 @@ import {
   formatRp
 } from '@/lib/market-analytics';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 export default function InsightAiPage() {
@@ -26,6 +27,8 @@ export default function InsightAiPage() {
     marketplaceSummary: Array<{ marketplace: string; count: number; minPrice: number | null; topUrl: string | null }>;
     matches: Array<{ title: string; url: string; marketplace: string; price: number | null }>;
   } | null>(null);
+  const [arbPage, setArbPage] = useState(1);
+  const [arbPageSize, setArbPageSize] = useState(10);
 
   const [seoTitleInput, setSeoTitleInput] = useState('Hijab Voal Laser Cut 115x115');
   const [seoPriceInput, setSeoPriceInput] = useState('35000');
@@ -79,7 +82,10 @@ export default function InsightAiPage() {
         })
       });
       const data = await res.json();
-      if (res.ok && data.ok) setArbRes(data);
+      if (res.ok && data.ok) {
+        setArbRes(data);
+        setArbPage(1);
+      }
     } finally {
       setArbLoading(false);
     }
@@ -157,11 +163,16 @@ export default function InsightAiPage() {
 
       {/* AI 1: Cross-Market Arbitrage & Cheapest Deal */}
       <section className="ledger-card p-6 space-y-4">
-        <div className="flex items-center gap-2">
-          <Globe className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-          <h2 className="text-base font-bold text-[#1A1918]">
-            1. Pencari Selisih Harga 4 Marketplace (Exa + AI)
-          </h2>
+        <div>
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[#1A1918]">
+              1. Bandingkan Harga Lintas 4 Marketplace (AI)
+            </h2>
+          </div>
+          <p className="text-xs text-[#52524C] mt-0.5">
+            Temukan selisih harga jual atau harga beli termurah di Shopee, Tokopedia, Lazada, dan Blibli.
+          </p>
         </div>
 
         <form onSubmit={runArbitrage} className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
@@ -234,6 +245,62 @@ export default function InsightAiPage() {
                 </div>
               ))}
             </div>
+
+            {arbRes.matches && arbRes.matches.length > 0 && (() => {
+              const { pageItems: pagedMatches, safePage: safeArbPage } = paginateItems(
+                arbRes.matches,
+                arbPage,
+                arbPageSize
+              );
+              return (
+                <div className="space-y-3 pt-2">
+                  <div className="overflow-x-auto border border-[#E6E6E0] rounded-[12px]">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-[#F9F9F7] border-b border-[#E6E6E0] text-[#52524C]">
+                          <th className="p-3 font-semibold">Marketplace</th>
+                          <th className="p-3 font-semibold">Produk Ditemukan</th>
+                          <th className="p-3 font-semibold text-right">Harga</th>
+                          <th className="p-3 font-semibold text-right">Tautan</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E6E6E0]">
+                        {pagedMatches.map((m, idx) => (
+                          <tr key={`${m.url}-${idx}`} className="bg-white hover:bg-[#F9F9F7]">
+                            <td className="p-3"><MarketplaceBadge marketplace={m.marketplace} /></td>
+                            <td className="p-3 font-medium text-[#1A1918]">{m.title}</td>
+                            <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
+                              {m.price ? formatRp(m.price) : '-'}
+                            </td>
+                            <td className="p-3 text-right whitespace-nowrap">
+                              <a
+                                href={m.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="font-semibold text-[#D44318] hover:underline"
+                              >
+                                Buka
+                              </a>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <LedgerPagination
+                    totalItems={arbRes.matches.length}
+                    currentPage={safeArbPage}
+                    pageSize={arbPageSize}
+                    onPageChange={setArbPage}
+                    onPageSizeChange={(sz) => {
+                      setArbPageSize(sz);
+                      setArbPage(1);
+                    }}
+                    itemLabel="penawaran"
+                  />
+                </div>
+              );
+            })()}
           </div>
         )}
       </section>
@@ -241,11 +308,16 @@ export default function InsightAiPage() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* AI 2: Listing SEO + 5 USP + Packaging Optimizer */}
         <section className="ledger-card p-6 space-y-4">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-            <h2 className="text-base font-bold text-[#1A1918]">
-              2. Generator Judul SEO, 5 USP &amp; Kemasan Penjual
-            </h2>
+          <div>
+            <div className="flex items-center gap-2">
+              <Sparkles className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
+              <h2 className="text-base font-bold text-[#1A1918]">
+                2. Buat Judul Produk &amp; Keunggulan Jualan (AI)
+              </h2>
+            </div>
+            <p className="text-xs text-[#52524C] mt-0.5">
+              Ubah keluhan pembeli kompetitor menjadi ide judul yang dicari dan saran kemasan lebih aman.
+            </p>
           </div>
 
           <form onSubmit={runSeoOptimizer} className="space-y-3 text-xs">
