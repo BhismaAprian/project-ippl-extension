@@ -1,10 +1,13 @@
 import type { Metadata } from 'next';
+import { AppShell } from '@/components/AppShell';
+import { RoleProvider } from '@/components/RoleContext';
+import { WorkspaceProvider } from '@/components/WorkspaceContext';
 import './globals.css';
-import { Navbar } from '@/components/Navbar';
 
 export const metadata: Metadata = {
-  title: 'Shopping Intelligence: Web Command Center',
-  description: 'Asisten belanja lintas marketplace Indonesia dengan AI Bundler, Adaptive Try-On, My Gear Compatibility Guard, dan Smart Watchlist.'
+  title: 'Shopping Intelligence • Command Center Penjual & Pembeli',
+  description:
+    'Riset pasar, riset produk kompetitor, riset toko, audit deal, dan bundler AI dalam satu Command Center.'
 };
 
 export default function RootLayout({
@@ -18,35 +21,22 @@ export default function RootLayout({
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link
-          href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+          href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen bg-cream text-slateInk antialiased flex flex-col">
+      <body className="min-h-screen bg-canvas text-ink antialiased">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-2 focus:bg-brutal-yellow focus:text-black focus:border-2 focus:border-black focus:rounded-lg focus:font-heading focus:font-bold"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-[#D44318] focus:text-white focus:rounded-full focus:font-semibold"
         >
           Langsung ke konten utama
         </a>
-        <Navbar />
-        <main id="main-content" className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {children}
-        </main>
-        <footer className="border-t-2 border-black bg-[#F6F1E2] mt-10">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-700">
-            <div className="font-medium">
-              <strong className="font-heading font-extrabold text-black">Shopping Intelligence</strong>
-              {' '}· Persiapan belanja asistif tanpa auto-checkout. Data harga dicatat secara faktual saat terobservasi.
-            </div>
-            <nav aria-label="Navigasi footer" className="flex flex-wrap items-center gap-4 font-heading font-bold">
-              <a href="/assistant" className="hover:underline">AI Assistant</a>
-              <a href="/try-on" className="hover:underline">Try-On</a>
-              <a href="/watchlist" className="hover:underline">Watchlist</a>
-              <a href="/gear" className="hover:underline">My Gear</a>
-            </nav>
-          </div>
-        </footer>
+        <RoleProvider>
+          <WorkspaceProvider>
+            <AppShell>{children}</AppShell>
+          </WorkspaceProvider>
+        </RoleProvider>
       </body>
     </html>
   );

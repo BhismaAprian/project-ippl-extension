@@ -17,7 +17,7 @@ export function MarketplaceBadge({ marketplace }: { marketplace: string }) {
 
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-md border-2 border-black text-xs font-heading font-bold uppercase tracking-wide ${cfg.bg} ${cfg.text}`}
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-[8px] text-[11px] font-semibold tracking-wide ${cfg.bg} ${cfg.text}`}
     >
       {cfg.label}
     </span>

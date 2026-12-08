@@ -1,8 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ShieldCheck, LogOut, CheckCircle2, AlertTriangle, FlaskConical } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  FlaskConical,
+  LogOut,
+  ShieldCheck
+} from 'lucide-react';
+import { sanitizeAuthNextPath } from '@/lib/auth-redirect';
 import {
   createSupabaseBrowserClient,
   DEV_BYPASS_TOKEN,
@@ -11,13 +20,19 @@ import {
   isDevAuthBypassEnabled,
   isSupabaseConfigured
 } from '@/lib/supabase/client';
-import { syncSessionToExtension } from '@/lib/extension-bridge';
+import {
+  clearExtensionAuthSession,
+  syncSessionToExtension
+} from '@/lib/extension-bridge';
 
 export default function LoginPage() {
   const router = useRouter();
   const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [userId, setUserId] = useState<string | null>(null);
   const [extensionId, setExtensionId] = useState<string>('');
+  const [fromExtension, setFromExtension] = useState<boolean>(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
@@ -25,7 +40,30 @@ export default function LoginPage() {
   const configured = isSupabaseConfigured();
   const devBypassEnabled = isDevAuthBypassEnabled();
 
+  function getSafeNextFromUrl(): string {
+    if (typeof window === 'undefined') return '/';
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('source') === 'extension') {
+      const extParam = params.get('extId') || '';
+      return extParam ? `/login?source=extension&extId=${encodeURIComponent(extParam)}` : '/login?source=extension';
+    }
+    return sanitizeAuthNextPath(params.get('next'), '/');
+  }
+
   useEffect(() => {
+    let urlExtId = '';
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('error') === 'auth_callback_failed') {
+        setErrorMessage('Autentikasi Google gagal atau dibatalkan. Silakan coba lagi.');
+      }
+      if (params.get('source') === 'extension') {
+        setFromExtension(true);
+      }
+      urlExtId = params.get('extId') || '';
+      if (urlExtId) setExtensionId(urlExtId);
+    }
+
     if (devBypassEnabled) {
       syncSessionToExtension({
         accessToken: DEV_BYPASS_TOKEN,
@@ -42,8 +80,39 @@ export default function LoginPage() {
     supabase.auth.getSession().then(({ data }) => {
       const session = data?.session;
       if (session?.user) {
+        const fullName =
+          (session.user.user_metadata?.full_name as string | undefined) ||
+          (session.user.user_metadata?.name as string | undefined) ||
+          null;
+        const avatarUrl =
+          (session.user.user_metadata?.avatar_url as string | undefined) ||
+          (session.user.user_metadata?.picture as string | undefined) ||
+          null;
+        setUserId(session.user.id);
         setUserEmail(session.user.email || null);
+        setUserName(fullName);
         setAccessToken(session.access_token || null);
+
+        if (session.access_token) {
+          syncSessionToExtension(
+            {
+              accessToken: session.access_token,
+              refreshToken: session.refresh_token || undefined,
+              expiresAt: session.expires_at ?? null,
+              userId: session.user.id,
+              userEmail: session.user.email || undefined,
+              fullName: fullName || undefined,
+              avatarUrl: avatarUrl || undefined,
+              supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+              supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+            },
+            urlExtId || undefined
+          ).then((res) => {
+            if (res.synced) {
+              setSyncMessage('Akun Google berhasil dihubungkan ke Chrome Extension dan langsung disinkronkan.');
+            }
+          }).catch(() => {});
+        }
       }
     });
   }, [devBypassEnabled, router]);
@@ -64,15 +133,18 @@ export default function LoginPage() {
     setErrorMessage(null);
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
-      setErrorMessage('Konfigurasi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY belum diisi pada web/.env.local.');
+      setErrorMessage(
+        'Konfigurasi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY belum tersedia di web/.env.local.'
+      );
       return;
     }
 
     setLoading(true);
+    const safeNext = getSafeNextFromUrl();
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
-        redirectTo: `${window.location.origin}/auth/callback`
+        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`
       }
     });
     setLoading(false);
@@ -83,11 +155,15 @@ export default function LoginPage() {
 
   async function handleSignOut() {
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
-    await supabase.auth.signOut();
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    await clearExtensionAuthSession(extensionId.trim() || undefined).catch(() => {});
+    setUserId(null);
     setUserEmail(null);
+    setUserName(null);
     setAccessToken(null);
-    setSyncMessage(null);
+    setSyncMessage('Sesi keluar selesai; Chrome Extension kembali ke Mode Tamu.');
   }
 
   async function handleSyncExtension() {
@@ -96,6 +172,7 @@ export default function LoginPage() {
       {
         accessToken,
         userEmail: userEmail || undefined,
+        userId: userId || undefined,
         supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
         supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
       },
@@ -104,63 +181,82 @@ export default function LoginPage() {
     if (res.synced) {
       setSyncMessage('Sesi berhasil diteruskan ke Chrome Extension.');
     } else {
-      setSyncMessage(`Sinkronisasi ekstensi dilewati (${res.reason}). Pastikan Extension ID diisi dan ekstensi aktif.`);
+      setSyncMessage(
+        `Sinkronisasi ekstensi dilewati (${res.reason || 'tidak aktif'}). Pastikan Extension ID diisi jika dibutuhkan.`
+      );
     }
   }
 
   return (
-    <div className="max-w-lg mx-auto py-4">
-      <div className="surface-focal p-6 sm:p-8 space-y-6">
-        <div className="flex items-start gap-3">
-          <div className="w-11 h-11 rounded-lg border-2 border-black bg-brutal-yellow text-black flex items-center justify-center shrink-0">
-            <ShieldCheck className="w-6 h-6" aria-hidden="true" />
+    <div className="max-w-lg mx-auto py-6">
+      <div className="ledger-card p-6 sm:p-8 space-y-6">
+        <div className="flex items-start gap-3.5">
+          <div className="w-11 h-11 rounded-[12px] bg-[#D44318] text-white flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-2xl font-heading font-black text-black">Akun &amp; Sinkronisasi</h1>
-            <p className="text-sm text-slate-700 mt-1">
-              Masuk dengan Google OAuth untuk menyinkronkan Watchlist, My Gear, dan Bundle ke Chrome Extension.
+            <h1 className="text-xl sm:text-2xl font-bold text-[#1A1918] tracking-tight">
+              Akun &amp; Sinkronisasi Cloud
+            </h1>
+            <p className="text-sm text-[#52524C] mt-1 leading-relaxed">
+              {fromExtension
+                ? 'Masuk dengan Google OAuth untuk langsung menyambungkan Chrome Extension Anda ke database Supabase Cloud.'
+                : 'Masuk dengan Google untuk menyimpan Riset Pasar, Riset Produk, Riset Toko, Audit PDP, dan Riwayat Snapshot Anda ke Supabase serta Chrome Extension.'}
             </p>
           </div>
         </div>
 
         {!configured && !devBypassEnabled && (
-          <div className="p-3.5 rounded-lg border-2 border-black bg-[#F6F1E2] text-xs font-medium flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="ledger-subcard p-3.5 text-xs text-[#52524C] flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-[#D44318] shrink-0 mt-0.5" aria-hidden="true" />
             <span>
-              Variabel Supabase belum dikonfigurasi pada <code>web/.env.local</code>. Isi konfigurasi tersebut atau aktifkan <code>NEXT_PUBLIC_DEV_AUTH_BYPASS=true</code> untuk uji lokal.
+              Konfigurasi Supabase belum diisi pada <code>web/.env.local</code>. Web App tetap dapat dipakai penuh dalam Mode Tamu lokal.
             </span>
           </div>
         )}
 
         {errorMessage && (
-          <div role="alert" className="p-3 rounded-lg border-2 border-black bg-red-100 text-red-950 text-sm font-semibold">
+          <div
+            role="alert"
+            className="p-3.5 rounded-[12px] border border-[#D44318]/40 bg-[#FFF3EF] text-[#1A1918] text-xs font-medium"
+          >
             {errorMessage}
           </div>
         )}
 
         {userEmail ? (
           <div className="space-y-4">
-            <div className="p-4 rounded-xl border-2 border-black bg-emerald-100 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-5 h-5 text-emerald-800" aria-hidden="true" />
-                <div>
-                  <div className="text-xs font-heading font-bold uppercase text-emerald-900">Terhubung</div>
-                  <div className="text-sm font-bold text-black">{userEmail}</div>
+            <div className="ledger-subcard p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-800">
+                    Akun Google Terhubung
+                  </div>
+                  <div className="text-sm font-bold text-[#1A1918] truncate">
+                    {userName || userEmail}
+                  </div>
+                  {userName && (
+                    <div className="text-xs text-[#52524C] truncate">{userEmail}</div>
+                  )}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="btn-secondary text-xs px-3"
+                className="btn-secondary text-xs px-3 min-h-[36px] shrink-0"
               >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Keluar</span>
               </button>
             </div>
 
-            <div className="surface-recessed p-4 space-y-3">
-              <label htmlFor="ext-id-input" className="block text-xs font-heading font-bold uppercase">
-                ID Chrome Extension (Opsional jika tidak di .env)
+            <div className="ledger-subcard p-4 space-y-3">
+              <label
+                htmlFor="ext-id-input"
+                className="block text-xs font-semibold text-[#52524C]"
+              >
+                ID Chrome Extension (opsional jika belum di .env)
               </label>
               <input
                 id="ext-id-input"
@@ -173,13 +269,22 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleSyncExtension}
-                className="btn-primary w-full"
+                className="btn-primary w-full min-h-[42px]"
               >
                 Sinkronkan Sesi ke Chrome Extension
               </button>
               {syncMessage && (
-                <p role="status" className="text-xs font-semibold text-slate-800">{syncMessage}</p>
+                <p role="status" className="text-xs text-[#52524C]">
+                  {syncMessage}
+                </p>
               )}
+            </div>
+
+            <div className="flex justify-end">
+              <Link href="/" className="btn-secondary text-xs min-h-[38px]">
+                <span>Kembali ke Dashboard</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
             </div>
           </div>
         ) : (
@@ -188,20 +293,32 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={handleDevBypassLogin}
-                className="btn-accent w-full text-base"
+                className="btn-vermilion w-full text-sm min-h-[44px]"
               >
-                <FlaskConical className="w-5 h-5" aria-hidden="true" />
+                <FlaskConical className="w-4 h-4" aria-hidden="true" />
                 <span>Masuk Mode Uji Lokal</span>
               </button>
             )}
+
             <button
               type="button"
               disabled={loading}
               onClick={handleGoogleLogin}
-              className="btn-primary w-full text-base"
+              className="btn-primary w-full text-sm min-h-[44px]"
             >
-              <span>{loading ? 'Mengarahkan ke Google...' : 'Masuk dengan Google OAuth'}</span>
+              <span>{loading ? 'Mengarahkan ke Google...' : 'Masuk dengan Google'}</span>
             </button>
+
+            <div className="pt-2 border-t border-[#E6E6E0] flex items-center justify-between gap-2 text-xs text-[#52524C]">
+              <span>Ingin langsung memakai tanpa akun?</span>
+              <Link
+                href="/"
+                className="font-semibold text-[#1A1918] hover:text-[#D44318] transition-colors inline-flex items-center gap-1"
+              >
+                <span>Lanjutkan dalam Mode Tamu</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         )}
       </div>
