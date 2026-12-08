@@ -24,6 +24,11 @@
     const MIN_RATE_LIMIT_BACKOFF_MS = 2500;
     const MAX_RATE_LIMIT_BACKOFF_MS = 4000;
     const MAX_STALE_SCROLLS = 3;
+    const NEXT_PAGE_WAIT_MAX_MS = 8000;
+
+    function normalizeKeyword(kw) {
+        return String(kw || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    }
 
     function computePoliteDelay(minMs = MIN_SCROLL_DELAY_MS, maxMs = MAX_SCROLL_DELAY_MS, rng = Math.random) {
         const low = Math.max(0, Number(minMs) || MIN_SCROLL_DELAY_MS);
@@ -153,6 +158,7 @@
     }
 
     const ACTIVE_JOB_STORAGE_KEY = 'si_active_srp_job_v1';
+    const SESSION_HARVEST_KEY = 'si_active_srp_harvest_v1';
 
     function detectPageNumber(pageUrl, marketplace) {
         try {
@@ -170,23 +176,52 @@
     }
 
     async function saveActiveJob(jobPayload) {
+        const normalizedPayload = jobPayload ? {
+            ...jobPayload,
+            keyword: normalizeKeyword(jobPayload.keyword || jobPayload.originalKeyword || ''),
+            originalKeyword: String(jobPayload.originalKeyword || jobPayload.keyword || '')
+        } : jobPayload;
+
+        try {
+            if (typeof window !== 'undefined' && window.sessionStorage?.setItem && normalizedPayload) {
+                window.sessionStorage.setItem(SESSION_HARVEST_KEY, JSON.stringify(normalizedPayload));
+            }
+        } catch (_) { }
+
         if (typeof chrome === 'undefined' || !chrome.storage?.local?.set) return;
         try {
-            await chrome.storage.local.set({ [ACTIVE_JOB_STORAGE_KEY]: jobPayload });
+            await chrome.storage.local.set({ [ACTIVE_JOB_STORAGE_KEY]: normalizedPayload });
         } catch (_) { }
     }
 
     async function loadActiveJob() {
-        if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return null;
-        try {
-            const res = await chrome.storage.local.get([ACTIVE_JOB_STORAGE_KEY]);
-            return res?.[ACTIVE_JOB_STORAGE_KEY] || null;
-        } catch (_) {
-            return null;
+        let job = null;
+        if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+            try {
+                const res = await chrome.storage.local.get([ACTIVE_JOB_STORAGE_KEY]);
+                if (res && res[ACTIVE_JOB_STORAGE_KEY]) {
+                    job = res[ACTIVE_JOB_STORAGE_KEY];
+                }
+            } catch (_) { }
         }
+        if (!job) {
+            try {
+                if (typeof window !== 'undefined' && window.sessionStorage?.getItem) {
+                    const raw = window.sessionStorage.getItem(SESSION_HARVEST_KEY);
+                    if (raw) job = JSON.parse(raw);
+                }
+            } catch (_) { }
+        }
+        return job || null;
     }
 
     async function clearActiveJob() {
+        try {
+            if (typeof window !== 'undefined' && window.sessionStorage?.removeItem) {
+                window.sessionStorage.removeItem(SESSION_HARVEST_KEY);
+            }
+        } catch (_) { }
+
         if (typeof chrome === 'undefined' || !chrome.storage?.local?.remove) return;
         try {
             await chrome.storage.local.remove([ACTIVE_JOB_STORAGE_KEY]);
@@ -196,13 +231,23 @@
     function findNextPageButton(doc) {
         if (!doc || typeof doc.querySelector !== 'function') return null;
         const selectors = [
+            'button.shopee-mini-page-controller__next-btn:not([disabled]):not(.shopee-button-outline--disabled)',
+            '.shopee-page-controller button.shopee-icon-button--right:not([disabled]):not(.shopee-button-solid--disabled)',
+            'nav.shopee-page-controller button.shopee-icon-button--right:not([disabled]):not(.shopee-button-solid--disabled)',
+            'nav.shopee-page-controller a.shopee-icon-button--right:not([aria-disabled="true"])',
+            'a.shopee-mini-page-controller__next-btn:not([aria-disabled="true"])',
             '.shopee-icon-button--right:not([disabled])',
             'button.shopee-button-outline--next:not([disabled])',
             'a.shopee-icon-button--right',
-            'a[rel="next"]',
+            '[data-testid="divSRPLazyPagination"] button[aria-label*="Laman berikutnya" i]:not([disabled])',
+            '[data-testid="divSRPLazyPagination"] button[aria-label*="Halaman berikutnya" i]:not([disabled])',
             '[data-testid="btnSRPNextPage"]:not([disabled])',
+            'ul.ant-pagination li.ant-pagination-next:not(.ant-pagination-disabled) button',
+            'ul.ant-pagination li.ant-pagination-next:not(.ant-pagination-disabled) a',
             'li.ant-pagination-next:not(.ant-pagination-disabled) button',
             'li.ant-pagination-next:not(.ant-pagination-disabled) a',
+            '.blu-pagination > button.blu-pagination__button:last-child:not([disabled])',
+            'a[rel="next"]',
             'button[aria-label*="Next" i]:not([disabled])',
             'button[aria-label*="Berikutnya" i]:not([disabled])',
             'a[aria-label*="Next" i]'
@@ -215,6 +260,15 @@
                 }
             } catch (_) { }
         }
+        try {
+            const pagBtns = doc.querySelectorAll?.('[data-testid="divSRPLazyPagination"] button:not([disabled])');
+            if (pagBtns && pagBtns.length > 0) {
+                const lastBtn = pagBtns[pagBtns.length - 1];
+                if (lastBtn && lastBtn.getAttribute?.('aria-disabled') !== 'true') {
+                    return lastBtn;
+                }
+            }
+        } catch (_) { }
         return null;
     }
 
@@ -230,15 +284,55 @@
     }
 
     function detectOfficialBadge(cardEl, rawText, marketplace) {
+        if (marketplace === 'blibli' && cardEl && typeof cardEl.querySelectorAll === 'function') {
+            const blibliSellerImgs = Array.from(cardEl.querySelectorAll('.els-product__seller-left img[alt], [class*="official"], [data-testid*="official"]'));
+            for (const el of blibliSellerImgs) {
+                const alt = String(el.getAttribute?.('alt') || '').toLowerCase();
+                if (
+                    alt.includes('official store') ||
+                    alt.includes('fullfilled by blibli') ||
+                    alt.includes('fulfilled by blibli') ||
+                    alt.includes('blibli mall')
+                ) {
+                    return true;
+                }
+            }
+            const t = String(rawText || '').toLowerCase();
+            return t.includes('official store') || t.includes('blibli mall') || t.includes('fullfilled by blibli') || t.includes('fulfilled by blibli');
+        }
+
         const text = String(rawText || '').toLowerCase();
-        if (text.includes('official store') || text.includes('official') || text.includes('lazmall') || text.includes('shopee mall')) {
+        if (
+            text.includes('official store') ||
+            text.includes('official') ||
+            text.includes('lazmall') ||
+            text.includes('shopee mall') ||
+            text.includes('dilayani tokopedia')
+        ) {
             return true;
         }
         if (!cardEl || typeof cardEl.querySelectorAll !== 'function') return false;
+        if (marketplace === 'lazada') {
+            const badgeIcon = cardEl.querySelector('i.ic-dynamic-badge, [class*="ic-dynamic-badge"]');
+            if (badgeIcon) {
+                const badgeMeta = [
+                    badgeIcon.className,
+                    badgeIcon.getAttribute?.('alt'),
+                    badgeIcon.getAttribute?.('style'),
+                    badgeIcon.textContent
+                ].join(' ').toLowerCase();
+                if (!badgeMeta.includes('gratis') && !badgeMeta.includes('voucher')) {
+                    return true;
+                }
+            }
+        }
         const imgs = cardEl.querySelectorAll('img[alt], [aria-label]');
         for (const el of imgs) {
-            const label = (el.getAttribute('alt') || el.getAttribute('aria-label') || el.getAttribute('src') || '').toLowerCase();
+            const altVal = (el.getAttribute('alt') || '').toLowerCase();
+            const label = (altVal || el.getAttribute('aria-label') || el.getAttribute('src') || '').toLowerCase();
             if (
+                altVal === 'flag-label' ||
+                altVal === 'shop badge' ||
                 label.includes('official') ||
                 label.includes('mall') ||
                 label.includes('lazmall') ||
@@ -248,10 +342,210 @@
                 return true;
             }
         }
-        if (marketplace === 'blibli' && cardEl.querySelector('[class*="official"], [data-testid*="official"]')) {
-            return true;
+        return false;
+    }
+
+    function parseSoldText(rawText, options = {}) {
+        if (typeof rawText === 'number') {
+            return Number.isFinite(rawText) && rawText >= 0 ? Math.round(rawText) : null;
+        }
+        const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+        if (!text) return null;
+
+        const parseNumericWithUnit = (numRaw, unitRaw) => {
+            const unit = String(unitRaw || '').toLowerCase().trim();
+            let cleaned = String(numRaw || '').trim();
+            if (!cleaned) return null;
+
+            if (unit) {
+                if (cleaned.includes(',') && cleaned.includes('.')) {
+                    cleaned = cleaned.replace(/,/g, '');
+                } else if (cleaned.includes(',')) {
+                    cleaned = cleaned.replace(',', '.');
+                } else if (/^\d+\.\d{3}$/.test(cleaned)) {
+                    cleaned = cleaned.replace(/\./g, '');
+                }
+                const base = parseFloat(cleaned);
+                if (!Number.isFinite(base) || base < 0) return null;
+                let mult = 1;
+                if (unit === 'rb' || unit === 'k') mult = 1000;
+                else if (unit === 'jt' || unit === 'm') mult = 1000000;
+                return Math.round(base * mult);
+            }
+
+            const digits = cleaned.replace(/[^\d]/g, '');
+            if (!digits) return null;
+            const val = parseInt(digits, 10);
+            return Number.isFinite(val) && val >= 0 ? val : null;
+        };
+
+        const prefixMatch = text.match(/\b(?:terjual|dibeli|sold)\s*[:.]?\s*([\d.,]+)\s*(rb|k|jt|m)?\+?/i);
+        if (prefixMatch && prefixMatch[1]) {
+            const parsed = parseNumericWithUnit(prefixMatch[1], prefixMatch[2]);
+            if (parsed !== null) return parsed;
+        }
+
+        const suffixMatch = text.match(/([\d.,]+)\s*(rb|k|jt|m)?\+?\s*(?:terjual|sold|dibeli)\b/i);
+        if (suffixMatch && suffixMatch[1]) {
+            const parsed = parseNumericWithUnit(suffixMatch[1], suffixMatch[2]);
+            if (parsed !== null) return parsed;
+        }
+
+        if (options.allowBareUnit) {
+            const bareMatch = text.match(/^([\d.,]+)\s*(rb|k|jt|m)?\+?$/i);
+            if (bareMatch && bareMatch[1]) {
+                const parsed = parseNumericWithUnit(bareMatch[1], bareMatch[2]);
+                if (parsed !== null) return parsed;
+            }
+        }
+
+        return null;
+    }
+
+    function isSponsoredCard(cardEl, manifest) {
+        if (!cardEl) return false;
+        const adSelectors = [
+            '[data-testid="topadsCPMWrapper"]',
+            '[data-testid="CPMProductItem"]',
+            'span.els-product-label.b-ads',
+            '.b-ads',
+            '.store-ads',
+            '[data-qa-locator*="sponsored" i]'
+        ];
+        if (Array.isArray(manifest?.sponsoredSelectors)) {
+            manifest.sponsoredSelectors.forEach((sel) => {
+                if (!adSelectors.includes(sel)) adSelectors.push(sel);
+            });
+        }
+        for (const sel of adSelectors) {
+            try {
+                if (typeof cardEl.matches === 'function' && cardEl.matches(sel)) return true;
+                if (typeof cardEl.closest === 'function' && cardEl.closest(sel)) return true;
+                if (typeof cardEl.querySelector === 'function' && cardEl.querySelector(sel)) return true;
+            } catch (_) { }
         }
         return false;
+    }
+
+    function extractProductImageUrl(cardEl, marketplace) {
+        if (!cardEl || typeof cardEl.querySelectorAll !== 'function') return '';
+        const nonProductAlts = new Set([
+            'custom-overlay', 'flag-label', 'rating-star', 'location-icon',
+            'voucher-icon', 'promotion-label-icon', 'rating', 'shop badge',
+            'three dots', 'video sneakpeek', 'trash-icon', 'visibility'
+        ]);
+        const prioritySelector = marketplace === 'lazada'
+            ? 'img[type="product"], img:not([type="thumb"])'
+            : (marketplace === 'blibli'
+                ? '.blu-product-image-carousel img.image.b-active, .blu-product-image-carousel img.image, img[data-testid="productImage"], img'
+                : 'img');
+        let imgs = [];
+        try {
+            imgs = Array.from(cardEl.querySelectorAll(prioritySelector));
+        } catch (_) {
+            imgs = [];
+        }
+        if (imgs.length === 0) {
+            try {
+                imgs = Array.from(cardEl.querySelectorAll('img'));
+            } catch (_) {
+                imgs = [];
+            }
+        }
+        const attrs = ['src', 'data-src', 'data-lazy-src', 'srcset', 'data-orig-src'];
+
+        for (const imgEl of imgs) {
+            if (!imgEl) continue;
+            if (String(imgEl.getAttribute?.('type') || '').toLowerCase() === 'thumb') continue;
+            const cls = String(imgEl.className || '').toLowerCase();
+            if (cls.includes('els-product__usp') || cls.includes('els-product__seller-badge')) continue;
+            if (typeof imgEl.closest === 'function' && imgEl.closest('.els-product__seller-left')) continue;
+            const alt = String(imgEl.getAttribute?.('alt') || '').trim().toLowerCase();
+            if (alt && nonProductAlts.has(alt)) continue;
+
+            for (const attr of attrs) {
+                let raw = imgEl.getAttribute?.(attr);
+                if (!raw || typeof raw !== 'string') continue;
+                let cand = raw.trim();
+                if (!cand) continue;
+                // Tolak data:image/ sebelum membaca atau menormalkan atribut
+                if (/^data:image\//i.test(cand) || cand.toLowerCase().startsWith('data:image')) continue;
+                if (attr === 'srcset' || cand.includes(' ') || cand.includes(',')) {
+                    const firstPart = cand.split(',')[0].trim().split(/\s+/)[0].trim();
+                    if (firstPart) cand = firstPart;
+                }
+                if (/^data:image\//i.test(cand) || cand.toLowerCase().startsWith('data:image')) continue;
+                if (/(?:blank|placeholder|1x1)(?:\.|$)/i.test(cand)) continue;
+                if (cand.startsWith('//')) cand = 'https:' + cand;
+
+                if (/^https?:\/\//i.test(cand) || /\.(?:webp|jpe?g|png|avif)(?:[?#].*)?$/i.test(cand)) {
+                    return cand;
+                }
+            }
+        }
+        return '';
+    }
+
+    const LAZADA_STAR_SCORE_MAP = {
+        'Dy1nx': 1.0,
+        'JhD+v': 0.9,
+        'K8PID': 0.8,
+        'i6t3-': 0.7,
+        '+5T4q': 0.6,
+        'B4Foa': 0.5,
+        'fqfC4': 0.4,
+        'TZlP8': 0.3,
+        'yWGJ-': 0.2,
+        '_4s-Xt': 0.1,
+        'W1iJ5': 0.0
+    };
+
+    function extractLazadaStarRating(cardEl, doc, url, title) {
+        if (cardEl && typeof cardEl.querySelectorAll === 'function') {
+            try {
+                const stars = Array.from(cardEl.querySelectorAll('div.mdmmT i._9-ogB, i._9-ogB'));
+                if (stars.length > 0) {
+                    let sum = 0;
+                    let matched = 0;
+                    for (const star of stars) {
+                        const tokens = String(star.className || '').split(/\s+/);
+                        for (const tok of tokens) {
+                            if (Object.prototype.hasOwnProperty.call(LAZADA_STAR_SCORE_MAP, tok)) {
+                                sum += LAZADA_STAR_SCORE_MAP[tok];
+                                matched += 1;
+                                break;
+                            }
+                        }
+                    }
+                    if (matched > 0) {
+                        const rounded = Math.round(sum * 10) / 10;
+                        if (rounded > 0 && rounded <= 5) return rounded;
+                    }
+                }
+            } catch (_) { }
+        }
+        if (doc && typeof doc.querySelectorAll === 'function') {
+            try {
+                const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+                for (const s of scripts) {
+                    const txt = (s.textContent || '').trim();
+                    if (!txt || !txt.includes('aggregateRating')) continue;
+                    const parsed = JSON.parse(txt);
+                    const list = Array.isArray(parsed) ? parsed : (parsed.itemListElement || [parsed]);
+                    for (const entry of list) {
+                        const prod = entry.item || entry;
+                        if (!prod) continue;
+                        const u = String(prod.url || '');
+                        const n = String(prod.name || '');
+                        if ((u && url && (u === url || url.includes(u) || u.includes(url))) || (title && n && (n.includes(title) || title.includes(n)))) {
+                            const val = parseRatingValue(prod.aggregateRating?.ratingValue);
+                            if (val !== null) return val;
+                        }
+                    }
+                }
+            } catch (_) { }
+        }
+        return null;
     }
 
     function checkSrpBlocked(doc, manifest) {
@@ -297,7 +591,7 @@
         const bodyText = String(doc.body.innerText || doc.body.textContent || '');
         const patterns = [
             /(?:dari|of|menampilkan\s+\d+\s*[-–]\s*\d+\s+dari)\s+([\d.,]+)\s*\+?\s*(?:produk|barang|hasil|items?)/i,
-            /([\d.,]+)\s*\+?\s*(?:produk|hasil)\s+ditemukan/i
+            /([\d.,]+)\s*\+?\s*(?:produk|hasil|items?)\s*(?:ditemukan|found)/i
         ];
         for (const pat of patterns) {
             const match = bodyText.match(pat);
@@ -318,10 +612,10 @@
         if (manifest && manifest.cardSelectorFallback) selectors.push(manifest.cardSelectorFallback);
 
         const defaultSelectors = {
-            shopee: ['[data-sqe="item"]', 'li.shopee-search-item-result__item', 'div.shopee-search-item-result__item', 'a[href*="-i."]'],
-            tokopedia: ['div[data-testid="divProductWrapper"]', 'a[data-testid="lnkProductContainer"]', 'div[data-testid="master-product-card"]', 'div[data-testid="divSRPProductCard"]'],
+            shopee: ['li.shopee-search-item-result__item[data-sqe="item"]', '[data-sqe="item"]', 'div.shopee-search-item-result__item', 'a[href*="-i."]'],
+            tokopedia: ['[data-testid="divSRPContentProducts"] a[data-theme="default"][href]', 'div[data-testid="divProductWrapper"]', 'a[data-testid="lnkProductContainer"]', 'div[data-testid="master-product-card"]', 'div[data-testid="divSRPProductCard"]'],
             lazada: ['div[data-qa-locator="product-item"]', '.Bm3ON'],
-            blibli: ['.blu-product', '[data-testid="productCard"]', '[data-testid="product-card"]', '.product__card']
+            blibli: ['#productContentDiv a.elf-product-card[href*="/p/"]', '[data-testid="productCard"]', '.blu-product', '.product__card']
         };
         (defaultSelectors[marketplace] || []).forEach((s) => selectors.push(s));
 
@@ -340,6 +634,10 @@
         const pdpRegex = manifest && manifest.pdpPattern ? toRegExpLocal(manifest.pdpPattern) : null;
 
         for (const cardEl of cardElements) {
+            if (!cardEl) continue;
+            if (isSponsoredCard(cardEl, manifest)) {
+                continue;
+            }
             const linkSel = manifest?.fields?.link?.selector || 'a[href]';
             let anchor = null;
             try {
@@ -348,79 +646,149 @@
                 anchor = cardEl.querySelector ? cardEl.querySelector('a[href]') : null;
             }
             const rawHref = anchor ? (anchor.getAttribute('href') || anchor.href) : '';
+            if (String(rawHref || '').includes('ta.tokopedia.com')) continue;
             const url = canonicalizeUrl(rawHref, pageUrl);
             if (!url) continue;
             if (rejectRegex && rejectRegex.test(url)) continue;
             if (pdpRegex && !pdpRegex.test(url)) {
                 // Pastikan link benar-benar menuju PDP jika pola tersedia
                 const classifier = root.PdpUrlClassifier || (typeof window !== 'undefined' && window.PdpUrlClassifier);
-                if (classifier && !classifier.classify(url).isPdp) continue;
+                if (classifier && !classifier.classifyUrl(url).isPdp) continue;
             }
 
             const rawText = String(cardEl.innerText || cardEl.textContent || '').trim();
             let title = '';
-            if (anchor && anchor.getAttribute('aria-label')) {
-                title = anchor.getAttribute('aria-label').replace(/^Product card:\s*/i, '').trim();
+            const cardAria = cardEl.getAttribute?.('aria-label')
+                || anchor?.getAttribute?.('aria-label')
+                || cardEl.querySelector?.('[aria-label^="Product card:"]')?.getAttribute?.('aria-label')
+                || '';
+            if (cardAria) {
+                title = cardAria.replace(/^Product card:\s*/i, '').trim();
             }
             if (!title && manifest?.fields?.title?.selector) {
                 const tEl = cardEl.querySelector(manifest.fields.title.selector);
-                if (tEl) title = (tEl.textContent || '').trim();
+                if (tEl) title = (tEl.getAttribute?.('title') || tEl.textContent || '').trim();
             }
             if (!title) {
                 const titleNode = cardEl.querySelector('[class*="title"], [class*="name"], [class*="line-clamp"], span[title]');
                 if (titleNode) title = (titleNode.getAttribute('title') || titleNode.textContent || '').trim();
             }
             if (!title) {
-                const firstGoodLine = rawText.split('\n').map((s) => s.trim()).find((s) => s.length >= 6 && !/^Rp\s*\d/i.test(s));
+                const firstGoodLine = rawText.split('\n').map((s) => s.trim()).find((s) => s.length >= 6 && !/^Rp\s*\d/i.test(s) && !/^(diskon|hemat|cashback|produk baru)/i.test(s));
                 title = firstGoodLine || '';
             }
             if (!title || title.length < 3) continue;
 
+            // Pisahkan harga coret (del / .line-through / .els-product__discount-price) sebelum mem-parse harga aktif
+            let originalPrice = null;
+            const delTexts = [];
+            if (typeof cardEl.querySelectorAll === 'function') {
+                const delEls = cardEl.querySelectorAll('del, ._1m41m, .els-product__discount-price, .line-through, [class*="line-through"], [class*="origin-price"], [data-testid="spnSRPProdPriceSlash"]');
+                for (const dEl of delEls) {
+                    const dt = (dEl.textContent || '').trim();
+                    if (dt) delTexts.push(dt);
+                }
+            }
+
+            let priceTextClean = rawText;
+            for (const dt of delTexts) {
+                priceTextClean = priceTextClean.replace(dt, ' ');
+            }
+
             let priceInfo = { price: null, priceMin: null, priceMax: null, hasPriceRange: false };
             if (manifest?.fields?.price?.selector) {
                 const pEl = cardEl.querySelector(manifest.fields.price.selector);
-                if (pEl) priceInfo = parseSrpPriceRange(pEl.textContent);
+                if (pEl) {
+                    priceInfo = parseSrpPriceRange(pEl.textContent);
+                    if (!priceInfo.price && marketplace === 'blibli') {
+                        const bareP = parsePriceRupiah(pEl.textContent);
+                        if (bareP) priceInfo = { price: bareP, priceMin: bareP, priceMax: bareP, hasPriceRange: false };
+                    }
+                }
             }
             if (!priceInfo.price) {
-                priceInfo = parseSrpPriceRange(rawText);
+                priceInfo = parseSrpPriceRange(priceTextClean);
             }
             const price = priceInfo.price;
             if (!price) continue;
+
+            for (const dt of delTexts) {
+                const parsedDel = parsePriceRupiah(dt);
+                if (parsedDel && parsedDel > price) {
+                    originalPrice = parsedDel;
+                    break;
+                }
+            }
 
             let rating = null;
             if (manifest?.fields?.rating?.selector) {
                 const rEl = cardEl.querySelector(manifest.fields.rating.selector);
                 if (rEl) rating = parseRatingValue(rEl.textContent);
             }
+            if (rating === null && manifest?.fields?.rating?.afterSelector && typeof cardEl.querySelector === 'function') {
+                const starIcon = cardEl.querySelector(manifest.fields.rating.afterSelector);
+                const nextRatingText = starIcon?.nextElementSibling?.textContent || starIcon?.parentElement?.textContent || '';
+                if (nextRatingText) rating = parseRatingValue(nextRatingText);
+            }
+            if (rating === null && marketplace === 'lazada') {
+                rating = extractLazadaStarRating(cardEl, doc, url, title);
+            }
             if (rating === null) {
-                const rMatch = rawText.match(/(?:^|\n|\s)([45]\.\d|[1-3]\.\d)(?:\n|\s|$)/);
+                const rMatch = rawText.match(/(?:^|\n|\s)([45][.,]\d|[1-3][.,]\d)(?:\n|\s|$)/);
                 if (rMatch) rating = parseRatingValue(rMatch[1]);
             }
 
             let sold = null;
-            const sMatch = rawText.match(/([\d.,]+(?:\s*(?:rb|k))?\+?)\s*terjual/i);
-            if (sMatch) sold = sMatch[1].trim() + ' terjual';
+            if (manifest?.fields?.sold?.selector && typeof cardEl.querySelector === 'function') {
+                const soldEl = cardEl.querySelector(manifest.fields.sold.selector);
+                if (soldEl) {
+                    sold = parseSoldText(soldEl.textContent || '', { allowBareUnit: true });
+                }
+            }
+            if (sold === null) {
+                sold = parseSoldText(rawText, { allowBareUnit: false });
+            }
 
             let shopName = null;
-            if (manifest?.fields?.shopName?.selector) {
+            let location = null;
+            if (marketplace === 'blibli' && typeof cardEl.querySelectorAll === 'function') {
+                const blibliSellerSpans = Array.from(cardEl.querySelectorAll('.els-product__seller-left .els-product__seller-name'));
+                if (blibliSellerSpans.length >= 1) {
+                    shopName = (blibliSellerSpans[0].textContent || '').trim() || null;
+                }
+                if (blibliSellerSpans.length >= 2) {
+                    location = (blibliSellerSpans[1].textContent || '').trim() || null;
+                }
+            }
+
+            if (!shopName && manifest?.fields?.shopName?.selector) {
                 const shEl = cardEl.querySelector(manifest.fields.shopName.selector);
                 if (shEl) shopName = (shEl.textContent || '').trim() || null;
             }
-
-            let originalPrice = null;
-            const delEl = cardEl.querySelector ? cardEl.querySelector('del, .line-through, [class*="line-through"], [class*="origin-price"]') : null;
-            if (delEl) {
-                const parsedDel = parsePriceRupiah(delEl.textContent);
-                if (parsedDel && parsedDel > price) originalPrice = parsedDel;
+            if (!shopName && marketplace === 'tokopedia' && typeof cardEl.querySelector === 'function') {
+                const badgeImg = cardEl.querySelector('img[alt="shop badge"]');
+                const shopWrapText = (badgeImg?.parentElement?.parentElement?.textContent || badgeImg?.parentElement?.textContent || '').replace(/\s+/g, ' ').trim();
+                if (shopWrapText && shopWrapText.length >= 2 && shopWrapText.length <= 60) {
+                    shopName = shopWrapText;
+                }
             }
 
-            let location = null;
-            if (manifest?.fields?.location?.selector && cardEl.querySelector) {
+            if (!location && typeof cardEl.querySelector === 'function') {
+                const ariaLocEl = cardEl.querySelector('span[aria-label^="location-"]');
+                const ariaLoc = ariaLocEl?.getAttribute?.('aria-label') || '';
+                if (ariaLoc) {
+                    location = ariaLoc.replace(/^location-/i, '').trim() || null;
+                }
+            }
+            if (!location && manifest?.fields?.location?.selector && cardEl.querySelector) {
                 const locEl = cardEl.querySelector(manifest.fields.location.selector);
-                if (locEl) location = (locEl.textContent || '').trim() || null;
+                if (locEl) {
+                    const al = locEl.getAttribute?.('aria-label') || '';
+                    location = (/^location-/i.test(al) ? al.replace(/^location-/i, '').trim() : (locEl.textContent || '').trim()) || null;
+                }
             }
             if (!location) {
-                const locMatch = rawText.match(/\b(KOTA\s+[A-Z\s]{3,20}|KAB\.\s+[A-Z\s]{3,20}|Jakarta\s+\w+|Bandung|Surabaya|Tangerang|Bekasi|Depok|Medan|Semarang|Yogyakarta|Makassar)\b/i);
+                const locMatch = rawText.match(/\b(KOTA\s+[A-Z\s]{3,20}|KAB\.\s+[A-Z\s]{3,20}|Kab\.\s+[A-Za-z\s]{3,20}|Jakarta\s+\w+|Bandung|Surabaya|Tangerang|Bekasi|Depok|Medan|Semarang|Yogyakarta|Makassar)\b/i);
                 if (locMatch) location = locMatch[1].trim();
             }
 
@@ -430,9 +798,16 @@
                 const rNum = parseInt(String(revMatch[1] || revMatch[2]).replace(/[.,]/g, ''), 10);
                 if (Number.isFinite(rNum) && rNum >= 0) reviewCount = rNum;
             }
+            if (reviewCount === null && marketplace === 'lazada' && typeof cardEl.querySelector === 'function') {
+                const qzEl = cardEl.querySelector('span.qzqFw');
+                const qzMatch = (qzEl?.textContent || '').match(/\(([\d.,]+)\)/);
+                if (qzMatch && qzMatch[1]) {
+                    const rNum = parseInt(qzMatch[1].replace(/[.,]/g, ''), 10);
+                    if (Number.isFinite(rNum) && rNum >= 0) reviewCount = rNum;
+                }
+            }
 
-            const imgEl = cardEl.querySelector('img');
-            const imageUrl = imgEl ? (imgEl.getAttribute('src') || imgEl.getAttribute('data-src') || '') : '';
+            const imageUrl = extractProductImageUrl(cardEl, marketplace);
 
             cards.push({
                 title,
@@ -443,7 +818,7 @@
                 originalPrice,
                 url,
                 marketplace,
-                imageUrl: imageUrl && !imageUrl.startsWith('data:image') ? imageUrl : '',
+                imageUrl,
                 rating,
                 reviewCount,
                 sold,
@@ -475,25 +850,49 @@
                 if (rawCards && rawCards.length > 0) {
                     const out = [];
                     for (const cardEl of rawCards) {
+                        if (isSponsoredCard(cardEl, activeManifest)) continue;
                         const extracted = parser.extractCard(cardEl, activeManifest);
                         if (!extracted || !extracted.url || !extracted.title || !extracted.price) continue;
                         const url = canonicalizeUrl(extracted.url, resolvedUrl);
                         if (!url) continue;
                         const text = String(cardEl.innerText || cardEl.textContent || '');
-                        const parsedRange = parseSrpPriceRange(text);
-                        const finalPrice = parsedRange.price || parsePriceRupiah(extracted.price);
+                        const extractedPrice = parsePriceRupiah(extracted.price);
+                        const parsedRange = extractedPrice
+                            ? {
+                                price: extractedPrice,
+                                priceMin: extracted.priceMin ?? extractedPrice,
+                                priceMax: extracted.priceMax ?? extractedPrice,
+                                hasPriceRange: Boolean(extracted.hasPriceRange)
+                            }
+                            : parseSrpPriceRange(text);
+                        const finalPrice = extractedPrice || parsedRange.price;
                         if (!finalPrice) continue;
+                        const resolvedRating = parseRatingValue(extracted.rating)
+                            ?? (marketplace === 'lazada' ? extractLazadaStarRating(cardEl, docRef, url, extracted.title) : null);
+                        const resolvedImg = (extracted.imageUrl && !String(extracted.imageUrl).toLowerCase().startsWith('data:image'))
+                            ? extracted.imageUrl
+                            : extractProductImageUrl(cardEl, marketplace);
+                        let resolvedReviewCount = null;
+                        if (marketplace === 'lazada' && typeof cardEl.querySelector === 'function') {
+                            const qzEl = cardEl.querySelector('span.qzqFw');
+                            const qzMatch = (qzEl?.textContent || '').match(/\(([\d.,]+)\)/);
+                            if (qzMatch && qzMatch[1]) {
+                                const rNum = parseInt(qzMatch[1].replace(/[.,]/g, ''), 10);
+                                if (Number.isFinite(rNum) && rNum >= 0) resolvedReviewCount = rNum;
+                            }
+                        }
                         out.push({
                             title: extracted.title,
                             price: finalPrice,
-                            priceMin: extracted.priceMin ?? parsedRange.priceMin ?? finalPrice,
-                            priceMax: extracted.priceMax ?? parsedRange.priceMax ?? finalPrice,
-                            hasPriceRange: Boolean(extracted.hasPriceRange || parsedRange.hasPriceRange),
+                            priceMin: parsedRange.priceMin ?? finalPrice,
+                            priceMax: parsedRange.priceMax ?? finalPrice,
+                            hasPriceRange: Boolean(parsedRange.hasPriceRange),
                             url,
                             marketplace,
-                            imageUrl: extracted.imageUrl || '',
-                            rating: parseRatingValue(extracted.rating),
-                            sold: extracted.sold || null,
+                            imageUrl: resolvedImg || '',
+                            rating: resolvedRating,
+                            reviewCount: resolvedReviewCount,
+                            sold: extracted.sold !== undefined && extracted.sold !== null ? extracted.sold : parseSoldText(text, { allowBareUnit: false }),
                             location: extracted.location || null,
                             shopName: extracted.shopName || null,
                             isOfficial: detectOfficialBadge(cardEl, text, marketplace),
@@ -518,9 +917,9 @@
             const u = new URL(pageUrl || (typeof location !== 'undefined' ? location.href : ''));
             const q = u.searchParams.get('keyword') || u.searchParams.get('q') || '';
             if (q && q.trim()) return decodeURIComponent(q).replace(/\+/g, ' ').replace(/\s+/g, ' ').trim();
-            const cariMatch = u.pathname.match(/\/cari\/([^/?#]+)/i);
-            if (cariMatch && cariMatch[1]) {
-                return decodeURIComponent(cariMatch[1]).replace(/[-+]+/g, ' ').replace(/\s+/g, ' ').trim();
+            const slugMatch = u.pathname.match(/\/(?:cari|tag)\/([^/?#]+)/i);
+            if (slugMatch && slugMatch[1]) {
+                return decodeURIComponent(slugMatch[1]).replace(/[-+]+/g, ' ').replace(/\s+/g, ' ').trim();
             }
         } catch (_) { }
         if (doc && typeof doc.querySelector === 'function') {
@@ -668,15 +1067,51 @@
             return added;
         };
 
+        const currentHref = () => (typeof location !== 'undefined' && location.href ? location.href : pageUrl);
         const getPageUrlFingerprint = () => {
-            const cards = extractSrpCards(docRef, manifest, pageUrl, marketplace);
+            const cards = extractSrpCards(docRef, manifest, currentHref(), marketplace);
             return cards.slice(0, 6).map((c) => c.url).join('|');
+        };
+        const getMiniPageText = () => {
+            try {
+                return String(docRef?.querySelector?.('.shopee-mini-page-controller__current')?.textContent || '').trim();
+            } catch (_) {
+                return '';
+            }
+        };
+
+        const persistHarvestState = async (pageNumber) => {
+            if (!autoPaginate || state.itemsMap.size === 0) return;
+            await saveActiveJob({
+                active: true,
+                marketplace,
+                keyword: normalizeKeyword(keyword),
+                originalKeyword: keyword,
+                currentPage: pageNumber,
+                targetCount: state.targetCount,
+                maxSessionItems,
+                autoPaginate: true,
+                items: Array.from(state.itemsMap.values()),
+                updatedAt: Date.now()
+            });
         };
 
         harvestNow();
+        await persistHarvestState(state.currentPage);
         emitProgress(options.onProgress);
 
         const staleLimit = autoPaginate ? 2 : MAX_STALE_SCROLLS;
+        let scrollAttemptsThisPage = 0;
+
+        const hasReachedViewportBottom = () => {
+            if (options.disableScroll === true) return true;
+            if (typeof window === 'undefined' || !docRef?.documentElement) return true;
+            const scrollH = Number(docRef.documentElement.scrollHeight || 0);
+            if (!scrollH) return true;
+            const winH = Number(window.innerHeight || 800);
+            const winY = Number(window.scrollY || window.pageYOffset || 0);
+            return winY + winH >= scrollH - 240;
+        };
 
         while (state.runId === myRunId && state.itemsMap.size < state.targetCount) {
             if (state.status === 'stopped' || state.status === 'blocked') break;
@@ -720,6 +1155,7 @@
             } else if (typeof options.onScrollStep === 'function') {
                 await options.onScrollStep(state.itemsMap.size);
             }
+            scrollAttemptsThisPage += 1;
 
             await sleep(getStepDelay());
             if (state.runId !== myRunId || state.status === 'stopped') break;
@@ -730,7 +1166,16 @@
             }
 
             const added = harvestNow();
+            if (added > 0) {
+                await persistHarvestState(state.currentPage);
+            }
             if (added === 0) {
+                const reachedBottom = hasReachedViewportBottom();
+                if (!reachedBottom && scrollAttemptsThisPage < 12) {
+                    state.notice = `Menggulir ke bawah halaman ${state.currentPage} (${state.itemsMap.size} produk)...`;
+                    emitProgress(options.onProgress);
+                    continue;
+                }
                 state.staleTicks += 1;
                 if (state.staleTicks >= staleLimit) {
                     // Coba Auto Next-Page jika autoPaginate aktif dan kuota belum tercapai
@@ -740,19 +1185,11 @@
                         if (nextBtn || hasNextHook) {
                             const nextPageNum = state.currentPage + 1;
                             const prevFp = getPageUrlFingerprint();
+                            const prevHref = currentHref();
+                            const prevMiniPage = getMiniPageText();
                             state.status = 'paginating';
                             state.notice = `Berpindah ke Halaman ${nextPageNum}...`;
-                            await saveActiveJob({
-                                active: true,
-                                marketplace,
-                                keyword,
-                                currentPage: nextPageNum,
-                                targetCount: state.targetCount,
-                                maxSessionItems,
-                                autoPaginate: true,
-                                items: Array.from(state.itemsMap.values()),
-                                updatedAt: Date.now()
-                            });
+                            await persistHarvestState(nextPageNum);
                             emitProgress(options.onProgress);
 
                             const pageDelay = typeof options.pageDelayMs === 'number'
@@ -767,35 +1204,44 @@
                                 try { nextBtn.click(); } catch (_) { }
                             }
 
-                            // Tunggu DOM SPA berubah (hingga 4.5 detik); jika full page reload, skrip baru akan resume dari si_active_srp_job_v1
-                            const waitLimitMs = typeof options.pageWaitMs === 'number' ? options.pageWaitMs : 4500;
-                            const waitStart = Date.now();
-                            let pageChanged = false;
-                            while (Date.now() - waitStart < waitLimitMs) {
-                                await sleep(250);
-                                if (state.runId !== myRunId || state.status === 'stopped') break;
-                                if (checkSrpBlocked(docRef, manifest)) {
-                                    state.status = 'blocked';
-                                    state.notice = 'Tantangan keamanan terdeteksi saat pindah halaman.';
-                                    await clearActiveJob();
-                                    return emitProgress(options.onProgress);
-                                }
-                                const curFp = getPageUrlFingerprint();
-                                if (curFp && curFp !== prevFp) {
-                                    pageChanged = true;
-                                    break;
-                                }
+                            // Tunggu DOM SPA berubah (hingga 8 detik via MutationObserver + polling)
+                            const waitLimitMs = typeof options.pageWaitMs === 'number' ? options.pageWaitMs : NEXT_PAGE_WAIT_MAX_MS;
+                            const waitRes = await waitForNextPageReady(docRef, {
+                                manifest,
+                                marketplace,
+                                prevFp,
+                                prevHref,
+                                prevPageNum: state.currentPage,
+                                prevMiniPage,
+                                timeoutMs: waitLimitMs,
+                                pageUrlFallback: pageUrl,
+                                isCancelledFn: () => state.runId !== myRunId || state.status === 'stopped'
+                            });
+
+                            if (waitRes.blocked) {
+                                state.status = 'blocked';
+                                state.notice = 'Tantangan keamanan terdeteksi saat pindah halaman.';
+                                await clearActiveJob();
+                                return emitProgress(options.onProgress);
                             }
 
-                            if (pageChanged && state.runId === myRunId && state.status !== 'stopped') {
+                            if (waitRes.changed && state.runId === myRunId && state.status !== 'stopped') {
+                                const settleMs = typeof options.pageSettleMs === 'number'
+                                    ? options.pageSettleMs
+                                    : (hasExplicitDelay ? options.scrollDelayMs : computePoliteDelay(MIN_SCROLL_DELAY_MS, MAX_SCROLL_DELAY_MS));
+                                if (settleMs > 0) await sleep(settleMs);
+                                if (state.runId !== myRunId || state.status === 'stopped') break;
+
                                 state.currentPage = nextPageNum;
                                 state.staleTicks = 0;
+                                scrollAttemptsThisPage = 0;
                                 state.status = 'collecting';
                                 state.notice = `Memindai Halaman ${state.currentPage}...`;
                                 if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && options.disableScroll !== true) {
                                     try { window.scrollTo({ top: 0, behavior: 'instant' }); } catch (_) { }
                                 }
                                 harvestNow();
+                                await persistHarvestState(state.currentPage);
                                 emitProgress(options.onProgress);
                                 continue;
                             }
@@ -949,8 +1395,82 @@
         });
     }
 
+    function waitForNextPageReady(docRef, opts = {}) {
+        const timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : NEXT_PAGE_WAIT_MAX_MS;
+        const manifest = opts.manifest || null;
+        const marketplace = opts.marketplace || 'unknown';
+        const prevFp = String(opts.prevFp || '');
+        const prevHref = String(opts.prevHref || '');
+        const prevPageNum = Number(opts.prevPageNum || 1);
+        const prevMiniPage = String(opts.prevMiniPage || '');
+        const fallbackUrl = opts.pageUrlFallback || '';
+        const isCancelled = typeof opts.isCancelledFn === 'function' ? opts.isCancelledFn : () => false;
+
+        return new Promise((resolve) => {
+            let settled = false;
+            let observer = null;
+            let pollTimer = null;
+            let timeoutTimer = null;
+
+            const finish = (result) => {
+                if (settled) return;
+                settled = true;
+                if (observer) {
+                    try { observer.disconnect(); } catch (_) { }
+                    observer = null;
+                }
+                if (pollTimer) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                }
+                if (timeoutTimer) {
+                    clearTimeout(timeoutTimer);
+                    timeoutTimer = null;
+                }
+                resolve(result);
+            };
+
+            const evaluate = () => {
+                if (settled) return;
+                if (isCancelled()) return finish({ changed: false, cancelled: true });
+                if (checkSrpBlocked(docRef, manifest)) return finish({ changed: false, blocked: true });
+
+                const nowHref = (typeof location !== 'undefined' && location.href) ? location.href : fallbackUrl;
+                if (prevHref && nowHref && nowHref !== prevHref) {
+                    return finish({ changed: true, reason: 'href' });
+                }
+                const nowPageNum = detectPageNumber(nowHref, marketplace);
+                if (nowPageNum !== prevPageNum) {
+                    return finish({ changed: true, reason: 'page_param' });
+                }
+                try {
+                    const miniPage = String(docRef?.querySelector?.('.shopee-mini-page-controller__current')?.textContent || '').trim();
+                    if (prevMiniPage && miniPage && miniPage !== prevMiniPage) {
+                        return finish({ changed: true, reason: 'mini_page' });
+                    }
+                } catch (_) { }
+
+                const cards = extractSrpCards(docRef, manifest, nowHref, marketplace);
+                const curFp = cards.slice(0, 6).map((c) => c.url).join('|');
+                if (curFp && curFp !== prevFp) {
+                    return finish({ changed: true, reason: 'fingerprint' });
+                }
+            };
+
+            try {
+                if (typeof MutationObserver === 'function' && docRef?.body) {
+                    observer = new MutationObserver(() => evaluate());
+                    observer.observe(docRef.body, { childList: true, subtree: true });
+                }
+            } catch (_) { }
+
+            pollTimer = setInterval(evaluate, 200);
+            timeoutTimer = setTimeout(() => finish({ changed: false, timedOut: true }), Math.max(100, timeoutMs));
+        });
+    }
+
     // Auto-resume job auto-pagination apabila perpindahan halaman menyebabkan full page reload di browser
-    if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof location !== 'undefined' && typeof chrome !== 'undefined' && chrome.storage?.local) {
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof location !== 'undefined') {
         setTimeout(async () => {
             try {
                 const job = await loadActiveJob();
@@ -962,8 +1482,9 @@
                 const classifier = root.PdpUrlClassifier || window.PdpUrlClassifier;
                 const info = classifier?.classifyPageType ? classifier.classifyPageType(location.href) : null;
                 if (!info || info.pageType !== 'SRP') return;
-                const pageKw = extractNaturalKeyword(document, location.href, info.keyword || '').toLowerCase();
-                if (job.marketplace === info.marketplace && (!job.keyword || !pageKw || pageKw === String(job.keyword).toLowerCase())) {
+                const jobKw = normalizeKeyword(job.keyword || job.originalKeyword);
+                const pageKw = normalizeKeyword(extractNaturalKeyword(document, location.href, info.keyword || ''));
+                if (job.marketplace === info.marketplace && jobKw && pageKw && pageKw === jobKw) {
                     collectProgressive({
                         reset: false,
                         seedItems: job.items || [],
@@ -972,9 +1493,12 @@
                         autoPaginate: true,
                         currentPage: job.currentPage || detectPageNumber(location.href, info.marketplace),
                         url: location.href,
-                        keyword: job.keyword || pageKw,
+                        keyword: job.originalKeyword || job.keyword || pageKw,
                         marketplace: info.marketplace
                     });
+                } else {
+                    // Guardrail #3: jangan bawa job dari keyword atau marketplace berbeda
+                    await clearActiveJob();
                 }
             } catch (_) { }
         }, 900);
@@ -984,15 +1508,25 @@
         DEFAULT_BATCH_SIZE,
         MAX_SESSION_ITEMS,
         ACTIVE_JOB_STORAGE_KEY,
+        SESSION_HARVEST_KEY,
         MIN_SCROLL_DELAY_MS,
         MAX_SCROLL_DELAY_MS,
         SCROLL_DELAY_MS,
+        NEXT_PAGE_WAIT_MAX_MS,
+        normalizeKeyword,
         computePoliteDelay,
         extractNaturalKeyword,
         canonicalizeUrl,
         parsePriceRupiah,
         parseSrpPriceRange,
+        parseSoldText,
+        isSponsoredCard,
+        extractProductImageUrl,
         findNextPageButton,
+        waitForNextPageReady,
+        saveActiveJob,
+        loadActiveJob,
+        clearActiveJob,
         parseRatingValue,
         detectOfficialBadge,
         checkSrpBlocked,

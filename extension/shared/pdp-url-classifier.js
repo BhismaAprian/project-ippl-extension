@@ -15,6 +15,12 @@ const TOKOPEDIA_BLOCKED_FIRST_SEGMENTS = new Set([
     'register', 'bantuan', 'reksadana', 'tokopedia-seru'
 ]);
 
+const SHOPEE_RESERVED_SEGMENTS = new Set([
+    'search', 'cart', 'buyer', 'user', 'checkout', 'flash_sale', 'mall', 'm',
+    'daily_discover', 'product', 'find_similar_products', 'notifications',
+    'verify', 'events', 'seller', 'help', 'blog', 'promo', 'digital-product', 'web'
+]);
+
 /**
  * Normalisasi hostname: menghapus subdomain 'www.' dan mengabaikan huruf kapital.
  * Menjamin kesetaraan domain, misal: www.lazada.co.id == lazada.co.id.
@@ -117,8 +123,9 @@ function classifyUrl(url) {
                 return { isPdp: false, marketplace, reason: `Segmen pertama '${firstSegment}' adalah halaman sistem/kategori Tokopedia` };
             }
 
-            if (segments[1] === 'etalase') {
-                return { isPdp: false, marketplace, reason: 'URL etalase toko Tokopedia' };
+            const TOKOPEDIA_SHOP_SUBTABS = new Set(['etalase', 'product', 'review', 'info', 'feed', 'home']);
+            if (TOKOPEDIA_SHOP_SUBTABS.has(segments[1])) {
+                return { isPdp: false, marketplace, reason: `URL sub-tab toko Tokopedia (/${segments[1]})` };
             }
 
             return { isPdp: true, marketplace, reason: 'PDP Tokopedia valid' };
@@ -223,6 +230,81 @@ function classifyPageType(url) {
         const rawSlug = pathname.replace('/cari/', '').split('/')[0] || '';
         const kw = decodeURIComponent(rawSlug).replace(/[-_+]+/g, ' ').trim();
         return { pageType: 'SRP', marketplace: 'blibli', keyword: kw, reason: 'Halaman pencarian Blibli (SRP)' };
+    }
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const firstLower = (segments[0] || '').toLowerCase();
+
+    if (marketplace === 'shopee' && segments.length >= 1) {
+        if (firstLower === 'shop' && segments[1]) {
+            return {
+                pageType: 'SHOP',
+                marketplace: 'shopee',
+                shopSlug: segments[1],
+                keyword: '',
+                reason: 'Halaman toko Shopee'
+            };
+        }
+        if (
+            segments.length === 1 &&
+            !SHOPEE_RESERVED_SEGMENTS.has(firstLower) &&
+            !/-i\.\d+\.\d+/i.test(pathname) &&
+            !/\.(?:html?|php|jsp)$/i.test(firstLower)
+        ) {
+            return {
+                pageType: 'SHOP',
+                marketplace: 'shopee',
+                shopSlug: segments[0],
+                keyword: '',
+                reason: 'Halaman toko Shopee'
+            };
+        }
+    }
+
+    if (marketplace === 'tokopedia' && segments.length >= 1) {
+        const secondLower = (segments[1] || '').toLowerCase();
+        const isReservedFirst = TOKOPEDIA_BLOCKED_FIRST_SEGMENTS.has(firstLower) || firstLower === 'etalase' || firstLower === 'tag' || firstLower === 'catalog' || firstLower === 'jual' || firstLower === 'promosi';
+        if (!isReservedFirst && !/\.(?:html?|php|jsp)$/i.test(firstLower)) {
+            if (segments.length === 1) {
+                return {
+                    pageType: 'SHOP',
+                    marketplace: 'tokopedia',
+                    shopSlug: segments[0],
+                    keyword: '',
+                    reason: 'Halaman toko Tokopedia'
+                };
+            }
+            const TOKOPEDIA_SHOP_SUBTABS = new Set(['etalase', 'product', 'review', 'info', 'feed', 'home']);
+            if (TOKOPEDIA_SHOP_SUBTABS.has(secondLower)) {
+                return {
+                    pageType: 'SHOP',
+                    marketplace: 'tokopedia',
+                    shopSlug: segments[0],
+                    keyword: '',
+                    reason: 'Halaman etalase/produk toko Tokopedia'
+                };
+            }
+        }
+    }
+
+    if (marketplace === 'lazada' && firstLower === 'shop' && segments[1]) {
+        return {
+            pageType: 'SHOP',
+            marketplace: 'lazada',
+            shopSlug: segments[1],
+            keyword: '',
+            reason: 'Halaman toko Lazada'
+        };
+    }
+
+    if (marketplace === 'blibli' && (firstLower === 'merchant' || firstLower === 'brand') && segments[1]) {
+        return {
+            pageType: 'SHOP',
+            marketplace: 'blibli',
+            shopSlug: segments[1],
+            keyword: '',
+            reason: 'Halaman toko Blibli'
+        };
     }
 
     return { pageType: 'OTHER', marketplace, keyword: '', reason: pdpCheck.reason || 'Bukan halaman PDP maupun SRP' };

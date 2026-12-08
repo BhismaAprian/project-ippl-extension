@@ -12,8 +12,12 @@
 
     const STORAGE_KEY = 'si_keyword_research_v1';
     const SELLER_STORAGE_KEY = 'si_seller_keyword_research_v1';
+    const HISTORY_STORAGE_KEY = 'si_keyword_history_v1';
     const MAX_SESSIONS = 25;
     const MAX_ITEMS_PER_SESSION = 400;
+    const MAX_SNAPSHOTS_PER_KEY = 20;
+    const MAX_HISTORY_TOP_ITEMS = 30;
+    const DEDUP_WINDOW_MS = 5 * 60 * 1000;
 
     const CSV_COLUMNS = [
         'keyword',
@@ -48,15 +52,33 @@
         if (typeof soldRaw === 'number' && Number.isFinite(soldRaw)) {
             return Math.max(0, Math.round(soldRaw));
         }
-        const s = String(soldRaw || '').toLowerCase().trim();
+        const s = String(soldRaw || '').toLowerCase().replace(/\s+/g, ' ').trim();
         if (!s) return 0;
-        const m = s.match(/([\d.,]+)\s*(rb|k|jt|m)?/);
-        if (!m) return 0;
-        let num = parseFloat(m[1].replace(/\./g, '').replace(',', '.'));
-        if (!Number.isFinite(num)) return 0;
-        if (m[2] === 'rb' || m[2] === 'k') num *= 1000;
-        else if (m[2] === 'jt' || m[2] === 'm') num *= 1000000;
-        return Math.max(0, Math.round(num));
+
+        const m = s.match(/(?:terjual|dibeli|sold)?\s*[:.]?\s*([\d.,]+)\s*(rb|k|jt|m)?\+?/i);
+        if (!m || !m[1]) return 0;
+        const unit = (m[2] || '').toLowerCase();
+        let cleaned = String(m[1]).trim();
+        if (unit) {
+            if (cleaned.includes(',') && cleaned.includes('.')) {
+                cleaned = cleaned.replace(/,/g, '');
+            } else if (cleaned.includes(',')) {
+                cleaned = cleaned.replace(',', '.');
+            } else if (/^\d+\.\d{3}$/.test(cleaned)) {
+                cleaned = cleaned.replace(/\./g, '');
+            }
+            const num = parseFloat(cleaned);
+            if (!Number.isFinite(num) || num < 0) return 0;
+            let mult = 1;
+            if (unit === 'rb' || unit === 'k') mult = 1000;
+            else if (unit === 'jt' || unit === 'm') mult = 1000000;
+            return Math.max(0, Math.round(num * mult));
+        }
+
+        const digits = cleaned.replace(/[^\d]/g, '');
+        if (!digits) return 0;
+        const val = parseInt(digits, 10);
+        return Number.isFinite(val) && val > 0 ? val : 0;
     }
 
     function estimateListingAgeMonths(item) {
@@ -716,13 +738,196 @@
         }
     }
 
+    function buildKeywordHistoryKey(keyword, marketplace = 'all') {
+        const mkt = String(marketplace || 'all').toLowerCase().trim() || 'all';
+        const kw = normalizeKeyword(keyword).toLowerCase() || 'pencarian';
+        return `${mkt}::${kw}`;
+    }
+
+    function buildKeywordHistorySnapshot(session, options = {}) {
+        const src = session || {};
+        const marketplace = String(options.marketplace || src.marketplace || 'all').toLowerCase().trim() || 'all';
+        const keyword = normalizeKeyword(options.keyword || src.keyword || 'pencarian') || 'pencarian';
+        const keywordKey = buildKeywordHistoryKey(keyword, marketplace);
+        const capturedMs = options.capturedAt ? Date.parse(options.capturedAt) : (Number(options.nowMs) || Date.now());
+        const capturedAt = options.capturedAt && Number.isFinite(capturedMs)
+            ? new Date(capturedMs).toISOString()
+            : new Date(Number.isFinite(capturedMs) ? capturedMs : Date.now()).toISOString();
+
+        const rawItems = Array.isArray(src.items) ? src.items : [];
+        const excludedIds = Array.isArray(src.excludedIds) ? src.excludedIds : [];
+        const summary = src.summary || src.marketSummary || computeMarketSummary(rawItems, excludedIds);
+
+        const active = getActiveItems(rawItems, excludedIds)
+            .map((it) => normalizeItem(it, marketplace))
+            .filter(Boolean);
+        const officialCount = active.filter((it) => it.isOfficial).length;
+        const officialSharePct = active.length > 0 ? Math.round((officialCount / active.length) * 1000) / 10 : 0;
+
+        const topItems = [...active]
+            .sort((a, b) => (Number(b.monthlyRevenueEst) || 0) - (Number(a.monthlyRevenueEst) || 0) || (Number(b.soldCount) || 0) - (Number(a.soldCount) || 0))
+            .slice(0, MAX_HISTORY_TOP_ITEMS)
+            .map((it, idx) => ({
+                itemKey: String(it.url || it.id || `${marketplace}:${idx}:${it.title}`),
+                rank: idx + 1,
+                title: String(it.title || 'Produk').slice(0, 140),
+                price: Number(it.price) || 0,
+                sold: Number(it.soldCount) || 0,
+                rating: it.rating ?? null,
+                marketplace: String(it.marketplace || marketplace),
+                productUrl: it.url || '',
+                isOfficial: Boolean(it.isOfficial)
+            }));
+
+        const slugId = keywordKey.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+        return {
+            snapshotId: String(options.snapshotId || `kw_${slugId}_${Date.parse(capturedAt)}_${Math.random().toString(36).slice(2, 6)}`),
+            keywordKey,
+            keyword,
+            marketplace,
+            capturedAt,
+            totalProducts: Number(summary?.totalProducts) || active.length,
+            medianPrice: Number(summary?.medianPrice) || 0,
+            avgPrice: active.length > 0 ? Math.round(active.reduce((s, it) => s + (Number(it.price) || 0), 0) / active.length) : 0,
+            estMonthlySold: Number(summary?.monthlySoldEst) || 0,
+            estMonthlyRevenueIdr: Number(summary?.marketSizeEst30d) || 0,
+            officialSharePct,
+            topItems
+        };
+    }
+
+    async function readKeywordHistoryMap(deps = {}) {
+        const storage = resolveStorage(deps);
+        if (!storage) return {};
+        try {
+            const res = await storage.get([HISTORY_STORAGE_KEY]);
+            const raw = res?.[HISTORY_STORAGE_KEY];
+            return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? { ...raw } : {};
+        } catch (_) {
+            return {};
+        }
+    }
+
+    async function writeKeywordHistoryMap(map, deps = {}) {
+        const storage = resolveStorage(deps);
+        if (!storage) return false;
+        const clean = {};
+        for (const [key, list] of Object.entries(map || {})) {
+            if (!Array.isArray(list) || list.length === 0) continue;
+            clean[key] = [...list]
+                .filter((s) => s && s.snapshotId)
+                .sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || '')))
+                .slice(0, MAX_SNAPSHOTS_PER_KEY);
+        }
+        try {
+            await storage.set({ [HISTORY_STORAGE_KEY]: clean });
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    async function recordKeywordSnapshot(session, options = {}, deps = {}) {
+        const snapshot = buildKeywordHistorySnapshot(session, { ...options, nowMs: deps.nowMs || options.nowMs });
+        if (!snapshot.keywordKey) return null;
+        const map = await readKeywordHistoryMap(deps);
+        const existing = Array.isArray(map[snapshot.keywordKey]) ? [...map[snapshot.keywordKey]] : [];
+        existing.sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || '')));
+
+        const hasExplicitTimestamp = Boolean(options.capturedAt);
+        const force = Boolean(options.forceSnapshot);
+        const newMs = Date.parse(snapshot.capturedAt) || Date.now();
+
+        if (!force && !hasExplicitTimestamp && existing.length > 0) {
+            const latestMs = Date.parse(existing[0].capturedAt) || 0;
+            if (Math.abs(newMs - latestMs) < DEDUP_WINDOW_MS) {
+                existing[0] = { ...snapshot, snapshotId: existing[0].snapshotId || snapshot.snapshotId };
+                map[snapshot.keywordKey] = existing.slice(0, MAX_SNAPSHOTS_PER_KEY);
+                await writeKeywordHistoryMap(map, deps);
+                return existing[0];
+            }
+        }
+
+        const nextList = [snapshot, ...existing.filter((s) => s.snapshotId !== snapshot.snapshotId)]
+            .sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || '')))
+            .slice(0, MAX_SNAPSHOTS_PER_KEY);
+        map[snapshot.keywordKey] = nextList;
+        await writeKeywordHistoryMap(map, deps);
+        return snapshot;
+    }
+
+    async function getKeywordHistory(keywordOrKey, options = {}, deps = {}) {
+        const query = String(keywordOrKey || '').trim().toLowerCase();
+        if (!query) return [];
+        const map = await readKeywordHistoryMap(deps);
+        const exactKey = query.includes('::') ? query : buildKeywordHistoryKey(query, options.marketplace || 'all');
+        if (Array.isArray(map[exactKey])) {
+            return [...map[exactKey]].sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || '')));
+        }
+        const suffix = query.includes('::') ? query.split('::').slice(1).join('::') : normalizeKeyword(query).toLowerCase();
+        const combined = [];
+        for (const [k, list] of Object.entries(map)) {
+            const kKw = k.includes('::') ? k.split('::').slice(1).join('::') : k;
+            if (k === query || kKw === suffix) {
+                if (Array.isArray(list)) combined.push(...list);
+            }
+        }
+        return combined.sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || ''))).slice(0, MAX_SNAPSHOTS_PER_KEY);
+    }
+
+    async function getAllKeywordHistory(deps = {}) {
+        return readKeywordHistoryMap(deps);
+    }
+
+    async function upsertKeywordHistoryMap(incomingMap, deps = {}) {
+        if (!incomingMap || typeof incomingMap !== 'object') return {};
+        const current = await readKeywordHistoryMap(deps);
+        const merged = { ...current };
+        for (const [key, list] of Object.entries(incomingMap)) {
+            if (!Array.isArray(list)) continue;
+            const byId = new Map();
+            const existing = Array.isArray(merged[key]) ? merged[key] : [];
+            for (const item of [...existing, ...list]) {
+                if (!item || !item.snapshotId) continue;
+                byId.set(item.snapshotId, item);
+            }
+            merged[key] = Array.from(byId.values())
+                .sort((a, b) => String(b.capturedAt || '').localeCompare(String(a.capturedAt || '')))
+                .slice(0, MAX_SNAPSHOTS_PER_KEY);
+        }
+        await writeKeywordHistoryMap(merged, deps);
+        return merged;
+    }
+
+    async function clearKeywordHistory(keywordOrKey, deps = {}) {
+        const map = await readKeywordHistoryMap(deps);
+        if (!keywordOrKey) {
+            await writeKeywordHistoryMap({}, deps);
+            return true;
+        }
+        const query = String(keywordOrKey).trim().toLowerCase();
+        let removed = false;
+        for (const k of Object.keys(map)) {
+            if (k === query || k.endsWith(`::${query}`)) {
+                delete map[k];
+                removed = true;
+            }
+        }
+        if (removed) await writeKeywordHistoryMap(map, deps);
+        return removed;
+    }
+
     const api = {
         STORAGE_KEY,
         SELLER_STORAGE_KEY,
+        HISTORY_STORAGE_KEY,
         CSV_COLUMNS,
         MAX_SESSIONS,
         MAX_ITEMS_PER_SESSION,
+        MAX_SNAPSHOTS_PER_KEY,
+        MAX_HISTORY_TOP_ITEMS,
         buildSessionId,
+        buildKeywordHistoryKey,
         parseSoldNumber,
         estimateListingAgeMonths,
         computeMonthlySold,
@@ -739,6 +944,12 @@
         toggleExcludedProduct,
         saveSellerResearchSnapshot,
         getSellerResearchSnapshot,
+        buildKeywordHistorySnapshot,
+        recordKeywordSnapshot,
+        getKeywordHistory,
+        getAllKeywordHistory,
+        upsertKeywordHistoryMap,
+        clearKeywordHistory,
         upsertKeywordBatch,
         getRecentKeywords,
         getKeywordSession,

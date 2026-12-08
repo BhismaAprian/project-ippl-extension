@@ -1,13 +1,15 @@
 /**
  * extension/content/srp-inpage-overlay.js
  *
- * In-Page Shopee/Marketplace SRP Market Research UI terisolasi di dalam Shadow DOM (NFR-09 Amandemen & ADR-23):
- * 1. #si-srp-market-host: Kartu Riset Market tepat di bawah bar Urutkan Shopee (Skor Peluang 0-100, 4 sub-indikator,
- *    accordion penjelasan, 6 kotak angka ringkasan, 2 diagram 8-10 batang interaktif + klik-batang filter,
- *    kontrol Urutkan/Filter/Validasi Exa+Gemini + 4 tombol ikon [Urutkan Ulang, Buka Side Panel, CSV 16 kolom, Prompt AI],
- *    dan grid Peringkat Seluruh Produk lintas halaman dengan 3 tombol hover termasuk Kecualikan Produk).
- * 2. #si-srp-floating-pill: Mini-panel melayang collapsible di pojok kanan bawah dengan progres, Restart,
- *    Buka Side Panel, + Muat Lebih Banyak (+200), dan Keyword terakhir (N) dengan konfirmasi hapus 2 langkah.
+ * In-Page Marketplace SRP Market Research UI terisolasi di dalam Shadow DOM (NFR-09 & ADR-25):
+ * Mengadopsi sistem visual DESIGN.md (Warm-Paper Editorial Ledger):
+ * - Kanvas hangat #F4F4F2, permukaan kartu #FFFFFF (1px #E6E6E0), sub-kartu #F9F9F7
+ * - Tepat 1 blok fokus vermilion (#D44318 -> #C73B12) untuk Skor Peluang Pasar
+ * - Batang chart berarsir diagonal 45deg (#E85324/#D44318) & meter track arsir diagonal
+ * - Tipografi tunggal Plus Jakarta Sans dengan angka KPI besar weight 400 tabular-nums
+ * - Chip identitas marketplace (Shopee #EE4D2D, Tokopedia #00AA5B, Lazada #0F146D, Blibli #0086CA)
+ * - Mendukung Shopee (fieldset.shopee-sort-bar) & Tokopedia PCRV4 ([data-testid="result-header-wrapper"])
+ * - Tombol hover ke-4 "+ Riset Produk" untuk menyimpan kompetitor ke folder project si_seller_projects_v1
  *
  * Kepatuhan: UMD-Lite IIFE (ADR-02), 0 inline event handler (MV3 CSP), CORS-safe via Service Worker relay.
  */
@@ -27,6 +29,10 @@
 
     function getStore() {
         return (typeof window !== 'undefined' && window.KeywordResearchStore) || root.KeywordResearchStore || null;
+    }
+
+    function getProjectStore() {
+        return (typeof window !== 'undefined' && window.SellerProjectStore) || root.SellerProjectStore || null;
     }
 
     function getCollector() {
@@ -76,45 +82,77 @@
         return `https://shopee.co.id/search?keyword=${q}`;
     }
 
+    function getMarketplaceChipInfo(marketplace) {
+        const key = String(marketplace || 'shopee').toLowerCase();
+        if (key === 'tokopedia') return { label: 'Tokopedia', cls: 'tokopedia' };
+        if (key === 'lazada') return { label: 'Lazada', cls: 'lazada' };
+        if (key === 'blibli') return { label: 'Blibli', cls: 'blibli' };
+        return { label: 'Shopee', cls: 'shopee' };
+    }
+
     /**
-     * Mencari titik jangkar injeksi kartu Riset Market tepat di bawah bar Urutkan Shopee
-     * (atau di atas kontainer utama daftar produk pada marketplace lain).
+     * Mencari titik jangkar injeksi kartu Riset Market:
+     * - Shopee: tepat di bawah fieldset.shopee-sort-bar / .shopee-sort-bar
+     * - Tokopedia: tepat di bawah [data-testid="result-header-wrapper"] (atau fallback [data-ssr="tabSRPSSR"])
      */
     function findSortBarAnchor(doc) {
         if (!doc || typeof doc.querySelector !== 'function') return null;
-        const directSelectors = [
+
+        // Khusus Lazada: inject tepat setelah header xYcXp (di atas [data-qa-locator="general-products"])
+        try {
+            const lazadaGrid = doc.querySelector('[data-qa-locator="general-products"]');
+            if (lazadaGrid && lazadaGrid.previousElementSibling && lazadaGrid.previousElementSibling.parentElement) {
+                return { mode: 'after', el: lazadaGrid.previousElementSibling, isFallback: false, selector: 'general-products-prev' };
+            }
+            const lazadaHeader = doc.querySelector('div.xYcXp, [data-qa-locator="search-result-header"]');
+            if (lazadaHeader && lazadaHeader.parentElement) {
+                return { mode: 'after', el: lazadaHeader, isFallback: false, selector: 'div.xYcXp' };
+            }
+        } catch (_) { }
+
+        const definiteSelectors = [
+            'fieldset.shopee-sort-bar',
             '.shopee-sort-bar',
             '[class*="shopee-sort-bar"]',
+            '[data-testid="result-header-wrapper"]',
+            '.search-page__right-section.header-wrapper',
             '[data-testid="srp-sort-bar"]',
             '[data-testid="dweb-sort-bar"]'
         ];
-        for (const sel of directSelectors) {
+        for (const sel of definiteSelectors) {
             try {
                 const el = doc.querySelector(sel);
                 if (el && el.parentElement) {
-                    return { mode: 'after', el };
+                    return { mode: 'after', el, isFallback: false, selector: sel };
                 }
             } catch (_) { }
         }
 
-        // Heuristik teks bar Urutkan Shopee ("Urutkan" + "Terkait" / "Terlaris")
+        // Heuristik teks bar Urutkan lintas marketplace
         try {
-            const candidates = Array.from(doc.querySelectorAll('div, section'));
+            const candidates = Array.from(doc.querySelectorAll('fieldset, div, section'));
             const sortContainer = candidates.find((el) => {
                 const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-                return txt.length >= 20 && txt.length <= 180
-                    && /\bUrutkan\b/i.test(txt)
-                    && (/\bTerkait\b/i.test(txt) || /\bTerlaris\b/i.test(txt));
+                return txt.length >= 16 && txt.length <= 180
+                    && (/\bUrutkan\b/i.test(txt) || /\bUrutkan berdasarkan\b/i.test(txt))
+                    && (/\bTerkait\b/i.test(txt) || /\bTerlaris\b/i.test(txt) || /\bPaling Sesuai\b/i.test(txt) || /\bTerbaru\b/i.test(txt));
             });
             if (sortContainer && sortContainer.parentElement) {
-                return { mode: 'after', el: sortContainer };
+                return { mode: 'after', el: sortContainer, isFallback: false, selector: 'urutkan-heuristic' };
             }
         } catch (_) { }
 
-        // Fallback: di atas grid hasil pencarian
+        const tabSsr = doc.querySelector('[data-ssr="tabSRPSSR"]');
+        if (tabSsr && tabSsr.parentElement) {
+            return { mode: 'after', el: tabSsr, isFallback: true, selector: '[data-ssr="tabSRPSSR"]' };
+        }
+
         const gridSelectors = [
+            'ul.shopee-search-item-result__items',
             '.shopee-search-item-result__items',
             '[data-testid="divSRPContentProducts"]',
+            '#searchProductListContentDiv',
+            '#productContentDiv',
             '[data-qa-locator="general-products"]',
             '#grid',
             'main'
@@ -123,130 +161,576 @@
             try {
                 const el = doc.querySelector(sel);
                 if (el && el.parentElement) {
-                    return { mode: 'before', el };
+                    return { mode: 'before', el, isFallback: true, selector: sel };
                 }
             } catch (_) { }
         }
 
-        return doc.body ? { mode: 'prepend', el: doc.body } : null;
+        return doc.body ? { mode: 'prepend', el: doc.body, isFallback: true, selector: 'body' } : null;
     }
 
     const MARKET_STYLES = `
-        :host { all: initial; display: block; width: 100%; margin: 14px 0 18px; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1A1918; font-size: 14px; line-height: 1.45; box-sizing: border-box; }
+        :host {
+            all: initial;
+            display: block;
+            width: 100%;
+            margin: 14px 0 18px;
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            color: #1A1918;
+            font-size: 14px;
+            line-height: 1.45;
+            box-sizing: border-box;
+        }
         *, *::before, *::after { box-sizing: border-box; }
         .hidden { display: none !important; }
-        .si-card { background: #FFFFFF; border: 2px solid #1A1918; border-radius: 16px; box-shadow: 4px 4px 0 #1A1918; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
-        .si-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1.5px solid #E6E6E0; padding-bottom: 10px; }
+        button, select, input, a { font-family: inherit; }
+        button, select, a[href] { cursor: pointer; }
+        button:disabled { cursor: not-allowed; opacity: 0.55; }
+        :focus-visible { outline: 2px solid #D44318; outline-offset: 2px; }
+
+        .si-card {
+            background: #FFFFFF;
+            border: 1px solid #E6E6E0;
+            border-radius: 18px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+        .si-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            border-bottom: 1px solid #E6E6E0;
+            padding-bottom: 12px;
+        }
         .si-head-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .si-title { font-size: 17px; font-weight: 800; color: #1A1918; margin: 0; }
-        .si-kw-badge { background: #EBF7EE; color: #166534; border: 1.5px solid #166534; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 700; }
+        .si-title { font-size: 16px; font-weight: 600; color: #1A1918; margin: 0; letter-spacing: -0.015em; }
+        .si-mkt-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: 8px;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: #FFFFFF;
+            letter-spacing: 0.01em;
+        }
+        .si-mkt-badge.shopee { background: #EE4D2D; }
+        .si-mkt-badge.tokopedia { background: #00AA5B; }
+        .si-mkt-badge.lazada { background: #0F146D; }
+        .si-mkt-badge.blibli { background: #0086CA; }
+        .si-kw-chip {
+            background: #F9F9F7;
+            color: #1A1918;
+            border: 1px solid #E6E6E0;
+            border-radius: 8px;
+            padding: 3px 10px;
+            font-size: 12px;
+            font-weight: 500;
+        }
         .si-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .si-btn { font-family: inherit; font-size: 13px; font-weight: 700; padding: 7px 13px; border-radius: 999px; border: 1.5px solid #1A1918; background: #FFFFFF; color: #1A1918; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background 140ms ease, transform 100ms ease; }
-        .si-btn:hover { background: #F4F4F2; }
-        .si-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-        .si-btn-primary { background: #00AA5B; color: #FFFFFF; border-color: #1A1918; }
-        .si-btn-primary:hover { background: #047857; }
-        .si-btn-dark { background: #1A1918; color: #FFFFFF; }
-        .si-btn-dark:hover { background: #2E2D2B; }
-        .si-btn-success { background: #166534 !important; color: #FFFFFF !important; border-color: #166534 !important; }
-        .si-btn-icon { padding: 7px 11px; border-radius: 10px; font-size: 12.5px; }
-        .si-btn-round { width: 30px; height: 30px; padding: 0; border-radius: 50%; justify-content: center; background: #FDECEC; color: #B91C1C; border-color: #B91C1C; font-size: 13px; font-weight: 800; }
-        .si-opp-wrap { background: #F9F9F7; border: 1.5px solid #DCDCD4; border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+
+        .si-btn {
+            font-size: 13px;
+            font-weight: 600;
+            min-height: 38px;
+            padding: 7px 14px;
+            border-radius: 9999px;
+            border: 1px solid #DCDCD4;
+            background: #FFFFFF;
+            color: #1A1918;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            text-decoration: none;
+            transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+        }
+        .si-btn:hover:not(:disabled) { background: #F4F4F2; border-color: #C9C9C0; }
+        .si-btn-primary {
+            background: #1A1918;
+            color: #FFFFFF;
+            border-color: #1A1918;
+        }
+        .si-btn-primary:hover:not(:disabled) { background: #2E2D2B; border-color: #2E2D2B; }
+        .si-btn-vermilion {
+            background: #D44318;
+            color: #FFFFFF;
+            border-color: #D44318;
+        }
+        .si-btn-vermilion:hover:not(:disabled) { background: #C73B12; border-color: #C73B12; }
+        .si-btn-success {
+            background: #166534 !important;
+            color: #FFFFFF !important;
+            border-color: #166534 !important;
+        }
+        .si-btn-round {
+            width: 32px;
+            height: 32px;
+            min-height: 32px;
+            padding: 0;
+            border-radius: 9999px;
+            background: #FDECEC;
+            color: #B91C1C;
+            border-color: #F3C5C5;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        /* Tepat 1 Kartu Fokus Vermilion sesuai DESIGN.md */
+        .si-opp-wrap {
+            background: linear-gradient(155deg, #D44318 0%, #C73B12 100%);
+            color: #FFFFFF;
+            border-radius: 14px;
+            box-shadow: 0 6px 18px rgba(212, 67, 24, 0.16);
+            padding: 14px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
         .si-opp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-        .si-opp-score-row { display: flex; align-items: center; gap: 12px; }
-        .si-opp-score { font-size: 26px; font-weight: 800; background: #00AA5B; color: #FFFFFF; border: 2px solid #1A1918; border-radius: 12px; padding: 4px 12px; line-height: 1.1; font-variant-numeric: tabular-nums; }
-        .si-opp-label { font-size: 16px; font-weight: 700; color: #1A1918; }
-        .si-opp-cat { font-size: 13px; font-weight: 700; color: #047857; }
-        .si-acc-btn { background: transparent; border: none; color: #52524C; font-size: 12.5px; font-weight: 700; cursor: pointer; text-decoration: underline; padding: 4px 0; }
-        .si-acc-body { font-size: 13px; color: #52524C; background: #FFFFFF; border: 1px solid #E6E6E0; border-radius: 8px; padding: 10px 12px; }
+        .si-opp-score-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+        .si-opp-score {
+            font-size: 30px;
+            font-weight: 400;
+            line-height: 1.1;
+            letter-spacing: -0.025em;
+            font-variant-numeric: tabular-nums;
+            color: #FFFFFF;
+        }
+        .si-opp-label { font-size: 14px; font-weight: 600; color: #FFFFFF; }
+        .si-opp-cat { font-size: 12.5px; font-weight: 500; color: rgba(255, 255, 255, 0.9); }
+        .si-acc-btn {
+            background: rgba(255, 255, 255, 0.16);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 9999px;
+            color: #FFFFFF;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 5px 12px;
+        }
+        .si-acc-btn:hover { background: rgba(255, 255, 255, 0.24); }
+        .si-acc-body {
+            font-size: 12.5px;
+            color: #1A1918;
+            background: #FFFFFF;
+            border-radius: 10px;
+            padding: 10px 12px;
+            line-height: 1.5;
+        }
         .si-subgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-        .si-subcard { background: #FFFFFF; border: 1px solid #DCDCD4; border-left: 4px solid #00AA5B; border-radius: 8px; padding: 8px 10px; }
-        .si-subcard.yellow { border-left-color: #F59E0B; }
-        .si-subcard.red { border-left-color: #EF4444; }
-        .si-k-label { font-size: 12px; color: #52524C; font-weight: 600; }
-        .si-k-val { font-size: 14.5px; font-weight: 800; color: #1A1918; margin-top: 2px; font-variant-numeric: tabular-nums; }
+        .si-subcard {
+            background: #FFFFFF;
+            color: #1A1918;
+            border-radius: 12px;
+            border: 1px solid #E6E6E0;
+            padding: 9px 11px;
+        }
+        .si-sub-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .si-delta-strip {
+            background: #F9F9F7;
+            border: 1px solid #E6E6E0;
+            border-radius: 10px;
+            padding: 8px 12px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            font-size: 12px;
+            color: #1A1918;
+        }
+        .si-delta-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 8px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            background: #FFFFFF;
+            border: 1px solid #E6E6E0;
+        }
+        .si-delta-pill.up { color: #166534; background: #EBF7EE; border-color: #BBF7D0; }
+        .si-delta-pill.down { color: #B91C1C; background: #FDECEC; border-color: #FECACA; }
+        .si-sub-badge {
+            display: inline-block;
+            border-radius: 8px;
+            padding: 1px 7px;
+            font-size: 11px;
+            font-weight: 600;
+        }
+        .si-sub-badge.green { background: #EBF7EE; color: #166534; }
+        .si-sub-badge.yellow { background: #FEF3C7; color: #92400E; }
+        .si-sub-badge.red { background: #FDECEC; color: #B91C1C; }
+
+        .si-k-label { font-size: 12px; color: #52524C; font-weight: 500; }
+        .si-k-val {
+            font-size: 18px;
+            font-weight: 400;
+            color: #1A1918;
+            margin-top: 3px;
+            letter-spacing: -0.02em;
+            font-variant-numeric: tabular-nums;
+        }
+        .si-k-val-sm {
+            font-size: 14px;
+            font-weight: 500;
+            color: #1A1918;
+            margin-top: 3px;
+            font-variant-numeric: tabular-nums;
+        }
+
         .si-sum6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-        .si-sum6-box { background: #F9F9F7; border: 1.5px solid #E6E6E0; border-radius: 10px; padding: 9px 10px; }
+        .si-sum6-box {
+            background: #F9F9F7;
+            border: 1px solid #E6E6E0;
+            border-radius: 12px;
+            padding: 10px 12px;
+        }
+
         .si-charts-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
         .si-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; position: relative; }
-        .si-chart-card { background: #F9F9F7; border: 1.5px solid #DCDCD4; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; position: relative; }
-        .si-chart-title { font-size: 14px; font-weight: 700; color: #1A1918; display: flex; justify-content: space-between; align-items: center; }
-        .si-chart-hint { font-size: 12px; color: #52524C; font-weight: 500; }
-        .si-bars { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; height: 142px; align-items: stretch; padding: 8px 4px 4px; background: #FFFFFF; border: 1px solid #E6E6E0; border-radius: 8px; }
-        .si-bar-col { display: flex; flex-direction: column; align-items: center; height: 100%; gap: 4px; cursor: pointer; min-width: 0; border: none; background: transparent; padding: 0; font-family: inherit; }
+        .si-chart-card {
+            background: #FFFFFF;
+            border: 1px solid #E6E6E0;
+            border-radius: 12px;
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            position: relative;
+        }
+        .si-chart-title { font-size: 13.5px; font-weight: 600; color: #1A1918; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .si-chart-hint { font-size: 11.5px; color: #52524C; font-weight: 400; }
+        .si-bars {
+            display: grid;
+            grid-template-columns: repeat(8, minmax(0, 1fr));
+            gap: 6px;
+            height: 144px;
+            align-items: stretch;
+            padding: 10px 6px 4px;
+            background: #F9F9F7;
+            border: 1px solid #E6E6E0;
+            border-radius: 10px;
+        }
+        .si-bar-col {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100%;
+            gap: 5px;
+            min-width: 0;
+            border: none;
+            background: transparent;
+            padding: 0;
+        }
         .si-bar-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; min-height: 0; }
-        .si-bar-fill { width: 100%; max-width: 28px; background: #00AA5B; border: 1.5px solid #1A1918; border-radius: 4px 4px 0 0; min-height: 6px; transition: background 140ms ease, height 200ms ease; }
-        .si-bar-col:hover .si-bar-fill, .si-bar-col:focus-visible .si-bar-fill { background: #D44318; }
-        .si-bar-col.active .si-bar-fill { background: #D44318; box-shadow: 0 0 0 2px #FFE600; }
-        .si-bar-lbl { font-size: 12px; color: #52524C; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-        .si-tooltip { position: absolute; left: 12px; right: 12px; bottom: 10px; background: #1A1918; color: #FFFFFF; font-size: 12.5px; font-weight: 600; padding: 7px 11px; border-radius: 8px; z-index: 20; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,0.22); }
-        .si-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; background: #F4F4F2; border: 1.5px solid #DCDCD4; border-radius: 12px; }
+        /* Motif arsir diagonal 45deg DESIGN.md */
+        .si-bar-fill {
+            width: 100%;
+            max-width: 28px;
+            background: repeating-linear-gradient(45deg, #E85324 0 4px, #D44318 4px 8px);
+            border-radius: 6px 6px 3px 3px;
+            min-height: 6px;
+            transition: filter 150ms ease, height 180ms ease;
+        }
+        .si-bar-col:hover .si-bar-fill, .si-bar-col:focus-visible .si-bar-fill {
+            background: #1A1918;
+        }
+        .si-bar-col.active .si-bar-fill {
+            background: #1A1918;
+            box-shadow: 0 0 0 2px #D44318;
+        }
+        .si-bar-lbl { font-size: 11px; color: #52524C; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+        .si-tooltip {
+            position: absolute;
+            left: 12px;
+            right: 12px;
+            bottom: 10px;
+            background: #1A1918;
+            color: #FFFFFF;
+            font-size: 12px;
+            font-weight: 500;
+            padding: 7px 11px;
+            border-radius: 8px;
+            z-index: 20;
+            pointer-events: none;
+        }
+
+        .si-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            padding: 10px 12px;
+            background: #F4F4F2;
+            border: 1px solid #E6E6E0;
+            border-radius: 12px;
+        }
         .si-toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .si-select { font-family: inherit; font-size: 13px; font-weight: 600; padding: 6px 10px; border: 1.5px solid #1A1918; border-radius: 8px; background: #FFFFFF; color: #1A1918; }
-        .si-range-pill { display: inline-flex; align-items: center; gap: 6px; background: #FEF3C7; color: #92400E; border: 1.5px solid #92400E; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+        .si-select {
+            font-size: 12.5px;
+            font-weight: 500;
+            min-height: 36px;
+            padding: 6px 10px;
+            border: 1px solid #DCDCD4;
+            border-radius: 10px;
+            background: #FFFFFF;
+            color: #1A1918;
+        }
+        .si-range-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #FEF3C7;
+            color: #92400E;
+            border-radius: 8px;
+            padding: 4px 10px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .si-project-popover {
+            background: #F9F9F7;
+            border: 1px solid #DCDCD4;
+            border-radius: 12px;
+            padding: 12px 14px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .si-input {
+            min-height: 36px;
+            padding: 6px 10px;
+            border: 1px solid #DCDCD4;
+            border-radius: 10px;
+            background: #FFFFFF;
+            color: #1A1918;
+            font-size: 12.5px;
+        }
+
         .si-diag-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-        .si-diag-box { background: #F9F9F7; border: 1.5px solid #DCDCD4; border-radius: 10px; padding: 10px 12px; font-size: 13px; color: #1A1918; }
+        .si-diag-box {
+            background: #F9F9F7;
+            border: 1px solid #E6E6E0;
+            border-radius: 12px;
+            padding: 10px 12px;
+            font-size: 12.5px;
+            color: #1A1918;
+        }
         .si-diag-box ul { margin: 6px 0 0; padding-left: 16px; }
-        .si-diag-box a { color: #0C4A6E; text-decoration: underline; }
+        .si-diag-box a { color: #D44318; text-decoration: underline; }
+
         .si-rank-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-        .si-rank-title { font-size: 16px; font-weight: 800; color: #1A1918; margin: 0; }
+        .si-rank-title { font-size: 15px; font-weight: 600; color: #1A1918; margin: 0; }
         .si-prod-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-        .si-prod-card { background: #FFFFFF; border: 1.5px solid #DCDCD4; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; transition: opacity 150ms ease, border-color 150ms ease; position: relative; }
+        .si-prod-card {
+            background: #FFFFFF;
+            border: 1px solid #E6E6E0;
+            border-radius: 12px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transition: border-color 150ms ease, opacity 150ms ease;
+            position: relative;
+        }
         .si-prod-card:hover { border-color: #1A1918; }
         .si-prod-card.excluded { opacity: 0.48; filter: grayscale(0.65); border-style: dashed; }
         .si-prod-img-wrap { position: relative; width: 100%; aspect-ratio: 1 / 1; background: #F4F4F2; overflow: hidden; }
         .si-prod-img { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .si-prod-rank { position: absolute; top: 6px; left: 6px; background: #1A1918; color: #FFFFFF; font-size: 12px; font-weight: 800; padding: 2px 7px; border-radius: 6px; }
-        .si-hover-actions { position: absolute; inset: 0; background: rgba(26, 25, 24, 0.72); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px; opacity: 0; transition: opacity 150ms ease; }
-        .si-prod-img-wrap:hover .si-hover-actions, .si-prod-img-wrap:focus-within .si-hover-actions, .si-prod-card.excluded .si-hover-actions { opacity: 1; }
-        .si-hover-btn { width: 100%; max-width: 150px; justify-content: center; font-family: inherit; font-size: 12px; font-weight: 700; padding: 6px 10px; border-radius: 8px; border: 1.5px solid #1A1918; background: #FFFFFF; color: #1A1918; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; }
-        .si-hover-btn:hover { background: #FFE600; }
-        .si-hover-btn.exclude { background: #FDECEC; color: #B91C1C; border-color: #B91C1C; }
-        .si-hover-btn.include { background: #EBF7EE; color: #166534; border-color: #166534; }
-        .si-prod-body { padding: 10px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
-        .si-prod-title { font-size: 13.5px; font-weight: 600; color: #1A1918; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 36px; }
-        .si-prod-price { font-size: 15px; font-weight: 800; color: #D44318; font-variant-numeric: tabular-nums; }
-        .si-prod-meta { font-size: 12px; color: #52524C; display: flex; flex-wrap: wrap; gap: 6px; }
+        .si-prod-rank {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            background: #1A1918;
+            color: #FFFFFF;
+            font-size: 11.5px;
+            font-weight: 600;
+            padding: 2px 7px;
+            border-radius: 6px;
+            font-variant-numeric: tabular-nums;
+        }
+        .si-hover-actions {
+            position: absolute;
+            inset: 0;
+            background: rgba(26, 25, 24, 0.78);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 10px;
+            opacity: 0;
+            transition: opacity 150ms ease;
+        }
+        .si-prod-img-wrap:hover .si-hover-actions,
+        .si-prod-img-wrap:focus-within .si-hover-actions,
+        .si-prod-card.excluded .si-hover-actions { opacity: 1; }
+        .si-hover-btn {
+            width: 100%;
+            max-width: 158px;
+            justify-content: center;
+            font-size: 12px;
+            font-weight: 600;
+            padding: 6px 10px;
+            border-radius: 9999px;
+            border: 1px solid #DCDCD4;
+            background: #FFFFFF;
+            color: #1A1918;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+        }
+        .si-hover-btn:hover { background: #F4F4F2; }
+        .si-hover-btn.save-proj { background: #1A1918; color: #FFFFFF; border-color: #1A1918; }
+        .si-hover-btn.save-proj:hover { background: #D44318; border-color: #D44318; }
+        .si-hover-btn.saved { background: #EBF7EE; color: #166534; border-color: #166534; }
+        .si-hover-btn.exclude { background: #FDECEC; color: #B91C1C; border-color: #F3C5C5; }
+        .si-hover-btn.include { background: #EBF7EE; color: #166534; border-color: #BBE5C8; }
+
+        .si-prod-body { padding: 11px; display: flex; flex-direction: column; gap: 5px; flex: 1; }
+        .si-prod-title {
+            font-size: 13px;
+            font-weight: 500;
+            color: #1A1918;
+            line-height: 1.38;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+            min-height: 36px;
+        }
+        .si-prod-price { font-size: 16px; font-weight: 400; color: #1A1918; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+        .si-prod-meta { font-size: 11.5px; color: #52524C; display: flex; flex-wrap: wrap; gap: 6px; }
         .si-prod-m4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; margin-top: auto; padding-top: 6px; }
-        .si-m4-box { background: #F9F9F7; border: 1px solid #E6E6E0; border-radius: 6px; padding: 5px 6px; }
-        .si-m4-lbl { font-size: 12px; color: #52524C; }
-        .si-m4-val { font-size: 12.5px; font-weight: 800; color: #1A1918; font-variant-numeric: tabular-nums; }
+        .si-m4-box { background: #F9F9F7; border: 1px solid #E6E6E0; border-radius: 8px; padding: 5px 7px; }
+        .si-m4-lbl { font-size: 11px; color: #52524C; }
+        .si-m4-val { font-size: 12.5px; font-weight: 500; color: #1A1918; font-variant-numeric: tabular-nums; }
+
         @media (max-width: 1120px) { .si-sum6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } .si-prod-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .si-subgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         @media (max-width: 780px) { .si-charts-grid, .si-diag-row { grid-template-columns: 1fr; } .si-prod-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     `;
 
     const PILL_STYLES = `
-        :host { all: initial; position: fixed; right: 16px; bottom: 16px; z-index: 2147483000; font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 13.5px; color: #1A1918; }
+        :host {
+            all: initial;
+            position: fixed;
+            right: 16px;
+            bottom: 16px;
+            z-index: 2147483000;
+            font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            font-size: 13.5px;
+            color: #1A1918;
+        }
         *, *::before, *::after { box-sizing: border-box; }
         .hidden { display: none !important; }
-        .pill-card { width: 320px; max-width: calc(100vw - 24px); background: #FFFFFF; border: 2px solid #1A1918; border-radius: 14px; box-shadow: 4px 4px 0 #1A1918; overflow: hidden; }
+        button { font-family: inherit; cursor: pointer; }
+        button:disabled { cursor: not-allowed; opacity: 0.55; }
+        :focus-visible { outline: 2px solid #D44318; outline-offset: 2px; }
+
+        .pill-card {
+            width: 318px;
+            max-width: calc(100vw - 24px);
+            background: #FFFFFF;
+            border: 1px solid #DCDCD4;
+            border-radius: 18px;
+            box-shadow: 0 10px 26px rgba(26, 25, 24, 0.14);
+            overflow: hidden;
+        }
         .pill-card.collapsed { width: auto; }
-        .pill-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; background: #1A1918; color: #FFFFFF; cursor: pointer; }
-        .pill-brand { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 700; }
-        .pill-dot { width: 9px; height: 9px; border-radius: 50%; background: #00AA5B; display: inline-block; }
-        .pill-dot.busy { background: #FFE600; }
-        .pill-toggle { border: 1px solid rgba(255,255,255,0.4); background: transparent; color: #FFFFFF; border-radius: 6px; width: 26px; height: 24px; font-size: 13px; font-weight: 700; cursor: pointer; }
-        .pill-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
-        .pill-prog-top { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; }
-        .pill-track { width: 100%; height: 8px; background: #EFEFEA; border-radius: 999px; overflow: hidden; border: 1px solid #DCDCD4; }
-        .pill-fill { height: 100%; background: #00AA5B; transition: width 220ms ease; }
+        .pill-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 14px;
+            background: #1A1918;
+            color: #FFFFFF;
+            cursor: pointer;
+        }
+        .pill-brand { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+        .pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #16A34A; display: inline-block; }
+        .pill-dot.busy { background: #E85324; }
+        .pill-toggle {
+            border: 1px solid rgba(255,255,255,0.35);
+            background: transparent;
+            color: #FFFFFF;
+            border-radius: 8px;
+            width: 26px;
+            height: 24px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .pill-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+        .pill-prog-top { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .pill-track {
+            width: 100%;
+            height: 10px;
+            background: repeating-linear-gradient(45deg, #EAEAE4 0 4px, #F4F4F2 4px 8px);
+            border-radius: 9999px;
+            overflow: hidden;
+            border: 1px solid #E6E6E0;
+        }
+        .pill-fill { height: 100%; background: #E85324; transition: width 150ms ease; }
         .pill-kw-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-        .pill-kw-tag { background: #EBF7EE; color: #166534; border: 1px solid #166534; border-radius: 999px; padding: 3px 9px; font-size: 12px; font-weight: 700; max-width: 195px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .pill-btn { font-family: inherit; font-size: 12.5px; font-weight: 700; padding: 7px 10px; border-radius: 9px; border: 1.5px solid #1A1918; background: #FFFFFF; color: #1A1918; cursor: pointer; text-align: center; }
-        .pill-btn:hover { background: #F4F4F2; }
-        .pill-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-        .pill-btn-primary { background: #00AA5B; color: #FFFFFF; width: 100%; }
-        .pill-btn-primary:hover { background: #047857; }
-        .pill-btn-dark { background: #1A1918; color: #FFFFFF; width: 100%; }
-        .pill-btn-xs { padding: 4px 8px; font-size: 12px; }
-        .pill-hist-title { font-size: 12px; font-weight: 700; color: #52524C; margin-bottom: 5px; }
+        .pill-kw-tag {
+            background: #F9F9F7;
+            color: #1A1918;
+            border: 1px solid #E6E6E0;
+            border-radius: 8px;
+            padding: 3px 9px;
+            font-size: 12px;
+            font-weight: 600;
+            max-width: 195px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .pill-btn {
+            font-size: 12.5px;
+            font-weight: 600;
+            min-height: 36px;
+            padding: 7px 12px;
+            border-radius: 9999px;
+            border: 1px solid #DCDCD4;
+            background: #FFFFFF;
+            color: #1A1918;
+            text-align: center;
+            transition: background-color 150ms ease;
+        }
+        .pill-btn:hover:not(:disabled) { background: #F4F4F2; }
+        .pill-btn-primary { background: #1A1918; color: #FFFFFF; border-color: #1A1918; width: 100%; }
+        .pill-btn-primary:hover:not(:disabled) { background: #2E2D2B; }
+        .pill-btn-vermilion { background: #D44318; color: #FFFFFF; border-color: #D44318; width: 100%; }
+        .pill-btn-vermilion:hover:not(:disabled) { background: #C73B12; }
+        .pill-btn-xs { min-height: 28px; padding: 3px 10px; font-size: 11.5px; }
+        .pill-hist-title { font-size: 11.5px; font-weight: 600; color: #52524C; margin-bottom: 5px; }
         .pill-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow-y: auto; }
-        .pill-chip { display: inline-flex; align-items: center; gap: 3px; border: 1.5px solid #1A1918; border-radius: 999px; padding: 2px 7px; font-size: 12px; font-weight: 600; background: #FFFFFF; color: #1A1918; }
-        .pill-chip.active { background: #00AA5B; color: #FFFFFF; }
-        .pill-chip-btn { border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 1px 3px; }
-        .pill-chip-del { border: none; background: transparent; color: inherit; font-size: 13px; font-weight: 800; cursor: pointer; padding: 0 3px; }
-        .pill-confirm-btn { border: 1px solid #1A1918; border-radius: 5px; background: #FFFFFF; color: #1A1918; font-size: 12px; font-weight: 700; padding: 1px 5px; cursor: pointer; }
-        .pill-confirm-btn.yes { background: #DC2626; color: #FFFFFF; }
+        .pill-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 3px;
+            border: 1px solid #DCDCD4;
+            border-radius: 8px;
+            padding: 2px 7px;
+            font-size: 12px;
+            font-weight: 500;
+            background: #F9F9F7;
+            color: #1A1918;
+        }
+        .pill-chip.active { background: #1A1918; color: #FFFFFF; border-color: #1A1918; }
+        .pill-chip-btn { border: none; background: transparent; color: inherit; font: inherit; padding: 1px 3px; }
+        .pill-chip-del { border: none; background: transparent; color: inherit; font-size: 13px; font-weight: 600; padding: 0 3px; }
+        .pill-confirm-btn { border: 1px solid #DCDCD4; border-radius: 6px; background: #FFFFFF; color: #1A1918; font-size: 11.5px; font-weight: 600; padding: 1px 6px; }
+        .pill-confirm-btn.yes { background: #B91C1C; color: #FFFFFF; border-color: #B91C1C; }
     `;
 
     const uiState = {
@@ -272,9 +756,15 @@
         copySuccess: false,
         pendingDeleteId: null,
         history: [],
+        projects: [],
+        pendingSaveProductUrl: null,
+        savedProjectUrls: [],
+        projectStatusNotice: '',
         exaDiag: null,
         geminiInsight: null,
-        validatingCloud: false
+        validatingCloud: false,
+        anchorIsFallback: false,
+        snapshotDelta: null
     };
 
     let marketShadow = null;
@@ -293,6 +783,98 @@
         };
     }
 
+    async function refreshSellerProjectsList() {
+        const pStore = getProjectStore();
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            try {
+                const cloudRes = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({ action: 'CLOUD_PULL_SELLER_PROJECTS' }, (r) => resolve(r));
+                });
+                if (cloudRes && Array.isArray(cloudRes.projects) && cloudRes.projects.length > 0) {
+                    uiState.projects = cloudRes.projects;
+                    return;
+                }
+            } catch (_) { }
+        }
+        if (pStore && typeof pStore.listProjects === 'function') {
+            try {
+                const res = await pStore.listProjects();
+                uiState.projects = Array.isArray(res?.projects) ? res.projects : [];
+                return;
+            } catch (_) { }
+        }
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            try {
+                const res = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({ action: 'GET_SELLER_PROJECTS' }, (r) => resolve(r));
+                });
+                if (res && Array.isArray(res.projects)) {
+                    uiState.projects = res.projects;
+                }
+            } catch (_) { }
+        }
+    }
+
+    async function saveItemToSellerProject(product, projectId, projectName) {
+        if (!product || !product.url) return false;
+        const pStore = getProjectStore();
+        if (pStore && typeof pStore.addProductToProject === 'function') {
+            try {
+                const res = await pStore.addProductToProject(projectId, product, {
+                    sourceKeyword: uiState.keyword,
+                    projectName
+                });
+                if (res?.projects) {
+                    uiState.projects = res.projects;
+                    if (!uiState.savedProjectUrls.includes(product.url)) {
+                        uiState.savedProjectUrls.push(product.url);
+                    }
+                    uiState.projectStatusNotice = `Tersimpan ke project "${res.project?.name || 'Riset Utama'}".`;
+                    if (res.project && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        try {
+                            chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_SELLER_PROJECT', project: res.project });
+                        } catch (_) { }
+                    }
+                    return true;
+                }
+            } catch (_) { }
+        }
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            try {
+                const res = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({
+                        action: 'SAVE_PRODUCT_TO_PROJECT',
+                        projectId,
+                        projectName,
+                        sourceKeyword: uiState.keyword,
+                        product
+                    }, (r) => resolve(r));
+                });
+                if (res?.success) {
+                    uiState.projects = Array.isArray(res.projects) ? res.projects : uiState.projects;
+                    if (!uiState.savedProjectUrls.includes(product.url)) {
+                        uiState.savedProjectUrls.push(product.url);
+                    }
+                    uiState.projectStatusNotice = `Tersimpan ke project "${res.project?.name || 'Riset Utama'}".`;
+                    return true;
+                }
+            } catch (_) { }
+        }
+        return false;
+    }
+
+    function placeMarketHost(doc, marketHost, anchor) {
+        if (!anchor || !marketHost) return;
+        if (anchor.mode === 'after' && anchor.el.parentElement) {
+            anchor.el.insertAdjacentElement('afterend', marketHost);
+        } else if (anchor.mode === 'before' && anchor.el.parentElement) {
+            anchor.el.insertAdjacentElement('beforebegin', marketHost);
+        } else if (doc.body) {
+            doc.body.prepend(marketHost);
+        }
+        uiState.anchorIsFallback = Boolean(anchor.isFallback);
+    }
+
     function ensureHostsMounted(doc = document) {
         if (!doc || !doc.body) return;
 
@@ -301,17 +883,19 @@
             marketHost = doc.createElement('div');
             marketHost.id = MARKET_HOST_ID;
             const anchor = findSortBarAnchor(doc);
-            if (anchor && anchor.mode === 'after' && anchor.el.parentElement) {
-                anchor.el.insertAdjacentElement('afterend', marketHost);
-            } else if (anchor && anchor.mode === 'before' && anchor.el.parentElement) {
-                anchor.el.insertAdjacentElement('beforebegin', marketHost);
-            } else {
-                doc.body.prepend(marketHost);
-            }
+            placeMarketHost(doc, marketHost, anchor);
             marketShadow = marketHost.attachShadow({ mode: 'open' });
             bindMarketShadowEvents(marketShadow);
-        } else if (!marketShadow && marketHost.shadowRoot) {
-            marketShadow = marketHost.shadowRoot;
+        } else {
+            if (!marketShadow && marketHost.shadowRoot) {
+                marketShadow = marketHost.shadowRoot;
+            }
+            if (uiState.anchorIsFallback) {
+                const betterAnchor = findSortBarAnchor(doc);
+                if (betterAnchor && !betterAnchor.isFallback) {
+                    placeMarketHost(doc, marketHost, betterAnchor);
+                }
+            }
         }
 
         let pillHost = doc.getElementById(FLOATING_HOST_ID);
@@ -351,9 +935,11 @@
             : uiState.items;
 
         const exSet = new Set(uiState.excludedIds);
+        const savedSet = new Set(uiState.savedProjectUrls);
         const s6 = opp.summary6;
         const isCollecting = uiState.status === 'collecting' || uiState.status === 'paginating' || uiState.status === 'waiting';
         const isRateLimited = uiState.status === 'paused_rate_limit' || uiState.status === 'rate_limited_paused';
+        const mktChip = getMarketplaceChipInfo(uiState.marketplace);
 
         const renderChartBars = (buckets, axis) => {
             if (!buckets || buckets.length === 0) {
@@ -366,7 +952,7 @@
                 const isActive = uiState.activeRangeFilter
                     && uiState.activeRangeFilter.axis === axis
                     && uiState.activeRangeFilter.label === b.label;
-                const tip = `${b.label} · ${valTxt} · ${b.count} produk`;
+                const tip = `${b.label} | ${valTxt} | ${b.count} produk`;
                 return `
                     <button type="button" class="si-bar-col ${isActive ? 'active' : ''}" data-action="bar-filter" data-axis="${axis}" data-idx="${idx}" data-min="${b.min}" data-max="${b.max === null ? '' : b.max}" data-label="${escapeHtml(b.label)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
                         <div class="si-bar-track"><div class="si-bar-fill" style="height:${pct}%;"></div></div>
@@ -382,8 +968,9 @@
         const productCardsHtml = visibleGrid.map((rawIt, idx) => {
             const it = store ? (store.normalizeItem(rawIt, uiState.marketplace) || rawIt) : rawIt;
             const isExcluded = exSet.has(it.url);
+            const isSaved = savedSet.has(it.url);
             const priceText = (it.hasPriceRange && it.priceMax > it.priceMin)
-                ? `${formatShortRp(it.priceMin)} – ${formatShortRp(it.priceMax)}`
+                ? `${formatShortRp(it.priceMin)} - ${formatShortRp(it.priceMax)}`
                 : formatRp(it.price);
             const reviewerPct = it.soldCount > 0 ? Math.min(100, Math.round(((it.reviewCount || 0) / it.soldCount) * 100)) : 0;
             const similarUrl = buildSimilarSearchUrl(it.title, uiState.marketplace);
@@ -399,6 +986,9 @@
                         ${it.imageUrl ? `<img class="si-prod-img" src="${escapeHtml(it.imageUrl)}" alt="${escapeHtml(it.title)}" loading="lazy" />` : ''}
                         <span class="si-prod-rank">#${idx + 1}</span>
                         <div class="si-hover-actions">
+                            <button type="button" class="si-hover-btn ${isSaved ? 'saved' : 'save-proj'}" data-action="open-save-project" data-url="${escapeHtml(it.url)}">
+                                ${isSaved ? 'Tersimpan ✓' : '+ Riset Produk'}
+                            </button>
                             <a class="si-hover-btn" href="${escapeHtml(it.url)}" target="_blank" rel="noopener noreferrer">Lihat Produk</a>
                             <a class="si-hover-btn" href="${escapeHtml(similarUrl)}" target="_blank" rel="noopener noreferrer">Produk Serupa</a>
                             <button type="button" class="si-hover-btn ${isExcluded ? 'include' : 'exclude'}" data-action="toggle-exclude" data-url="${escapeHtml(it.url)}">
@@ -411,8 +1001,7 @@
                         <div class="si-prod-price">${escapeHtml(priceText)}</div>
                         <div class="si-prod-meta">
                             <span>Umur: ${ageM} bln</span>
-                            <span>★ ${it.rating || '-'} (${it.reviewCount || 0} · ${reviewerPct}%)</span>
-                            ${it.likesCount ? `<span>♥ ${it.likesCount}</span>` : ''}
+                            <span>Rating ${it.rating || '-'} (${it.reviewCount || 0} | ${reviewerPct}%)</span>
                             ${it.location ? `<span>${escapeHtml(it.location)}</span>` : ''}
                             ${it.shopName ? `<span>${escapeHtml(it.shopName)}</span>` : ''}
                         </div>
@@ -427,11 +1016,32 @@
             `;
         }).join('');
 
+        const pendingProd = uiState.pendingSaveProductUrl
+            ? uiState.items.find((it) => it && it.url === uiState.pendingSaveProductUrl)
+            : null;
+
+        const projectPopoverHtml = pendingProd
+            ? `<div class="si-project-popover" role="region" aria-label="Pilih Folder Project Riset Produk">
+                <div style="font-size:12.5px;">
+                    <strong>Simpan ke Riset Produk:</strong> ${escapeHtml((pendingProd.title || '').slice(0, 65))}
+                </div>
+                <div class="si-toolbar-group">
+                    <select class="si-select" id="siProjectSelect" aria-label="Pilih folder project">
+                        ${(uiState.projects || []).map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${(p.products || []).length})</option>`).join('')}
+                        <option value="__new__">+ Buat Project Baru</option>
+                    </select>
+                    <input type="text" id="siNewProjectInput" class="si-input" placeholder="Nama project baru (misal: Hijab Voal)" />
+                    <button type="button" class="si-btn si-btn-primary" data-action="confirm-save-project" data-url="${escapeHtml(pendingProd.url)}">Simpan</button>
+                    <button type="button" class="si-btn" data-action="cancel-save-project">Batal</button>
+                </div>
+               </div>`
+            : '';
+
         const exaBoxHtml = uiState.exaDiag
             ? `<div class="si-diag-box">
-                <div><strong>Diagnostik Exa API:</strong> ${escapeHtml(uiState.exaDiag.statusText)} (${uiState.exaDiag.latencyMs || 0} ms) · ${(uiState.exaDiag.results || []).length} referensi lintas marketplace</div>
+                <div><strong>Diagnostik Exa API:</strong> ${escapeHtml(uiState.exaDiag.statusText)} (${uiState.exaDiag.latencyMs || 0} ms) | ${(uiState.exaDiag.results || []).length} referensi lintas marketplace</div>
                 ${(uiState.exaDiag.results || []).length > 0
-                    ? `<ul>${uiState.exaDiag.results.slice(0, 4).map((r) => `<li><a href="${escapeHtml(r.url || '#')}" target="_blank" rel="noopener noreferrer">[${escapeHtml(r.marketplace || 'Web')}] ${escapeHtml((r.title || 'Produk').slice(0, 62))}${r.price ? ` · ${formatRp(r.price)}` : ''}</a></li>`).join('')}</ul>`
+                    ? `<ul>${uiState.exaDiag.results.slice(0, 4).map((r) => `<li><a href="${escapeHtml(r.url || '#')}" target="_blank" rel="noopener noreferrer">[${escapeHtml(r.marketplace || 'Web')}] ${escapeHtml((r.title || 'Produk').slice(0, 62))}${r.price ? ` | ${formatRp(r.price)}` : ''}</a></li>`).join('')}</ul>`
                     : ''}
                </div>`
             : '';
@@ -445,12 +1055,13 @@
             <section class="si-card" aria-label="Riset Market Shopping Intelligence">
                 <div class="si-head">
                     <div class="si-head-left">
-                        <h2 class="si-title">Riset Market · Shopping Intelligence</h2>
-                        <span class="si-kw-badge">keyword: ${escapeHtml(uiState.keyword || 'pencarian')}</span>
+                        <h2 class="si-title">Riset Market | Shopping Intelligence</h2>
+                        <span class="si-mkt-badge ${mktChip.cls}">${escapeHtml(mktChip.label)}</span>
+                        <span class="si-kw-chip">keyword: ${escapeHtml(uiState.keyword || 'pencarian')}</span>
                     </div>
                     <div class="si-head-actions">
-                        <button type="button" class="si-btn si-btn-primary" data-action="load-more-200" ${isCollecting || isRateLimited ? 'disabled' : ''}>
-                            ${isRateLimited ? 'Dijeda sebentar...' : (isCollecting ? `Memindai (${uiState.items.length} · Hal ${uiState.currentPage})...` : '+ Muat lebih banyak (+200)')}
+                        <button type="button" class="si-btn si-btn-primary" data-action="${isCollecting ? 'stop-collect' : 'load-more-200'}" ${isRateLimited ? 'disabled' : ''}>
+                            ${isRateLimited ? 'Dijeda sebentar...' : (isCollecting ? `Mengumpulkan (${uiState.items.length} | Hal ${uiState.currentPage})... klik untuk berhenti` : '+ Muat lebih banyak (+200)')}
                         </button>
                         <button type="button" class="si-btn" data-action="hide-card">Sembunyikan</button>
                     </div>
@@ -461,22 +1072,25 @@
                         <div class="si-opp-score-row">
                             <span class="si-opp-score" id="siOppScore">${opp.score}</span>
                             <div>
-                                <div class="si-opp-label">Skor Peluang Pasar (0–100)</div>
-                                <div class="si-opp-cat">${escapeHtml(opp.categoryLabel)}${opp.excludedCount > 0 ? ` · ${opp.excludedCount} produk dikecualikan` : ''}</div>
+                                <div class="si-opp-label">Skor Peluang Pasar (0-100)</div>
+                                <div class="si-opp-cat">${escapeHtml(opp.categoryLabel)}${opp.excludedCount > 0 ? ` | ${opp.excludedCount} produk dikecualikan` : ''}</div>
                             </div>
                         </div>
                         <button type="button" class="si-acc-btn" data-action="toggle-guide" aria-expanded="${uiState.showScoreGuide ? 'true' : 'false'}">
-                            ${uiState.showScoreGuide ? 'Tutup panduan skor ▲' : 'Cara membaca skor ini ▼'}
+                            ${uiState.showScoreGuide ? 'Tutup panduan skor' : 'Cara membaca skor ini'}
                         </button>
                     </div>
                     <div class="si-acc-body ${uiState.showScoreGuide ? '' : 'hidden'}">
-                        Skor 0–100 adalah rata-rata 4 indikator deterministik: <strong>Besar Pasar</strong> (omzet est. 30 hari), <strong>Konsentrasi Top 3</strong> (makin rendah dominasi makin sehat), <strong>Peluang Listing Baru</strong> (porsi produk muda/ulasan rendah), dan <strong>Lebar Rentang Harga</strong>. Kategori: ≥75 Peluang Besar, 55–74 Layak, 35–54 Perlu Strategi, &lt;35 Berat.
+                        Skor 0-100 adalah rata-rata 4 indikator deterministik: <strong>Besar Pasar</strong> (omzet est. 30 hari), <strong>Konsentrasi Top 3</strong> (makin rendah dominasi makin sehat), <strong>Peluang Listing Baru</strong> (porsi produk muda/ulasan rendah), dan <strong>Lebar Rentang Harga</strong>. Kategori: >=75 Peluang Besar, 55-74 Layak, 35-54 Perlu Strategi, &lt;35 Berat.
                     </div>
                     <div class="si-subgrid">
                         ${opp.subCards.map((sc) => `
-                            <div class="si-subcard ${sc.status}">
-                                <div class="si-k-label">${escapeHtml(sc.label)}</div>
-                                <div class="si-k-val">${escapeHtml(sc.valueText)}</div>
+                            <div class="si-subcard">
+                                <div class="si-sub-top">
+                                    <span class="si-k-label">${escapeHtml(sc.label)}</span>
+                                    <span class="si-sub-badge ${sc.status}">${sc.score}/100</span>
+                                </div>
+                                <div class="si-k-val-sm">${escapeHtml(sc.valueText)}</div>
                             </div>
                         `).join('')}
                     </div>
@@ -484,16 +1098,27 @@
 
                 <div class="si-sum6">
                     <div class="si-sum6-box"><div class="si-k-label">Produk dianalisis</div><div class="si-k-val" id="siAnalyzedCount">${s6.totalProducts}</div></div>
-                    <div class="si-sum6-box"><div class="si-k-label">Rentang harga</div><div class="si-k-val">${s6.minPrice > 0 ? `${formatShortRp(s6.minPrice)}–${formatShortRp(s6.maxPrice)}` : '-'}</div></div>
+                    <div class="si-sum6-box"><div class="si-k-label">Rentang harga</div><div class="si-k-val-sm">${s6.minPrice > 0 ? `${formatShortRp(s6.minPrice)} - ${formatShortRp(s6.maxPrice)}` : '-'}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Market size (est.)</div><div class="si-k-val">~${formatShortRp(s6.marketSizeEst30d)}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Rata-rata omzet/bln</div><div class="si-k-val">~${formatShortRp(s6.avgRevenueEst30d)}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Terjual/bln (pasar)</div><div class="si-k-val">~${(s6.monthlySoldEst || 0).toLocaleString('id-ID')}</div></div>
-                    <div class="si-sum6-box"><div class="si-k-label">Umur listing</div><div class="si-k-val">${escapeHtml(s6.ageRangeLabel)}</div></div>
+                    <div class="si-sum6-box"><div class="si-k-label">Umur listing</div><div class="si-k-val-sm">${escapeHtml(s6.ageRangeLabel)}</div></div>
                 </div>
 
+                ${uiState.snapshotDelta ? `
+                <div class="si-delta-strip" id="siDeltaStrip" aria-label="Delta Historis Snapshot">
+                    <span style="font-weight:600;">Delta vs Snapshot Lalu (${uiState.snapshotDelta.snapshotCount} sesi):</span>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span class="si-delta-pill ${uiState.snapshotDelta.revDeltaPct >= 0 ? 'up' : 'down'}">Omzet ${uiState.snapshotDelta.revDeltaPct >= 0 ? '+' : ''}${uiState.snapshotDelta.revDeltaPct}%</span>
+                        <span class="si-delta-pill">Harga Median ${uiState.snapshotDelta.priceDeltaIdr >= 0 ? '+' : '-'}${formatRp(Math.abs(uiState.snapshotDelta.priceDeltaIdr))}</span>
+                        <span class="si-delta-pill ${uiState.snapshotDelta.soldDelta >= 0 ? 'up' : 'down'}">Terjual/bln ${uiState.snapshotDelta.soldDelta >= 0 ? '+' : ''}${uiState.snapshotDelta.soldDelta.toLocaleString('id-ID')}</span>
+                    </div>
+                </div>
+                ` : ''}
+
                 <div class="si-charts-head">
-                    <strong style="font-size:15px;">Analisis Distribusi Pasar (Klik batang untuk menyaring rentang)</strong>
-                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;">
+                    <strong style="font-size:14.5px;font-weight:600;">Distribusi Pasar per Umur Listing &amp; Harga (klik batang untuk menyaring)</strong>
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;">
                         Tampilkan data menurut:
                         <select class="si-select" id="siMetricSelect" data-role="metric-select">
                             <option value="revenue_30d" ${uiState.metricKey === 'revenue_30d' ? 'selected' : ''}>Omzet 30 Hari Terakhir (est.)</option>
@@ -506,11 +1131,11 @@
 
                 <div class="si-charts-grid">
                     <div class="si-chart-card">
-                        <div class="si-chart-title"><span>Distribusi berdasarkan Umur Listing</span><span class="si-chart-hint">8 rentang</span></div>
+                        <div class="si-chart-title"><span>Di mana omzet berkumpul menurut Umur Listing?</span><span class="si-chart-hint">8 rentang</span></div>
                         <div class="si-bars" id="siAgeBars">${renderChartBars(ageBuckets, 'age')}</div>
                     </div>
                     <div class="si-chart-card">
-                        <div class="si-chart-title"><span>Distribusi berdasarkan Rentang Harga</span><span class="si-chart-hint">8 rentang</span></div>
+                        <div class="si-chart-title"><span>Di mana rentang harga paling laku?</span><span class="si-chart-hint">8 rentang</span></div>
                         <div class="si-bars" id="siPriceBars">${renderChartBars(priceBuckets, 'price')}</div>
                     </div>
                     <div class="si-tooltip hidden" id="siChartTooltip" role="tooltip"></div>
@@ -529,8 +1154,8 @@
                             <option value="all" ${uiState.filterBy === 'all' ? 'selected' : ''}>Filter: Tidak Difilter</option>
                             <option value="trending" ${uiState.filterBy === 'trending' ? 'selected' : ''}>Produk sedang trend</option>
                             <option value="has_monthly_sales" ${uiState.filterBy === 'has_monthly_sales' ? 'selected' : ''}>Ada penjualan/bln</option>
-                            <option value="rev_gte_10m" ${uiState.filterBy === 'rev_gte_10m' ? 'selected' : ''}>Omzet/bln ≥ Rp10jt</option>
-                            <option value="rating_gte_45" ${uiState.filterBy === 'rating_gte_45' ? 'selected' : ''}>Rating ≥ 4.5</option>
+                            <option value="rev_gte_10m" ${uiState.filterBy === 'rev_gte_10m' ? 'selected' : ''}>Omzet/bln >= Rp10jt</option>
+                            <option value="rating_gte_45" ${uiState.filterBy === 'rating_gte_45' ? 'selected' : ''}>Rating >= 4.5</option>
                             <option value="has_reviews" ${uiState.filterBy === 'has_reviews' ? 'selected' : ''}>Sudah ada ulasan</option>
                             <option value="new_listing" ${uiState.filterBy === 'new_listing' ? 'selected' : ''}>Listing baru (&lt; 6 bln)</option>
                         </select>
@@ -540,18 +1165,21 @@
                         ` : ''}
                     </div>
                     <div class="si-toolbar-group">
-                        <button type="button" class="si-btn si-btn-dark" data-action="validate-exa-gemini" ${uiState.validatingCloud ? 'disabled' : ''}>
+                        <button type="button" class="si-btn si-btn-primary" data-action="validate-exa-gemini" ${uiState.validatingCloud ? 'disabled' : ''}>
                             ${uiState.validatingCloud ? 'Memvalidasi...' : 'Validasi Exa + Gemini'}
                         </button>
-                        <button type="button" class="si-btn si-btn-icon" data-action="resort" title="Urutkan Ulang">↻ Urut</button>
-                        <button type="button" class="si-btn si-btn-icon" data-action="open-sidepanel" title="Buka Side Panel / Dashboard">◫ Panel</button>
-                        <button type="button" class="si-btn si-btn-icon" data-action="export-csv" title="Unduh CSV (16 kolom)">⬇ CSV</button>
-                        <button type="button" class="si-btn si-btn-icon ${uiState.copySuccess ? 'si-btn-success' : ''}" data-action="copy-prompt" title="Salin Prompt Analisis AI">
-                            ${uiState.copySuccess ? '✓ Tersalin' : '✦ Prompt AI'}
+                        <button type="button" class="si-btn" data-action="resort" title="Urutkan Ulang">Urutkan Ulang</button>
+                        <button type="button" class="si-btn" data-action="open-dashboard" title="Buka Web Dashboard Lengkap">Buka Dashboard</button>
+                        <button type="button" class="si-btn" data-action="open-sidepanel" title="Buka Chrome Side Panel">Side Panel</button>
+                        <button type="button" class="si-btn" data-action="export-csv" title="Unduh CSV (16 kolom)">Unduh CSV</button>
+                        <button type="button" class="si-btn ${uiState.copySuccess ? 'si-btn-success' : ''}" data-action="copy-prompt" title="Salin Prompt Analisis AI">
+                            ${uiState.copySuccess ? 'Tersalin ✓' : 'Salin Prompt AI'}
                         </button>
                     </div>
                 </div>
 
+                ${projectPopoverHtml}
+                ${uiState.projectStatusNotice ? `<div class="si-diag-box" style="background:#EBF7EE;color:#166534;border-color:#BBE5C8;">${escapeHtml(uiState.projectStatusNotice)}</div>` : ''}
                 ${(exaBoxHtml || geminiBoxHtml) ? `<div class="si-diag-row">${exaBoxHtml}${geminiBoxHtml}</div>` : ''}
 
                 <div class="si-rank-head">
@@ -575,7 +1203,7 @@
 
         const progLabel = uiState.status === 'completed'
             ? `${count} produk terkumpul`
-            : `${count} / ±${uiState.targetCount >= 200 ? 200 : uiState.estimatedTotal} · Hal ${uiState.currentPage || 1}`;
+            : `${count} / ±${uiState.targetCount >= 200 ? 200 : uiState.estimatedTotal} | Hal ${uiState.currentPage || 1}`;
 
         const orderedHistory = [...(uiState.history || [])].sort((a, b) => {
             if (a.id === uiState.sessionId && b.id !== uiState.sessionId) return -1;
@@ -622,9 +1250,9 @@
                         <span class="pill-kw-tag" title="${escapeHtml(uiState.keyword)}">${escapeHtml(uiState.keyword || 'Pencarian')}</span>
                         <button type="button" class="pill-btn pill-btn-xs" data-action="restart">Restart</button>
                     </div>
-                    <button type="button" class="pill-btn pill-btn-dark" data-action="open-sidepanel">Buka Side Panel / Dashboard →</button>
-                    <button type="button" class="pill-btn pill-btn-primary" data-action="load-more-200" ${isCollecting || isRateLimited ? 'disabled' : ''}>
-                        ${isRateLimited ? 'Dijeda sebentar...' : '+ Muat lebih banyak (+200)'}
+                    <button type="button" class="pill-btn pill-btn-primary" data-action="open-dashboard">Buka Dashboard</button>
+                    <button type="button" class="pill-btn pill-btn-vermilion" data-action="${isCollecting ? 'stop-collect' : 'load-more-200'}" ${isRateLimited ? 'disabled' : ''}>
+                        ${isRateLimited ? 'Dijeda sebentar...' : (isCollecting ? 'Mengumpulkan... klik untuk berhenti' : '+ Muat lebih banyak (+200)')}
                     </button>
                     <div>
                         <div class="pill-hist-title">Keyword terakhir (${orderedHistory.length})</div>
@@ -685,6 +1313,16 @@
     function triggerOpenSidePanel() {
         try {
             chrome.runtime?.sendMessage?.({ action: 'OPEN_SIDE_PANEL' });
+        } catch (_) { }
+    }
+
+    function triggerOpenDashboard() {
+        try {
+            chrome.runtime?.sendMessage?.({
+                action: 'OPEN_DASHBOARD_WITH_SESSION',
+                target: 'market-research',
+                sessionId: uiState.sessionId || ''
+            });
         } catch (_) { }
     }
 
@@ -798,6 +1436,35 @@
                 renderMarketCard();
                 return;
             }
+            if (action === 'open-save-project') {
+                const url = btn.getAttribute('data-url');
+                await refreshSellerProjectsList();
+                uiState.pendingSaveProductUrl = url || null;
+                uiState.projectStatusNotice = '';
+                renderMarketCard();
+                return;
+            }
+            if (action === 'cancel-save-project') {
+                uiState.pendingSaveProductUrl = null;
+                renderMarketCard();
+                return;
+            }
+            if (action === 'confirm-save-project') {
+                const url = btn.getAttribute('data-url');
+                const product = uiState.items.find((it) => it && it.url === url);
+                const selectEl = shadow.getElementById('siProjectSelect');
+                const inputEl = shadow.getElementById('siNewProjectInput');
+                const selectedId = selectEl ? selectEl.value : '';
+                const typedName = inputEl ? inputEl.value.trim() : '';
+                const projectId = typedName ? '__new__' : selectedId;
+                const projectName = typedName || (selectedId === '__new__' ? `Riset ${uiState.keyword || 'Utama'}` : '');
+                if (product) {
+                    await saveItemToSellerProject(product, projectId, projectName);
+                }
+                uiState.pendingSaveProductUrl = null;
+                renderMarketCard();
+                return;
+            }
             if (action === 'toggle-exclude') {
                 const url = btn.getAttribute('data-url');
                 if (!url) return;
@@ -807,7 +1474,12 @@
                 uiState.excludedIds = Array.from(exSet);
                 const store = getStore();
                 if (store && uiState.sessionId) {
-                    await store.toggleExcludedProduct(uiState.sessionId, url).catch(() => null);
+                    const updatedSess = await store.toggleExcludedProduct(uiState.sessionId, url).catch(() => null);
+                    if (updatedSess && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        try {
+                            chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_KEYWORD_SESSION', session: updatedSess });
+                        } catch (_) { }
+                    }
                 }
                 renderMarketCard();
                 return;
@@ -816,8 +1488,23 @@
                 await triggerCollect(200, false);
                 return;
             }
+            if (action === 'stop-collect') {
+                const collector = getCollector();
+                if (collector && typeof collector.stopCollection === 'function') {
+                    collector.stopCollection();
+                } else {
+                    uiState.status = 'stopped';
+                }
+                uiState.status = 'stopped';
+                renderAll();
+                return;
+            }
             if (action === 'resort') {
                 renderMarketCard();
+                return;
+            }
+            if (action === 'open-dashboard') {
+                triggerOpenDashboard();
                 return;
             }
             if (action === 'open-sidepanel') {
@@ -900,12 +1587,27 @@
                 await triggerCollect(40, true);
                 return;
             }
+            if (action === 'open-dashboard') {
+                triggerOpenDashboard();
+                return;
+            }
             if (action === 'open-sidepanel') {
                 triggerOpenSidePanel();
                 return;
             }
             if (action === 'load-more-200') {
                 await triggerCollect(200, false);
+                return;
+            }
+            if (action === 'stop-collect') {
+                const collector = getCollector();
+                if (collector && typeof collector.stopCollection === 'function') {
+                    collector.stopCollection();
+                } else {
+                    uiState.status = 'stopped';
+                }
+                uiState.status = 'stopped';
+                renderAll();
                 return;
             }
             if (action === 'ask-del') {
@@ -976,7 +1678,7 @@
                 uiState.history = await store.getRecentKeywords(12).catch(() => uiState.history);
                 if (uiState.status === 'completed') {
                     const opp = store.computeMarketOpportunity(session.items, session.excludedIds);
-                    await store.saveSellerResearchSnapshot({
+                    const snapshotPayload = {
                         id: session.id,
                         keyword: session.keyword,
                         marketplace: session.marketplace,
@@ -988,8 +1690,43 @@
                         ageBuckets: store.buildListingAgeBuckets(session.items, uiState.metricKey, session.excludedIds),
                         priceBuckets: store.buildPriceRangeBuckets(session.items, uiState.metricKey, session.excludedIds, 8),
                         exaCrossMarket: uiState.exaDiag?.results || [],
-                        geminiInsight: uiState.geminiInsight
-                    }).catch(() => false);
+                        geminiInsight: uiState.geminiInsight,
+                        updatedAt: new Date().toISOString()
+                    };
+                    await store.saveSellerResearchSnapshot(snapshotPayload).catch(() => false);
+                    let recordedHist = null;
+                    if (typeof store.recordKeywordSnapshot === 'function') {
+                        recordedHist = await store.recordKeywordSnapshot(session).catch(() => null);
+                    }
+                    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        try {
+                            chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_KEYWORD_SESSION', session: snapshotPayload });
+                            if (recordedHist && recordedHist.snapshotId) {
+                                chrome.runtime.sendMessage({
+                                    action: 'CLOUD_UPSERT_HISTORY',
+                                    kind: 'keyword',
+                                    entityKey: session.id,
+                                    snapshot: recordedHist
+                                });
+                            }
+                        } catch (_) { }
+                    }
+                    if (typeof store.getKeywordHistory === 'function') {
+                        const histList = await store.getKeywordHistory(uiState.keyword, { marketplace: uiState.marketplace }).catch(() => []);
+                        if (Array.isArray(histList) && histList.length >= 2) {
+                            const curr = histList[0];
+                            const prev = histList[1];
+                            const baseRev = Math.max(1, Number(prev.estMonthlyRevenueIdr) || 0);
+                            uiState.snapshotDelta = {
+                                snapshotCount: histList.length,
+                                revDeltaPct: Math.round(((Number(curr.estMonthlyRevenueIdr) - Number(prev.estMonthlyRevenueIdr)) / baseRev) * 1000) / 10,
+                                priceDeltaIdr: Math.round((Number(curr.medianPrice) || 0) - (Number(prev.medianPrice) || 0)),
+                                soldDelta: Math.round((Number(curr.estMonthlySold) || 0) - (Number(prev.estMonthlySold) || 0))
+                            };
+                        } else {
+                            uiState.snapshotDelta = null;
+                        }
+                    }
                 }
             }
         }
@@ -1005,12 +1742,31 @@
 
         const store = getStore();
         const collector = getCollector();
+        const normKw = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
         const kw = collector?.extractNaturalKeyword
             ? collector.extractNaturalKeyword(doc, pageUrl, info.keyword || '')
             : (info.keyword || '');
+        const nextMarketplace = info.marketplace || 'shopee';
+        const nextKeyword = kw || 'pencarian';
+        const searchChanged =
+            Boolean(uiState.marketplace && uiState.marketplace !== nextMarketplace) ||
+            Boolean(uiState.keyword && normKw(uiState.keyword) !== normKw(nextKeyword));
 
-        uiState.marketplace = info.marketplace || 'shopee';
-        uiState.keyword = kw || 'pencarian';
+        if (searchChanged) {
+            uiState.items = [];
+            uiState.excludedIds = [];
+            uiState.status = 'idle';
+            uiState.currentPage = 1;
+            uiState.snapshotDelta = null;
+            uiState.exaDiag = null;
+            uiState.geminiInsight = null;
+            if (collector && typeof collector.clearActiveJob === 'function') {
+                await collector.clearActiveJob().catch(() => null);
+            }
+        }
+
+        uiState.marketplace = nextMarketplace;
+        uiState.keyword = nextKeyword;
         uiState.pageUrl = pageUrl;
         uiState.sessionId = store ? store.buildSessionId(uiState.marketplace, uiState.keyword) : `${uiState.marketplace}::${uiState.keyword.toLowerCase()}`;
 
@@ -1021,6 +1777,20 @@
                 uiState.items = saved.items;
                 uiState.excludedIds = saved.excludedIds || [];
                 uiState.status = 'completed';
+            }
+            if (typeof store.getKeywordHistory === 'function') {
+                const histList = await store.getKeywordHistory(uiState.keyword, { marketplace: uiState.marketplace }).catch(() => []);
+                if (Array.isArray(histList) && histList.length >= 2) {
+                    const curr = histList[0];
+                    const prev = histList[1];
+                    const baseRev = Math.max(1, Number(prev.estMonthlyRevenueIdr) || 0);
+                    uiState.snapshotDelta = {
+                        snapshotCount: histList.length,
+                        revDeltaPct: Math.round(((Number(curr.estMonthlyRevenueIdr) - Number(prev.estMonthlyRevenueIdr)) / baseRev) * 1000) / 10,
+                        priceDeltaIdr: Math.round((Number(curr.medianPrice) || 0) - (Number(prev.medianPrice) || 0)),
+                        soldDelta: Math.round((Number(curr.estMonthlySold) || 0) - (Number(prev.estMonthlySold) || 0))
+                    };
+                }
             }
         }
 
@@ -1056,7 +1826,7 @@
         return true;
     }
 
-    // Auto-mount di konteks browser SRP + dengarkan progres kolektor & SPA Shopee
+    // Auto-mount di konteks browser SRP + re-anchor SPA Tokopedia/Shopee + dengarkan progres kolektor
     if (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof module === 'undefined') {
         window.addEventListener('si:srp-progress', (ev) => {
             if (ev && ev.detail) syncProgressFromCollector(ev.detail);
@@ -1102,10 +1872,33 @@
                     const cls = getClassifier();
                     const info = cls?.classifyPageType ? cls.classifyPageType(location.href) : null;
                     if (info && info.pageType === 'SRP') {
-                        if (hrefChanged || !document.getElementById(MARKET_HOST_ID)) {
+                        const existingHost = document.getElementById(MARKET_HOST_ID);
+                        const collector = getCollector();
+                        const normKw = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                        const nextKw = normKw(collector?.extractNaturalKeyword
+                            ? collector.extractNaturalKeyword(document, location.href, info.keyword || '')
+                            : (info.keyword || ''));
+                        const sameSearch = info.marketplace === uiState.marketplace && nextKw === normKw(uiState.keyword);
+                        const activeBusy = uiState.status === 'collecting' || uiState.status === 'paginating' || uiState.status === 'waiting';
+
+                        if (hrefChanged && sameSearch && activeBusy && existingHost) {
+                            // Jangan reset UI atau menghentikan auto-pagination saat URL ?page= berubah di keyword yang sama
+                            uiState.pageUrl = location.href;
+                            ensureHostsMounted(document);
+                            renderAll();
+                        } else if (hrefChanged || !existingHost) {
+                            if (hrefChanged && !sameSearch && activeBusy && collector?.stopCollection) {
+                                collector.stopCollection();
+                            }
                             mountInPageOverlay({ url: location.href, pageInfo: info });
+                        } else if (uiState.anchorIsFallback) {
+                            ensureHostsMounted(document);
                         }
                     } else if (hrefChanged) {
+                        const collector = getCollector();
+                        if (collector?.stopCollection && (uiState.status === 'collecting' || uiState.status === 'paginating' || uiState.status === 'waiting')) {
+                            collector.stopCollection();
+                        }
                         document.getElementById(MARKET_HOST_ID)?.remove();
                         document.getElementById(FLOATING_HOST_ID)?.remove();
                         marketShadow = null;
