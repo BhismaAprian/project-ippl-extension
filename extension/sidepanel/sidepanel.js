@@ -89,7 +89,13 @@ const els = (typeof document !== 'undefined') ? {
     keyStatus: document.getElementById('keyStatus'),
     apiDiagResults: document.getElementById('apiDiagResults'),
 
-    // Phase 6 (T6.7): Web Command Center & Assistive Cart (Pasif)
+    // Phase 6 (T6.7) & v1.8.0 Cloud Account Card
+    cloudAccountBar: document.getElementById('cloudAccountBar'),
+    cloudAuthBadge: document.getElementById('cloudAuthBadge'),
+    cloudAuthUserLabel: document.getElementById('cloudAuthUserLabel'),
+    connectGoogleBtn: document.getElementById('connectGoogleBtn'),
+    cloudSyncNowBtn: document.getElementById('cloudSyncNowBtn'),
+    cloudSyncStatusText: document.getElementById('cloudSyncStatusText'),
     webCommandCenterBar: document.getElementById('webCommandCenterBar'),
     saveToWatchlistBtn: document.getElementById('saveToWatchlistBtn'),
     openWebCommandCenterLink: document.getElementById('openWebCommandCenterLink'),
@@ -124,6 +130,7 @@ const els = (typeof document !== 'undefined') ? {
     srpNoticeBox: document.getElementById('srpNoticeBox'),
     srpStartBtn: document.getElementById('srpStartBtn'),
     srpCollect200Btn: document.getElementById('srpCollect200Btn'),
+    srpOpenDashboardBtn: document.getElementById('srpOpenDashboardBtn'),
     srpPauseBtn: document.getElementById('srpPauseBtn'),
     srpMoreBtn: document.getElementById('srpMoreBtn'),
     srpRestartBtn: document.getElementById('srpRestartBtn'),
@@ -3288,20 +3295,95 @@ async function onVerifyWarrantyDeepClick() {
     }
 }
 
+function renderCloudAccountUi(session) {
+    const loggedIn = Boolean(
+        session &&
+        (session.loggedIn || (session.accessToken && session.accessToken !== 'dev-local-bypass-token' && session.userId))
+    );
+    if (els.cloudAuthBadge) {
+        els.cloudAuthBadge.textContent = loggedIn ? 'Cloud Live' : 'Mode Lokal';
+        els.cloudAuthBadge.className = loggedIn ? 'status-badge ok' : 'status-badge neutral';
+    }
+    if (els.cloudAuthUserLabel) {
+        els.cloudAuthUserLabel.textContent = loggedIn
+            ? (session.fullName || session.userEmail || 'Akun Google Terhubung')
+            : 'Simpan & sinkronkan seluruh riset ke akun Google';
+    }
+    if (els.connectGoogleBtn) {
+        els.connectGoogleBtn.textContent = loggedIn ? 'Kelola Akun' : 'Hubungkan Akun Google';
+    }
+    if (els.cloudSyncNowBtn) {
+        if (loggedIn) show(els.cloudSyncNowBtn);
+        else hide(els.cloudSyncNowBtn);
+    }
+}
+
+function refreshCloudAccountStatus() {
+    if (typeof chrome === 'undefined') return;
+    if (chrome.runtime?.sendMessage) {
+        try {
+            chrome.runtime.sendMessage({ action: 'GET_AUTH_SESSION' }, (res) => {
+                if (res?.ok && res?.session) {
+                    renderCloudAccountUi(res.session);
+                }
+            });
+            return;
+        } catch (_) { }
+    }
+    if (chrome.storage?.local?.get) {
+        chrome.storage.local.get(['si_supabase_auth_session_v1', 'supabaseSession'], (data) => {
+            renderCloudAccountUi(data?.si_supabase_auth_session_v1 || data?.supabaseSession || null);
+        });
+    }
+}
+
 function initWebCommandCenterSync() {
     if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
 
-    chrome.storage.local.get(['supabaseSession', 'activeBundleChecklist'], (data) => {
+    refreshCloudAccountStatus();
+
+    chrome.storage.local.get(['si_supabase_auth_session_v1', 'supabaseSession', 'activeBundleChecklist'], (data) => {
         if (data?.activeBundleChecklist) {
             renderBundleChecklist(data.activeBundleChecklist);
         }
-        if (data?.supabaseSession) {
+        const activeSession = data?.si_supabase_auth_session_v1 || data?.supabaseSession || null;
+        renderCloudAccountUi(activeSession);
+        if (activeSession) {
             show(els.webCommandCenterBar);
-            connectSidepanelRealtime(data.supabaseSession);
+            connectSidepanelRealtime(activeSession);
         } else {
             hide(els.webCommandCenterBar);
         }
     });
+
+    if (els.connectGoogleBtn) {
+        els.connectGoogleBtn.addEventListener('click', () => {
+            const extId = chrome.runtime?.id || '';
+            const targetUrl = `http://localhost:3001/login?source=extension&extId=${encodeURIComponent(extId)}`;
+            if (chrome.tabs?.create) {
+                chrome.tabs.create({ url: targetUrl });
+            } else if (typeof window !== 'undefined') {
+                window.open(targetUrl, '_blank', 'noopener');
+            }
+        });
+    }
+
+    if (els.cloudSyncNowBtn) {
+        els.cloudSyncNowBtn.addEventListener('click', () => {
+            if (!chrome.runtime?.sendMessage) return;
+            els.cloudSyncNowBtn.disabled = true;
+            if (els.cloudSyncStatusText) els.cloudSyncStatusText.textContent = 'Menyinkronkan...';
+            chrome.runtime.sendMessage({ action: 'CLOUD_SYNC_NOW' }, (res) => {
+                els.cloudSyncNowBtn.disabled = false;
+                if (els.cloudSyncStatusText) {
+                    els.cloudSyncStatusText.textContent = res?.ok
+                        ? `Tersinkron (${res.counts?.projects || 0} project, ${res.counts?.keywordSessions || 0} pasar)`
+                        : 'Offline, tersimpan di antrean lokal.';
+                }
+                refreshCloudAccountStatus();
+            });
+        });
+    }
 
     if (chrome.runtime?.onMessage?.addListener) {
         chrome.runtime.onMessage.addListener((message) => {
@@ -3314,8 +3396,15 @@ function initWebCommandCenterSync() {
     if (chrome.storage?.onChanged?.addListener) {
         chrome.storage.onChanged.addListener((changes, area) => {
             if (area !== 'local') return;
-            if (changes.supabaseSession?.newValue) {
-                connectSidepanelRealtime(changes.supabaseSession.newValue);
+            if (changes.si_supabase_auth_session_v1 || changes.supabaseSession) {
+                const nextSess = changes.si_supabase_auth_session_v1?.newValue || changes.supabaseSession?.newValue || null;
+                renderCloudAccountUi(nextSess);
+                if (nextSess) {
+                    show(els.webCommandCenterBar);
+                    connectSidepanelRealtime(nextSess);
+                } else {
+                    hide(els.webCommandCenterBar);
+                }
             }
             if (changes.activeBundleChecklist?.newValue) {
                 renderBundleChecklist(changes.activeBundleChecklist.newValue);
@@ -4023,6 +4112,33 @@ function initSrpControls() {
         });
     }
 
+    if (els.srpOpenDashboardBtn) {
+        els.srpOpenDashboardBtn.addEventListener('click', () => {
+            try {
+                chrome.runtime?.sendMessage?.({
+                    action: 'OPEN_DASHBOARD_WITH_SESSION',
+                    target: 'market-research',
+                    sessionId: srpState.activeSessionId || ''
+                });
+            } catch (_) { }
+        });
+    }
+
+    if (els.openWebCommandCenterLink) {
+        els.openWebCommandCenterLink.addEventListener('click', (ev) => {
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                ev.preventDefault();
+                try {
+                    chrome.runtime.sendMessage({
+                        action: 'OPEN_DASHBOARD_WITH_SESSION',
+                        target: 'assistant',
+                        sessionId: ''
+                    });
+                } catch (_) { }
+            }
+        });
+    }
+
     if (els.srpMetricSelect) {
         els.srpMetricSelect.addEventListener('change', () => renderSrpSection());
     }
@@ -4649,6 +4765,40 @@ function updateBuyerWorkspaceFromAnalysis(data, tabId) {
     }
     if (product) {
         updatePriceHistoryUi(product).catch(() => {});
+        // Simpan ringkasan audit PDP non-PII untuk Web App Command Center (/assistant) dan sinkronkan ke Supabase Cloud
+        const pdpAuditPayload = {
+            marketplace: data.marketplace || product.source || 'shopee',
+            product: {
+                title: product.title || '',
+                price: product.price || 0,
+                originalPrice: product.originalPrice || null,
+                rating: product.rating || null,
+                reviewCount: product.reviewCount || 0,
+                soldCount: product.soldCount || 0,
+                url: product.url || '',
+                imageUrl: product.imageUrl || null,
+                seller: product.seller?.name || product.seller || null,
+                badges: Array.isArray(product.badges) ? product.badges : [],
+                reviews: reviews.slice(0, 25)
+            },
+            deal: data.ultimateDeal || null,
+            reviewSummary: data.reviewSummary || null,
+            warranty: product.warranty || null,
+            alternatives: Array.isArray(data.searchResults) ? data.searchResults.slice(0, 8) : [],
+            updatedAt: new Date().toISOString()
+        };
+        if (typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+            try {
+                chrome.storage.local.set({
+                    si_latest_pdp_audit_v1: pdpAuditPayload
+                }).catch(() => {});
+            } catch (_) { }
+        }
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            try {
+                chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_PDP_AUDIT', audit: pdpAuditPayload });
+            } catch (_) { }
+        }
     }
 }
 

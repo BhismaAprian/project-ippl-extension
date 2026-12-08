@@ -24,7 +24,7 @@
                 </span>
                 <div class="brand-text-group">
                     <span class="brand-name">Shopping Intelligence</span>
-                    <span class="version-tag" id="version">v1.2.0</span>
+                    <span class="version-tag" id="version">v1.8.0</span>
                 </div>
             </div>
             <div class="header-actions">
@@ -36,6 +36,19 @@
         </header>
 
         <main class="sidepanel-main">
+            <!-- Status Akun Google & Sinkronisasi Supabase Cloud (v1.8.0) -->
+            <section id="cloudAccountBar" class="cloud-account-bar" aria-label="Status Akun dan Sinkronisasi Cloud">
+                <div class="cloud-account-row">
+                    <span id="cloudAuthBadge" class="status-badge neutral">Mode Lokal</span>
+                    <span id="cloudAuthUserLabel" class="cloud-user-label">Simpan &amp; sinkronkan seluruh riset ke akun Google</span>
+                </div>
+                <div class="cloud-account-actions">
+                    <button id="connectGoogleBtn" type="button" class="btn btn-secondary btn-xs">Hubungkan Akun Google</button>
+                    <button id="cloudSyncNowBtn" type="button" class="btn btn-primary btn-xs hidden">Sinkronkan</button>
+                    <span id="cloudSyncStatusText" class="cloud-sync-feedback" aria-live="polite"></span>
+                </div>
+            </section>
+
             <!-- Non-Blocking Compact First-Paint Loader (hilang <500ms pasca EXTRACT_PRODUCT) -->
             <div id="loadingState" class="state-card loading-state hidden" role="status" aria-live="polite">
                 <div class="spinner-circle" aria-hidden="true"></div>
@@ -109,6 +122,7 @@
                 <div class="srp-controls">
                     <button id="srpStartBtn" type="button" class="btn btn-primary btn-sm">Mulai Riset Keyword</button>
                     <button id="srpCollect200Btn" type="button" class="btn btn-secondary btn-sm">Kumpulkan 200+ Produk</button>
+                    <button id="srpOpenDashboardBtn" type="button" class="btn btn-secondary btn-sm">Buka Dashboard →</button>
                     <button id="srpPauseBtn" type="button" class="btn btn-secondary btn-sm hidden">Jeda</button>
                     <button id="srpMoreBtn" type="button" class="btn btn-primary btn-sm hidden">+ Muat Lebih Banyak (+40)</button>
                     <button id="srpRestartBtn" type="button" class="btn btn-secondary btn-sm hidden">Restart</button>
@@ -532,6 +546,7 @@
 
     <!-- Scripts: Urutan dependensi IIFE UMD-Lite (Base -> Pillars -> Manifests -> Providers -> Registry -> SidePanel) -->
     <script src="../shared/constant.js"></script>
+    <script src="../shared/supabase-cloud-client.js"></script>
     <script src="../shared/ai-client.js"></script>
     <script src="../shared/variant-review-analyzer.js"></script>
     <script src="../shared/price-history-store.js"></script>
