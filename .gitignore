@@ -16,3 +16,9 @@ web/.env.local
 /node_modules
 /dist-cws
 /*.zip
+/pencarian-blibli_files
+/pencarian-Lazada_files
+/pencarian-shopee_files
+/pencarian-tookped_files
+/Contoh-Toko-Shopee_files
+/contoh-toko-tokopedia_files
