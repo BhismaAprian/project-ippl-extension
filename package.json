@@ -1,0 +1,15 @@
+{
+  "name": "shopping-intelligence-workspace",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Shopping Intelligence Chrome Extension MV3 workspace & Playwright E2E harness",
+  "scripts": {
+    "test": "node test/verify-fixes.test.js && node --test test/*.test.js",
+    "test:v11": "node --test test/v1-1-three-pillars.test.js",
+    "build:cws": "node scripts/build-cws-zip.js",
+    "test:e2e": "node scripts/verify-chrome-e2e.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.52.0"
+  }
+}

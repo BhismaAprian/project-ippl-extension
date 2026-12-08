@@ -1,15 +1,23 @@
 {
     "manifest_version": 3,
     "name": "Shopping Intelligence",
-    "version": "0.3.0",
-    "description": "Sebelum checkout, cek dulu — hemat duit, nggak nyesel.",
+    "version": "1.9.0",
+    "description": "Sebelum checkout, cek kelayakan, bandingkan 4 marketplace, dan lakukan riset pasar dalam satu klik.",
     "permissions": [
         "activeTab",
         "tabs",
         "storage",
         "scripting",
-        "sidePanel"
+        "sidePanel",
+        "alarms",
+        "notifications"
     ],
+    "externally_connectable": {
+        "matches": [
+            "http://localhost:3001/*",
+            "http://127.0.0.1:3001/*"
+        ]
+    },
     "host_permissions": [
         "https://*.shopee.co.id/*",
         "https://shopee.co.id/*",
@@ -20,11 +28,17 @@
         "https://*.lazada.co.id/*",
         "https://lazada.co.id/*",
         "https://www.lazada.co.id/catalog*",
+        "https://www.lazada.co.id/tag/*",
+        "https://*.lazada.co.id/tag/*",
         "https://*.blibli.com/*",
         "https://blibli.com/*",
         "https://www.blibli.com/cari*",
         "https://api.exa.ai/*",
-        "https://api.groq.com/*"
+        "https://api.magpieiq.com/*",
+        "https://api.groq.com/*",
+        "https://generativelanguage.googleapis.com/*",
+        "https://*.supabase.co/*",
+        "http://localhost:3001/*"
     ],
     "action": {
         "default_icon": {
@@ -51,13 +65,18 @@
             ],
             "js": [
                 "shared/constant.js",
+                "shared/pdp-url-classifier.js",
+                "shared/seller-project-store.js",
+                "shared/shop-research-store.js",
                 "adapters/base-adapter.js",
                 "adapters/shopee-adapter.js",
                 "adapters/tokopedia-adapter.js",
                 "adapters/lazada-adapter.js",
                 "adapters/blibli-adapter.js",
                 "shared/ai-client.js",
-                "content/marketplace-detector.js"
+                "content/marketplace-detector.js",
+                "content/pdp-action-bar.js",
+                "content/shop-research-bar.js"
             ],
             "run_at": "document_idle"
         },
@@ -67,13 +86,25 @@
                 "https://*.shopee.co.id/search*",
                 "https://www.tokopedia.com/search*",
                 "https://*.tokopedia.com/search*",
+                "https://www.tokopedia.com/find*",
+                "https://*.tokopedia.com/find*",
                 "https://www.lazada.co.id/catalog*",
                 "https://*.lazada.co.id/catalog*",
+                "https://www.lazada.co.id/tag/*",
+                "https://*.lazada.co.id/tag/*",
                 "https://www.blibli.com/cari*",
                 "https://*.blibli.com/cari*"
             ],
             "js": [
-                "content/native-search-parser.js"
+                "shared/pdp-url-classifier.js",
+                "shared/keyword-research-store.js",
+                "manifest/marketplace-manifest/shopee.js",
+                "manifest/marketplace-manifest/tokopedia.js",
+                "manifest/marketplace-manifest/lazada.js",
+                "manifest/marketplace-manifest/blibli.js",
+                "content/native-search-parser.js",
+                "content/srp-collector.js",
+                "content/srp-inpage-overlay.js"
             ],
             "run_at": "document_idle"
         }

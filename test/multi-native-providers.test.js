@@ -43,11 +43,11 @@ async function runTests() {
     console.log('=== TEST SUITE: MULTI NATIVE PROVIDERS (CR-001) ===');
 
     // 1. TOKOPEDIA NATIVE PROVIDER
-    it('TokopediaNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 3)', () => {
+    it('TokopediaNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 4)', () => {
         const provider = new TokopediaNativeProvider();
         assert.strictEqual(provider.getName(), 'tokopedia-native');
         assert.strictEqual(provider.getProvenance(), 'native-assisted');
-        assert.strictEqual(provider.getPriority(), 3);
+        assert.strictEqual(provider.getPriority(), 4);
     });
 
     await itAsync('TokopediaNativeProvider.isAvailable() harus return true dan mendelegasikan search', async () => {
@@ -70,11 +70,11 @@ async function runTests() {
     });
 
     // 2. LAZADA NATIVE PROVIDER
-    it('LazadaNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 3)', () => {
+    it('LazadaNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 4)', () => {
         const provider = new LazadaNativeProvider();
         assert.strictEqual(provider.getName(), 'lazada-native');
         assert.strictEqual(provider.getProvenance(), 'native-assisted');
-        assert.strictEqual(provider.getPriority(), 3);
+        assert.strictEqual(provider.getPriority(), 4);
     });
 
     await itAsync('LazadaNativeProvider.isAvailable() harus return true dan mendelegasikan search', async () => {
@@ -94,11 +94,11 @@ async function runTests() {
     });
 
     // 3. BLIBLI NATIVE PROVIDER
-    it('BlibliNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 3)', () => {
+    it('BlibliNativeProvider harus memenuhi kontrak BaseSearchProvider (Priority 4)', () => {
         const provider = new BlibliNativeProvider();
         assert.strictEqual(provider.getName(), 'blibli-native');
         assert.strictEqual(provider.getProvenance(), 'native-assisted');
-        assert.strictEqual(provider.getPriority(), 3);
+        assert.strictEqual(provider.getPriority(), 4);
     });
 
     await itAsync('BlibliNativeProvider.isAvailable() harus return true dan mendelegasikan search', async () => {

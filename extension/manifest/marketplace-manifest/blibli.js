@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), card selector data-testid productCard, dan generic extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -24,33 +27,37 @@ function createStringPattern(patternStr) {
 const blibliManifest = {
   id: 'blibli',
   name: 'Blibli',
-  version: '1.0.0',
+  version: '1.5.0',
 
   searchUrlTemplate: 'https://www.blibli.com/cari/{q}',
+  anchorSelector: '.search-page__right-section.header-wrapper, #searchProductListContentDiv, [data-testid="search-result-header"]',
+  paginationNextSelector: '.blu-pagination > button.blu-pagination__button:last-child:not([disabled]), button[aria-label*="Next" i]:not([disabled]), button[aria-label*="Berikutnya" i]:not([disabled])',
 
   pdpPattern: createStringPattern('\\/p\\/[a-z0-9-]+\\/[a-z0-9-]+'),
   rejectPattern: createStringPattern('/(?:jual|promosi|cart|backend|search)/'),
 
-  cardSelector: '[data-testid="productCard"]:has(a[href*="/p/"])',
-  cardSelectorFallback: '[data-testid="productCard"], div.product-card',
+  cardSelector: '#productContentDiv a.elf-product-card[href*="/p/"], [data-testid="productCard"]:has(a[href*="/p/"])',
+  cardSelectorFallback: '#productContentDiv a.elf-product-card, [data-testid="productCard"], div.product-card',
+  sponsoredSelectors: ['span.els-product-label.b-ads', '.b-ads', '.store-ads'],
 
   fields: {
-    link: { selector: 'a[href*="/p/"]', attribute: 'href' },
-    title: { selector: '[data-testid="productTitle"], [class*="product__title"]', fallbackSelector: 'a[title]' },
-    price: { regex: 'Rp\\s*([\\d.]+)', selector: '[data-testid="productPrice"], [class*="product__price"]', group: 1, parse: 'rupiah' },
-    priceOrig: { selector: '[data-testid="productPriceOld"], del', extractRegex: 'Rp\\s*([\\d.]+)' },
-    discount: { regex: '(-\\d+)%', selector: '[data-testid="productDiscount"]', group: 1 },
+    link: { selector: 'a[href*="/p/"], a.elf-product-card[href*="/p/"]', attribute: 'href' },
+    title: { selector: '.els-product__title, [data-testid="productTitle"], [class*="product__title"]', fallbackSelector: 'a[title]' },
+    price: { regex: 'Rp\\s*([\\d.]+)', selector: '.els-product__fixed-price-label, .els-product__fixed-price, [data-testid="productPrice"], [class*="product__price"]', group: 1, parse: 'rupiah' },
+    priceOrig: { selector: '.els-product__discount-price, [data-testid="productPriceOld"], del', extractRegex: '([\\d.]+)' },
+    discount: { regex: '(-?\\d+)%', selector: '.els-product__discount-tag, [data-testid="productDiscount"]', group: 1 },
     rating: {
-      selector: '[data-testid="productRating"], [class*="product__rating"]',
-      fallbackRegex: '(\\d\\.\\d)'
+      selector: '.els-product__rating .blu-rating, [data-testid="productRating"], [class*="product__rating"]',
+      fallbackRegex: '(\\d[.,]\\d)'
     },
-    sold: { regex: '(\\d+)\\s*(?:terjual|sold)', group: 1 },
-    location: { selector: '[data-testid="productLocation"], [class*="product__location"]' },
-    shopName: { selector: '[data-testid="productSeller"], [class*="product__seller"]' },
+    sold: { selector: '.els-product__sold', regex: '(?:terjual|dibeli|sold)\\s*([\\d.,]+(?:\\s*(?:rb|k|jt|m))?)', group: 1 },
+    location: { selector: '.els-product__seller-left .els-product__seller-name:nth-of-type(2), [data-testid="productLocation"], [class*="product__location"]' },
+    shopName: { selector: '.els-product__seller-left .els-product__seller-name:nth-of-type(1), [data-testid="productSeller"], [class*="product__seller"]' },
     image: {
-      selector: 'img[data-testid="productImage"], img',
+      selector: '.blu-product-image-carousel img.image.b-active, .blu-product-image-carousel img.image, img[data-testid="productImage"], img',
       attributes: ['src', 'data-src', 'data-lazy-src', 'srcset'],
-      rejectPatterns: ['data:image', 'blank', 'placeholder', '1x1']
+      rejectPatterns: ['^data:image/', 'data:image', 'blank', 'placeholder', '1x1'],
+      rejectClassPatterns: ['els-product__usp', 'els-product__seller-badge']
     }
   },
 
@@ -81,6 +88,8 @@ const blibliManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = blibliManifest;
 }
-if (typeof window !== 'undefined') {
-  window.blibliManifest = blibliManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.blibliManifest = blibliManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

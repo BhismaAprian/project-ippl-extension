@@ -7,295 +7,514 @@
     <title>Shopping Intelligence Companion</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="sidepanel.css">
 </head>
 
-<body>
-    <div class="bg-decorations">
-        <span class="shape-circle"></span>
-        <span class="shape-triangle"></span>
-        <span class="shape-square"></span>
-    </div>
-
+<body data-mode="buyer">
     <div class="sidepanel-container">
-        <!-- Sticky Header -->
+        <!-- Sticky Compact Header + Settings Drawer Trigger -->
         <header class="sticky-header">
             <div class="header-brand">
-                <span class="brand-icon">⚡</span>
-                <span class="brand-name">Shopping Intelligence</span>
-                <span class="version-tag" id="version">v0.2.0</span>
+                <span class="brand-mark" aria-hidden="true">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                        <rect width="24" height="24" rx="7" fill="currentColor"/>
+                        <path d="M7.5 12.5L10.5 15.5L16.5 9" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                </span>
+                <div class="brand-text-group">
+                    <span class="brand-name">Shopping Intelligence</span>
+                    <span class="version-tag" id="version">v1.9.0</span>
+                </div>
             </div>
             <div class="header-actions">
-                <button id="reanalyzeBtn" type="button" class="btn btn-action" title="Analisis Ulang Halaman Ini">
-                    <span class="btn-icon">🔄</span> Analisis
+                <button id="settingsDrawerToggleBtn" type="button" class="btn-icon-settings" aria-label="Buka Pengaturan API Key" aria-expanded="false" aria-controls="settingsDrawer" title="Pengaturan API Key">
+                    <span aria-hidden="true">⚙️</span>
+                    <span id="apiStatusDot" class="api-status-dot warn" title="Belum ada API Key aktif"></span>
                 </button>
             </div>
         </header>
 
-        <!-- Loading State -->
-        <div id="loadingState" class="state-card loading-state">
-            <div class="spinner-circle"></div>
-            <div class="loading-text font-heading" id="loadingText">Menganalisis halaman produk...</div>
-            <div class="loading-subtext">Mengekstrak MFE State, Ulasan, dan Garansi</div>
-        </div>
-
-        <!-- Error State -->
-        <div id="errorState" class="state-card error-state hidden"></div>
-
-        <!-- Hero Card: Original Product -->
-        <section id="originalProduct" class="card card-hero hidden"></section>
-
-        <!-- Section 1: Ultimate Deal Checker (BUY / CHECK / WAIT) -->
-        <section id="dealCheckerSection" class="card card-deal hidden">
-            <div class="deal-header">
-                <div class="deal-title font-heading">
-                    <span>🎯</span> Ultimate Deal Checker
+        <main class="sidepanel-main">
+            <!-- Status Akun Google & Sinkronisasi Supabase Cloud (v1.8.0) -->
+            <section id="cloudAccountBar" class="cloud-account-bar" aria-label="Status Akun dan Sinkronisasi Cloud">
+                <div class="cloud-account-row">
+                    <span id="cloudAuthBadge" class="status-badge neutral">Mode Lokal</span>
+                    <span id="cloudAuthUserLabel" class="cloud-user-label">Simpan &amp; sinkronkan seluruh riset ke akun Google</span>
                 </div>
-                <div id="dealVerdictBadge" class="verdict-badge buy">BUY</div>
+                <div class="cloud-account-actions">
+                    <button id="connectGoogleBtn" type="button" class="btn btn-secondary btn-xs">Hubungkan Akun Google</button>
+                    <button id="cloudSyncNowBtn" type="button" class="btn btn-primary btn-xs hidden">Sinkronkan</button>
+                    <span id="cloudSyncStatusText" class="cloud-sync-feedback" aria-live="polite"></span>
+                </div>
+            </section>
+
+            <!-- Non-Blocking Compact First-Paint Loader (hilang <500ms pasca EXTRACT_PRODUCT) -->
+            <div id="loadingState" class="state-card loading-state hidden" role="status" aria-live="polite">
+                <div class="spinner-circle" aria-hidden="true"></div>
+                <div class="loading-text font-heading" id="loadingText">Mendeteksi halaman produk...</div>
+                <div class="loading-subtext">Memuat informasi inti produk secara progresif.</div>
             </div>
 
-            <div class="deal-score-wrapper">
-                <div class="deal-score-circle">
-                    <span id="dealScoreNumber" class="score-number font-heading">85</span>
-                    <span class="score-unit">%</span>
+            <!-- Error State -->
+            <div id="errorState" class="state-card error-state hidden" role="alert"></div>
+
+            <!-- Banner Tab Aktif Lain (Pinned Analysis Session) -->
+            <div id="otherTabBanner" class="banner-card hidden" role="region" aria-label="Pemberitahuan Tab Aktif">
+                <div class="banner-info">
+                    <div class="banner-title">Tab lain aktif</div>
+                    <div id="otherTabLabel" class="banner-subtitle">Halaman tab baru terdeteksi.</div>
                 </div>
-                <div class="deal-score-meta">
-                    <div class="deal-score-label font-heading">Deal Score</div>
-                    <div id="dealVerdictReason" class="deal-reason-text">Pilihan solid! Harga kompetitif dengan ulasan positif.</div>
+                <div class="banner-actions">
+                    <button id="switchToActiveTabBtn" type="button" class="btn btn-primary btn-sm">Analisis Tab Ini</button>
+                    <button id="dismissOtherTabBtn" type="button" class="btn btn-secondary btn-sm" aria-label="Tutup pemberitahuan">Tutup</button>
                 </div>
             </div>
 
-            <!-- Score Breakdown Bars -->
-            <div class="score-breakdown">
-                <div class="score-bar-item">
-                    <div class="score-bar-label">
-                        <span>Harga (40%)</span>
-                        <span id="priceScoreVal">80%</span>
-                    </div>
-                    <div class="progress-track">
-                        <div id="priceProgressBar" class="progress-fill fill-price" style="width: 80%;"></div>
-                    </div>
-                </div>
-                <div class="score-bar-item">
-                    <div class="score-bar-label">
-                        <span>Ulasan (40%)</span>
-                        <span id="reviewScoreVal">85%</span>
-                    </div>
-                    <div class="progress-track">
-                        <div id="reviewProgressBar" class="progress-fill fill-review" style="width: 85%;"></div>
-                    </div>
-                </div>
-                <div class="score-bar-item">
-                    <div class="score-bar-label">
-                        <span>Garansi (20%)</span>
-                        <span id="warrantyScoreVal">100%</span>
-                    </div>
-                    <div class="progress-track">
-                        <div id="warrantyProgressBar" class="progress-fill fill-warranty" style="width: 100%;"></div>
+            <!-- Tombol Kembali ke Riset Keyword (saat masuk PDP dari daftar SRP) -->
+            <button id="backToSrpBtn" type="button" class="btn btn-secondary btn-sm back-to-srp-btn hidden">
+                ← Kembali ke Riset
+            </button>
+
+            <!-- Kartu Produk Aktif Ringkas + Aksi Cepat -->
+            <section id="originalProduct" class="card card-hero hidden" aria-label="Produk Aktif"></section>
+            <div id="quickActionsBar" class="quick-actions-bar hidden" aria-label="Aksi Cepat Produk">
+                <button id="reanalyzeBtn" type="button" class="btn btn-secondary btn-xs" title="Analisis Ulang Halaman Ini">Analisis Ulang</button>
+                <button id="quickProjectBtn" type="button" class="btn btn-secondary btn-xs">+ Riset Produk</button>
+            </div>
+
+            <!-- Assistive Cart Checklist (Phase 6 Handoff - Zero Auto-Checkout) -->
+            <section id="assistiveCartSection" class="card card-assistive hidden" aria-label="Daftar Periksa Paket">
+                <div class="section-title-wrap">
+                    <div class="section-title-group">
+                        <h2 class="section-title font-heading">Daftar Periksa Paket (Assistive Cart)</h2>
+                        <div class="section-subtitle">Konfirmasi varian secara manual di tab terbuka (tanpa auto-checkout)</div>
                     </div>
                 </div>
-            </div>
+                <ul id="assistiveCartList" class="assistive-list"></ul>
+            </section>
 
-            <div id="dealCheaperAlert" class="deal-cheaper-box hidden"></div>
-        </section>
-
-        <!-- Section 2: Deep Review Analysis (Interactive Click-to-Scroll) -->
-        <section id="reviewSummarySection" class="card card-review hidden">
-            <div class="rc-head">
-                <div class="rc-title-group">
-                    <span class="rc-title font-heading">🛡️ Deep Review Intelligence</span>
-                    <div class="rc-hint">Klik ulasan untuk langsung scroll ke halaman asli</div>
+            <!-- Section SRP: Progressive SRP Candidate Collector -->
+            <section id="srpCollectorSection" class="card card-srp hidden" aria-label="Kolektor Kandidat Pencarian">
+                <div class="srp-head">
+                    <div class="srp-head-meta">
+                        <h2 class="section-title font-heading">Kumpulkan Kandidat Produk</h2>
+                        <div class="srp-meta-line">
+                            <span id="srpMarketBadge" class="srp-market-pill">Marketplace</span>
+                            <span id="srpKeywordLabel" class="srp-keyword-text">Kata kunci pencarian</span>
+                        </div>
+                    </div>
+                    <button id="srpToggleMinimizeBtn" type="button" class="btn btn-secondary btn-xs">Sembunyikan</button>
                 </div>
-                <span id="reviewConfidenceBadge" class="status-badge green">Akurasi Tinggi</span>
-            </div>
 
-            <div id="reviewLoadingIndicator" class="review-subloading hidden">
-                <span class="spinner-dot"></span> Menganalisis sentimen dan resiko ulasan...
-            </div>
-
-            <div id="reviewEmptyMessage" class="review-empty-message hidden">
-                Belum ada ulasan pembeli yang dapat dianalisis untuk produk ini.
-            </div>
-
-            <!-- Fallback Review Container (Jika AI Gagal Merangkum) -->
-            <div id="reviewFallbackContainer" class="review-fallback-container hidden">
-                <div class="review-fallback-banner">
-                    <span class="fallback-icon">⚠️</span>
-                    <span id="reviewFallbackMessage" class="fallback-text">AI gagal merangkum, tetapi berikut adalah ulasan asli dari pembeli:</span>
+                <div class="srp-progress-wrap">
+                    <div class="srp-progress-top">
+                        <span id="srpStatusText" class="srp-status-text">Siap mengumpulkan kandidat dari halaman ini</span>
+                        <span id="srpProgressCount" class="srp-progress-count tabular-nums">0 / ±40</span>
+                    </div>
+                    <div class="metric-track srp-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="srpProgressBar">
+                        <div id="srpProgressFill" class="metric-fill srp-fill" style="width: 0%"></div>
+                    </div>
+                    <div id="srpNoticeBox" class="srp-notice hidden" role="status"></div>
                 </div>
-                <ul id="reviewFallbackList" class="interactive-list fallback-list"></ul>
-            </div>
 
-            <!-- Buyer Risks Alert Box -->
-            <div id="reviewRisksContainer" class="risk-alert-box hidden">
-                <div class="risk-header">
-                    <span class="risk-icon">⚠️</span>
-                    <span class="risk-label font-heading">Perhatian & Resiko Pembeli</span>
+                <div class="srp-controls">
+                    <button id="srpStartBtn" type="button" class="btn btn-primary btn-sm">Mulai Riset Keyword</button>
+                    <button id="srpCollect200Btn" type="button" class="btn btn-secondary btn-sm">Kumpulkan 200+ Produk</button>
+                    <button id="srpOpenDashboardBtn" type="button" class="btn btn-secondary btn-sm">Buka Dashboard →</button>
+                    <button id="srpPauseBtn" type="button" class="btn btn-secondary btn-sm hidden">Jeda</button>
+                    <button id="srpMoreBtn" type="button" class="btn btn-primary btn-sm hidden">+ Muat Lebih Banyak (+40)</button>
+                    <button id="srpRestartBtn" type="button" class="btn btn-secondary btn-sm hidden">Restart</button>
+                    <button id="srpStopBtn" type="button" class="btn btn-secondary btn-sm hidden">Berhenti</button>
                 </div>
-                <ul id="reviewRisksList" class="interactive-list risk-list"></ul>
-            </div>
 
-            <!-- 2-Column Pros & Cons Grid -->
-            <div id="reviewProsConsGrid" class="pros-cons-grid">
-                <div class="pros-col">
-                    <h3 class="pros-header font-heading">✅ Kelebihan</h3>
-                    <ul id="reviewProsList" class="interactive-list pros-list"></ul>
+                <!-- Bagian 5: Market Size & Skor Peluang (0-100) -->
+                <div id="srpMarketOpportunityCard" class="srp-opportunity-card hidden">
+                    <div class="srp-opp-head">
+                        <div>
+                            <div class="srp-opp-title">Skor Peluang Pasar</div>
+                            <div id="srpOppCategory" class="srp-opp-cat">Layak</div>
+                        </div>
+                        <div class="srp-opp-score-badge"><span id="srpOppScoreNum">0</span>/100</div>
+                    </div>
+                    <div id="srpOppSubCards" class="srp-opp-subgrid"></div>
+                    <div id="srpSummary6Grid" class="srp-summary6-grid"></div>
+                    <div class="srp-ai-validate-row">
+                        <button id="srpValidateExaGeminiBtn" type="button" class="btn btn-primary btn-sm btn-full">Validasi Lintas Market (Exa + Gemini)</button>
+                    </div>
+                    <div id="srpExaDiagBox" class="diag-box hidden"></div>
+                    <div id="srpGeminiStrategyBox" class="diag-box hidden"></div>
                 </div>
-                <div class="cons-col">
-                    <h3 class="cons-header font-heading">❌ Kekurangan</h3>
-                    <ul id="reviewConsList" class="interactive-list cons-list"></ul>
+
+                <!-- Bagian 6: Dua Diagram Batang Interaktif -->
+                <div id="srpChartsCard" class="srp-charts-card hidden">
+                    <div class="srp-charts-head">
+                        <span class="srp-charts-title">Distribusi Pasar</span>
+                        <select id="srpMetricSelect" class="srp-metric-select" aria-label="Tampilkan data menurut">
+                            <option value="revenue_30d">Omzet 30 Hari Terakhir (est.)</option>
+                            <option value="competitor_count">Jumlah Kompetitor</option>
+                            <option value="total_sold">Penjualan Total</option>
+                            <option value="monthly_sold">Penjualan 30 Hari (est.)</option>
+                        </select>
+                    </div>
+                    <div class="srp-chart-block">
+                        <div class="srp-chart-label">Distribusi berdasarkan Umur Listing</div>
+                        <div id="srpAgeChart" class="srp-bar-chart"></div>
+                    </div>
+                    <div class="srp-chart-block">
+                        <div class="srp-chart-label">Distribusi berdasarkan Rentang Harga</div>
+                        <div id="srpPriceChart" class="srp-bar-chart"></div>
+                    </div>
+                    <div id="chartTooltip" class="chart-tooltip hidden" role="tooltip"></div>
+                </div>
+
+                <div id="srpSummaryGrid" class="srp-summary-grid hidden">
+                    <div class="srp-stat-box">
+                        <div class="srp-stat-label">Total Produk</div>
+                        <div id="srpStatCount" class="srp-stat-val tabular-nums">0</div>
+                    </div>
+                    <div class="srp-stat-box">
+                        <div class="srp-stat-label">Rentang Harga</div>
+                        <div id="srpStatMin" class="srp-stat-val tabular-nums">-</div>
+                    </div>
+                    <div class="srp-stat-box">
+                        <div class="srp-stat-label">Median Harga</div>
+                        <div id="srpStatMedian" class="srp-stat-val tabular-nums">-</div>
+                    </div>
+                    <div class="srp-stat-box">
+                        <div class="srp-stat-label">Official / Mall</div>
+                        <div id="srpStatMax" class="srp-stat-val tabular-nums">-</div>
+                    </div>
+                </div>
+
+                <div id="srpToolbar" class="srp-toolbar hidden">
+                    <div class="srp-filter-group" role="group" aria-label="Filter kandidat pencarian">
+                        <button id="srpFilterOfficial" type="button" class="srp-filter-chip" aria-pressed="false">Official / Mall</button>
+                        <button id="srpFilterRating" type="button" class="srp-filter-chip" aria-pressed="false">Rating >= 4.5</button>
+                        <button id="srpFilterGatekeeper" type="button" class="srp-filter-chip" aria-pressed="false">Lolos Filter</button>
+                    </div>
+                    <div class="srp-export-group">
+                        <button id="srpExportCsvBtn" type="button" class="btn btn-secondary btn-xs">Unduh CSV</button>
+                        <button id="srpCopyJsonBtn" type="button" class="btn btn-secondary btn-xs">Salin JSON</button>
+                    </div>
+                </div>
+
+                <div id="srpHistoryWrap" class="srp-history-wrap hidden">
+                    <div id="srpHistoryTitle" class="srp-history-label">Keyword terakhir (0)</div>
+                    <div id="srpHistoryChips" class="srp-history-chips"></div>
+                </div>
+
+                <div id="srpResultsList" class="srp-results-list"></div>
+                <div id="srpPaginationBar" class="compact-pagination hidden" aria-label="Halaman daftar kandidat"></div>
+            </section>
+
+            <!-- =============================================================
+                 WORKSPACE 1: MODE PEMBELI (Clean Light Editorial Bento - 2 Sub-Tab Fokus)
+                 ============================================================= -->
+            <div id="buyer-workspace" class="workspace-container buyer-workspace" data-workspace="buyer">
+                <div id="buyerSubTabs" class="subtab-nav" role="tablist" aria-label="Navigasi Mode Pembeli">
+                    <button type="button" class="subtab-pill active" role="tab" aria-selected="true" data-buyer-tab="decision">Keputusan &amp; Harga</button>
+                    <button type="button" class="subtab-pill" role="tab" aria-selected="false" data-buyer-tab="reviews">Ulasan &amp; Garansi</button>
+                </div>
+
+                <!-- Sub-Tab Pembeli 1: Cek Kelayakan + Perbandingan 4 Marketplace -->
+                <div id="buyerTabDecision" class="subtab-panel" data-buyer-panel="decision" role="tabpanel">
+                    <section id="dealCheckerSection" class="card card-deal hidden" aria-label="Keputusan Kelayakan Pembelian">
+                        <div class="deal-focal-hero">
+                            <div class="deal-header">
+                                <span class="deal-title">Cek Kelayakan Produk</span>
+                                <span id="dealVerdictBadge" class="verdict-badge check">PERLU CEK</span>
+                            </div>
+
+                            <div class="deal-score-wrapper">
+                                <div class="deal-score-figure">
+                                    <span id="dealScoreNumber" class="score-number">85</span><span class="score-unit">/100</span>
+                                </div>
+                                <div class="deal-score-meta">
+                                    <div class="deal-score-label">Skor Kelayakan Beli</div>
+                                    <div id="dealVerdictReason" class="deal-reason-text">Harga bersaing dengan ulasan baik dan keterangan garansi jelas.</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="score-breakdown">
+                            <div class="score-bar-item">
+                                <div class="score-bar-label">
+                                    <span>Kewajaran Harga (40%)</span>
+                                    <span id="priceScoreVal" class="score-val-num">80%</span>
+                                </div>
+                                <div class="progress-track">
+                                    <div id="priceProgressBar" class="progress-fill fill-price" style="width: 80%;"></div>
+                                </div>
+                            </div>
+                            <div class="score-bar-item">
+                                <div class="score-bar-label">
+                                    <span>Kualitas Ulasan (40%)</span>
+                                    <span id="reviewScoreVal" class="score-val-num">85%</span>
+                                </div>
+                                <div class="progress-track">
+                                    <div id="reviewProgressBar" class="progress-fill fill-review" style="width: 85%;"></div>
+                                </div>
+                            </div>
+                            <div class="score-bar-item">
+                                <div class="score-bar-label">
+                                    <span>Kejelasan Garansi (20%)</span>
+                                    <span id="warrantyScoreVal" class="score-val-num">100%</span>
+                                </div>
+                                <div class="progress-track">
+                                    <div id="warrantyProgressBar" class="progress-fill fill-warranty" style="width: 100%;"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="dealCheaperAlert" class="deal-cheaper-box hidden"></div>
+                    </section>
+
+                    <section id="crossMarketSection" class="card card-cross-market hidden" aria-label="Perbandingan Harga 4 Marketplace">
+                        <div class="section-title-wrap">
+                            <div class="section-title-group">
+                                <h2 class="section-title font-heading">Perbandingan Harga 4 Marketplace</h2>
+                                <div class="section-subtitle">Bandingkan harga di Shopee, Tokopedia, Lazada, dan Blibli</div>
+                            </div>
+                            <span id="crossMarketCountBadge" class="status-badge neutral">0 Pilihan</span>
+                        </div>
+
+                        <div id="crossMarketLoading" class="deepsearch-progress-box hidden" role="status" aria-live="polite">
+                            <div class="deepsearch-progress-head">
+                                <span id="deepSearchTimerText" class="deepsearch-timer-text">Memindai lintas marketplace... 0d / maks 30d</span>
+                                <button id="deepSearchStopBtn" type="button" class="btn btn-secondary btn-xs deepsearch-stop-btn">Hentikan</button>
+                            </div>
+                            <div class="deepsearch-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="15" id="deepSearchProgressBar">
+                                <div id="deepSearchProgressFill" class="deepsearch-fill" style="width: 15%;"></div>
+                            </div>
+                            <div id="deepSearchStageText" class="deepsearch-stage-text">1/4 Menyaring nama produk...</div>
+                        </div>
+
+                        <div id="crossMarketEmpty" class="empty-notice-box hidden">
+                            <div id="crossMarketEmptyText" class="empty-text">Belum ada perbandingan toko lain yang cocok ditemukan.</div>
+                        </div>
+
+                        <div id="bestValueSection" class="deal-highlight-card best-value hidden"></div>
+                        <div id="cheapestSection" class="deal-highlight-card cheapest hidden"></div>
+                        <div id="otherResultsSection" class="other-results-card hidden"></div>
+                        <div id="otherResultsPaginationBar" class="compact-pagination hidden" aria-label="Halaman perbandingan lainnya"></div>
+                    </section>
+
+                    <section id="similarRecsSection" class="card card-native-similar hidden" aria-label="Produk Serupa di Halaman">
+                        <div class="section-title-wrap">
+                            <div class="section-title-group">
+                                <h2 class="section-title font-heading">Produk Serupa di Halaman</h2>
+                                <div class="section-subtitle">Pilihan lain dari toko yang sedang Anda buka</div>
+                            </div>
+                            <span class="status-badge neutral">Langsung</span>
+                        </div>
+                        <div id="similarRecsLoading" class="subloading-box hidden">
+                            <span class="spinner-dot" aria-hidden="true"></span> Membaca rekomendasi produk...
+                        </div>
+                        <div id="similarRecsEmpty" class="empty-notice-box hidden">
+                            Rekomendasi produk serupa belum termuat di halaman ini.
+                        </div>
+                        <div id="similarRecsList" class="similar-list"></div>
+                    </section>
+
+                    <section id="alternatives-section" class="card card-alternatives" aria-label="Pencarian Manual dan Filter Toko">
+                        <div class="section-title-wrap">
+                            <div class="section-title-group">
+                                <h2 class="section-title font-heading">Cari di Marketplace Lain</h2>
+                                <div class="section-subtitle">Saring menurut toko atau cari ulang secara manual</div>
+                            </div>
+                        </div>
+
+                        <div class="alternatives-btn-group">
+                            <button id="native-search-btn" type="button" class="btn btn-secondary">Cari di Tab Shopee</button>
+                            <button id="exa-search-btn" type="button" class="btn btn-secondary">Cari via Exa</button>
+                        </div>
+
+                        <div id="search-progress" class="subloading-box hidden">
+                            <span class="spinner-dot" aria-hidden="true"></span>
+                            <span id="search-progress-text">Mempersiapkan pencarian...</span>
+                        </div>
+
+                        <div id="search-blocked" class="risk-alert-box hidden">
+                            <div class="risk-header">
+                                <span class="risk-label font-heading">Verifikasi Keamanan Terdeteksi</span>
+                            </div>
+                            <div class="blocked-desc">
+                                Marketplace meminta verifikasi captcha. Buka halaman secara manual atau gunakan pencarian Exa.
+                            </div>
+                            <a id="manual-open-link" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Buka Halaman Manual</a>
+                        </div>
+
+                        <div id="marketplace-tabs" class="marketplace-tabs" role="tablist" aria-label="Filter Sumber Marketplace">
+                            <button type="button" class="marketplace-tab-btn active" data-source="all" role="tab" aria-selected="true">Semua</button>
+                            <button type="button" class="marketplace-tab-btn" data-source="shopee" role="tab" aria-selected="false">Shopee</button>
+                            <button type="button" class="marketplace-tab-btn" data-source="tokopedia" role="tab" aria-selected="false">Tokopedia</button>
+                            <button type="button" class="marketplace-tab-btn" data-source="lazada" role="tab" aria-selected="false">Lazada</button>
+                            <button type="button" class="marketplace-tab-btn" data-source="blibli" role="tab" aria-selected="false">Blibli</button>
+                            <button type="button" class="marketplace-tab-btn" data-source="exa" role="tab" aria-selected="false">Exa</button>
+                        </div>
+
+                        <div id="search-results" class="marketplace-results-container"></div>
+                        <div id="searchResultsPaginationBar" class="compact-pagination hidden" aria-label="Halaman hasil pencarian manual"></div>
+                    </section>
+                </div>
+
+                <!-- Sub-Tab Pembeli 2: Ringkasan Ulasan & Garansi -->
+                <div id="buyerTabReviews" class="subtab-panel hidden" data-buyer-panel="reviews" role="tabpanel">
+                    <section id="warrantySection" class="card card-warranty hidden" aria-label="Pemeriksaan Garansi Produk">
+                        <div class="warranty-head">
+                            <div>
+                                <h2 class="warranty-title font-heading">Ringkasan Garansi</h2>
+                                <div class="section-subtitle">Pastikan masa garansi resmi dan catatan penjual cocok</div>
+                            </div>
+                            <span id="warrantyStatusBadge" class="status-badge green">Garansi Resmi</span>
+                        </div>
+
+                        <div id="warrantyDiscrepancyAlert" class="warranty-alert-box hidden">
+                            <div class="w-alert-title font-heading">Perbedaan Garansi Ditemukan</div>
+                            <div id="warrantyDiscrepancyText" class="w-alert-desc"></div>
+                        </div>
+
+                        <div class="warranty-details-grid">
+                            <div class="warranty-item">
+                                <div class="w-label">Info Sistem</div>
+                                <div id="warrantyAttrVal" class="w-val">-</div>
+                            </div>
+                            <div class="warranty-item">
+                                <div class="w-label">Catatan Penjual</div>
+                                <div id="warrantyDescVal" class="w-val">-</div>
+                            </div>
+                        </div>
+
+                        <div class="warranty-tips-box">
+                            <span id="warrantyTipsText" class="tips-text">Simpan invoice dan video unboxing utuh untuk syarat klaim garansi.</span>
+                        </div>
+
+                        <div class="warranty-deep-action">
+                            <button id="verifyWarrantyDeepBtn" type="button" class="btn btn-secondary btn-full">
+                                Cek Garansi Resmi Merek (Exa)
+                            </button>
+                            <div id="warrantyDeepResult" class="diag-box hidden"></div>
+                        </div>
+                    </section>
+
+                    <section id="reviewSummarySection" class="card card-review" aria-label="Ringkasan Ulasan Pembeli">
+                        <div class="rc-head">
+                            <div class="rc-title-group">
+                                <h2 class="rc-title font-heading">Ringkasan Ulasan &amp; Keluhan Varian</h2>
+                                <div class="rc-hint">Klik keluhan untuk langsung melihat komentar asli pembeli di halaman</div>
+                            </div>
+                            <span id="reviewConfidenceBadge" class="status-badge neutral">Menunggu</span>
+                        </div>
+
+                        <div id="reviewLoadingIndicator" class="review-subloading mini-skeleton hidden">
+                            <span class="spinner-dot" aria-hidden="true"></span> Mengumpulkan ulasan dan keluhan varian (maks 4,5 detik)...
+                        </div>
+
+                        <div id="reviewEmptyMessage" class="review-empty-message hidden">
+                            Belum ada ulasan teks yang cukup untuk diringkas pada produk ini.
+                        </div>
+
+                        <div id="variantReviewSection" class="variant-review-wrap hidden">
+                            <div class="variant-review-head">
+                                <h3 class="font-heading variant-review-title">Keluhan per Varian (Bintang 1-2)</h3>
+                                <span id="variantReviewBadge" class="status-badge neutral">0 Varian</span>
+                            </div>
+                            <div id="variantReviewList" class="variant-review-list"></div>
+                        </div>
+
+                        <div id="reviewFallbackContainer" class="review-fallback-container hidden">
+                            <div class="review-fallback-banner">
+                                <span id="reviewFallbackMessage" class="fallback-text">Menampilkan cuplikan ulasan asli dari pembeli:</span>
+                            </div>
+                            <ul id="reviewFallbackList" class="interactive-list fallback-list"></ul>
+                        </div>
+
+                        <div id="reviewRisksContainer" class="risk-alert-box hidden">
+                            <div class="risk-header">
+                                <span class="risk-label font-heading">Hal yang Perlu Diperhatikan</span>
+                            </div>
+                            <ul id="reviewRisksList" class="interactive-list risk-list"></ul>
+                        </div>
+
+                        <div id="reviewProsConsGrid" class="pros-cons-grid hidden">
+                            <div class="pros-col">
+                                <h3 class="pros-header font-heading">Kelebihan</h3>
+                                <ul id="reviewProsList" class="interactive-list pros-list"></ul>
+                            </div>
+                            <div class="cons-col">
+                                <h3 class="cons-header font-heading">Kekurangan</h3>
+                                <ul id="reviewConsList" class="interactive-list cons-list"></ul>
+                            </div>
+                        </div>
+                    </section>
                 </div>
             </div>
-        </section>
+        </main>
 
-        <!-- Section 3: Warranty Intelligence (Audit Garansi) -->
-        <section id="warrantySection" class="card card-warranty hidden">
-            <div class="warranty-head">
-                <span class="warranty-icon">🛡️</span>
-                <span class="warranty-title font-heading">Warranty Intelligence</span>
-                <span id="warrantyStatusBadge" class="status-badge green">Garansi Resmi</span>
-            </div>
-
-            <div id="warrantyDiscrepancyAlert" class="warranty-alert-box hidden">
-                <div class="w-alert-title font-heading">⚠️ Inkonsistensi Garansi Terdeteksi</div>
-                <div id="warrantyDiscrepancyText" class="w-alert-desc"></div>
-            </div>
-
-            <div class="warranty-details-grid">
-                <div class="warranty-item">
-                    <div class="w-label">Status Sistem Shopee</div>
-                    <div id="warrantyAttrVal" class="w-val">-</div>
+        <!-- Compact Bottom Copilot Bar ("Tanya Produk Ini") -->
+        <footer id="copilotSection" class="copilot-dock" aria-label="Tanya Produk Ini">
+            <div id="copilotAnswerWrap" class="copilot-answer-wrap hidden">
+                <div class="copilot-answer-head">
+                    <span id="copilotModeBadge" class="status-badge neutral">Pembeli</span>
+                    <button id="copilotCloseAnswerBtn" type="button" class="btn-close-mini" aria-label="Tutup jawaban">×</button>
                 </div>
-                <div class="warranty-item">
-                    <div class="w-label">Teks Deskripsi Penjual</div>
-                    <div id="warrantyDescVal" class="w-val">-</div>
-                </div>
+                <div id="copilotAnswerBox" class="copilot-answer" aria-live="polite"></div>
             </div>
-
-            <div class="warranty-tips-box">
-                <span class="tips-icon">💡</span>
-                <span id="warrantyTipsText" class="tips-text">Simpan invoice dan video unboxing utuh untuk syarat klaim garansi.</span>
+            <div id="copilotQuickChips" class="copilot-chips" role="group" aria-label="Pertanyaan Cepat"></div>
+            <div class="copilot-input-row">
+                <label for="copilotInput" class="sr-only">Tanya Produk Ini</label>
+                <input id="copilotInput" type="text" class="copilot-input" placeholder="Tanya produk ini...">
+                <button id="copilotAskBtn" type="button" class="btn btn-primary btn-sm">Tanya</button>
             </div>
-        </section>
-
-        <!-- Section 4: Cross-Market Alternatives (Exa + Groq) -->
-        <section id="crossMarketSection" class="card card-cross-market hidden">
-            <div class="section-title-wrap">
-                <div class="section-title-group">
-                    <h2 class="section-title font-heading">⚡ Alternatif Lintas Marketplace</h2>
-                    <div class="section-subtitle">Ditemukan via Exa Neural Search &amp; Kurasi AI</div>
-                </div>
-                <span id="crossMarketCountBadge" class="status-badge purple">0 Alternatif</span>
-            </div>
-
-            <!-- Loading State for Cross-Market -->
-            <div id="crossMarketLoading" class="subloading-box hidden">
-                <span class="spinner-dot"></span> Mencari alternatif di Tokopedia, Lazada, dan Blibli...
-            </div>
-
-            <!-- Empty / Fallback notice -->
-            <div id="crossMarketEmpty" class="empty-notice-box hidden">
-                <div class="empty-icon">🔍</div>
-                <div id="crossMarketEmptyText" class="empty-text">Belum ada alternatif lintas marketplace yang cocok ditemukan.</div>
-            </div>
-
-            <!-- Best Value & Cheapest Highlight Cards -->
-            <div id="bestValueSection" class="deal-highlight-card best-value hidden"></div>
-            <div id="cheapestSection" class="deal-highlight-card cheapest hidden"></div>
-            <div id="otherResultsSection" class="other-results-card hidden"></div>
-        </section>
-
-        <!-- Section 5: Native Smart Recommendations (Shopee "Kamu Mungkin Juga Suka") -->
-        <section id="similarRecsSection" class="card card-native-similar hidden">
-            <div class="section-title-wrap">
-                <div class="section-title-group">
-                    <h2 class="section-title font-heading">✨ Produk Serupa di Shopee</h2>
-                    <div class="section-subtitle">Rekomendasi toko langsung dari Shopee (0 Jeda API)</div>
-                </div>
-                <span class="status-badge orange">🟠 Shopee Native</span>
-            </div>
-
-            <div id="similarRecsLoading" class="subloading-box hidden">
-                <span class="spinner-dot"></span> Membaca rekomendasi produk dari halaman...
-            </div>
-            <div id="similarRecsEmpty" class="empty-notice-box hidden">
-                Rekomendasi produk serupa belum termuat di halaman Shopee ini.
-            </div>
-
-            <div id="similarRecsList" class="similar-grid"></div>
-        </section>
-
-        <!-- Section 6: Native Alternative Search (Brief Active Window) -->
-        <section id="alternatives-section" class="card card-alternatives">
-            <div class="section-title-wrap">
-                <div class="section-title-group">
-                    <h2 class="section-title font-heading">🔍 Cari Alternatif Harga</h2>
-                    <div class="section-subtitle">Pencarian native marketplace (visible-tab) &amp; Exa fallback</div>
-                </div>
-            </div>
-
-            <div class="alternatives-btn-group" style="display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap;">
-                <button id="native-search-btn" type="button" class="btn btn-action" style="background: #EE4D2D; color: #fff;">
-                    🟠 Cari Alternatif (Shopee Native)
-                </button>
-                <button id="exa-search-btn" type="button" class="btn btn-action" style="background: #6366F1; color: #fff;">
-                    🟣 Cari via Exa (Cadangan)
-                </button>
-            </div>
-
-            <!-- Progress Box -->
-            <div id="search-progress" class="subloading-box hidden">
-                <span class="spinner-dot"></span>
-                <span id="search-progress-text">Mempersiapkan pencarian...</span>
-            </div>
-
-            <!-- Blocked / Security Warning Box -->
-            <div id="search-blocked" class="risk-alert-box hidden" style="margin-bottom: 12px;">
-                <div class="risk-header">
-                    <span class="risk-icon">🛡️</span>
-                    <span class="risk-label font-heading">Verifikasi Keamanan Terdeteksi di Shopee</span>
-                </div>
-                <div style="font-size: 0.8rem; margin: 6px 0; color: #475569;">
-                    Shopee meminta verifikasi puzzle/captcha. Buka halaman secara manual atau gunakan Exa.
-                </div>
-                <a id="manual-open-link" target="_blank" rel="noopener noreferrer" class="btn btn-action" style="display: inline-block; padding: 4px 10px; font-size: 0.75rem; text-decoration: none; margin-top: 4px;">
-                    Buka Manual ↗
-                </a>
-            </div>
-
-            <!-- Results List -->
-            <div id="search-results" class="similar-grid"></div>
-        </section>
-
-        <!-- Section 7: Settings Accordion -->
-        <section id="settingsSection" class="card settings">
-            <details class="settings-accordion">
-                <summary class="settings-summary font-heading">
-                    <span>⚙️ Pengaturan API Key</span>
-                    <span class="accordion-arrow">▼</span>
-                </summary>
-                <div class="settings-content">
-                    <label for="inputGroqKey">Groq API Key (openai/gpt-oss-120b)</label>
-                    <input id="inputGroqKey" type="password" placeholder="gsk_..." autocomplete="off">
-                    <label for="inputExaKey">Exa API Key (Neural Search)</label>
-                    <input id="inputExaKey" type="password" placeholder="eza_..." autocomplete="off">
-                    <button id="saveKeysBtn" type="button" class="btn btn-save">Simpan Kunci</button>
-                    <small id="keyStatus"></small>
-                </div>
-            </details>
-        </section>
+        </footer>
     </div>
 
-    <!-- Scripts -->
+    <!-- Slide-Over Settings Drawer (4 API Keys + Sinkronisasi Opsional) -->
+    <div id="settingsDrawerOverlay" class="drawer-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsDrawerTitle">
+        <div id="settingsDrawer" class="settings-drawer">
+            <div class="drawer-header">
+                <h2 id="settingsDrawerTitle" class="font-heading drawer-title">Pengaturan Kunci API</h2>
+                <button id="settingsDrawerCloseBtn" type="button" class="btn-close-mini" aria-label="Tutup Pengaturan">×</button>
+            </div>
+            <div class="settings-content drawer-body">
+                <label for="inputExaKey">Exa API Key (Pencarian &amp; Audit Garansi)</label>
+                <input id="inputExaKey" type="password" placeholder="Masukkan Exa API Key..." autocomplete="off">
+                <label for="inputMagpieKey">Magpie API Key (Lazada, Tokopedia &amp; Hydrator Shopee)</label>
+                <input id="inputMagpieKey" type="password" placeholder="mgk_live_..." autocomplete="off">
+                <label for="inputGroqKey">Groq API Key (Ekstraksi &amp; Ulasan: openai/gpt-oss-120b)</label>
+                <input id="inputGroqKey" type="password" placeholder="gsk_..." autocomplete="off">
+                <label for="inputGeminiKey">Gemini API Key (Penalaran Deal: gemini-3.5-flash-lite)</label>
+                <input id="inputGeminiKey" type="password" placeholder="Masukkan Gemini API Key..." autocomplete="off">
+                <div class="btn-row">
+                    <button id="saveKeysBtn" type="button" class="btn btn-primary btn-save">Simpan 4 Kunci API</button>
+                    <button id="testApisBtn" type="button" class="btn btn-secondary">Tes Koneksi Exa &amp; Gemini</button>
+                </div>
+                <small id="keyStatus" aria-live="polite"></small>
+                <div id="apiDiagResults" class="diag-box hidden" aria-live="polite"></div>
+
+                <section id="webCommandCenterBar" class="drawer-sync-box hidden" aria-label="Sinkronisasi Web Command Center">
+                    <div class="drawer-sync-title">Web Command Center (Opsional)</div>
+                    <div class="btn-row">
+                        <a id="openWebCommandCenterLink" href="http://localhost:3001/assistant" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs btn-link">Buka Web Command Center</a>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- Scripts: Urutan dependensi IIFE UMD-Lite (Base -> Pillars -> Manifests -> Providers -> Registry -> SidePanel) -->
     <script src="../shared/constant.js"></script>
+    <script src="../shared/supabase-cloud-client.js"></script>
     <script src="../shared/ai-client.js"></script>
+    <script src="../shared/variant-review-analyzer.js"></script>
+    <script src="../shared/keyword-research-store.js"></script>
+    <script src="../shared/project-basket.js"></script>
     <script src="../shared/gatekeeper.js"></script>
-    <script src="../shared/base-search-provider.js"></script>
     <script src="../shared/candidate-normalizer.js"></script>
     <script src="../shared/pdp-url-classifier.js"></script>
     <script src="../shared/query-builder.js"></script>
-    <script src="../shared/provider-registry.js"></script>
+    <script src="../shared/base-search-provider.js"></script>
     <script src="../shared/native-search-protocol.js"></script>
     <script src="../manifest/marketplace-manifest/shopee.js"></script>
     <script src="../manifest/marketplace-manifest/tokopedia.js"></script>
@@ -306,6 +525,8 @@
     <script src="../shared/providers/lazada-native-provider.js"></script>
     <script src="../shared/providers/blibli-native-provider.js"></script>
     <script src="../shared/providers/exa-provider.js"></script>
+    <script src="../shared/providers/magpie-provider.js"></script>
+    <script src="../shared/provider-registry.js"></script>
     <script src="../shared/search-client.js"></script>
     <script src="sidepanel.js"></script>
 </body>

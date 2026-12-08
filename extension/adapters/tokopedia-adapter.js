@@ -1,29 +1,33 @@
 /**
  * extension/adapters/tokopedia-adapter.js
- * 
- * Tokopedia Adapter menggunakan arsitektur bertingkat:
+ *
+ * Tokopedia Adapter (IIFE UMD-Lite, bebas tabrakan global BaseClass):
  * - Layer 1: Schema.org JSON-LD (<script type="application/ld+json">)
  * - Layer 2: OpenGraph Meta Tags (og:title, og:image, product:price:amount)
- * - Layer 3: Direct DOM Selectors ([data-testid="pdpProductName"], [data-testid="pdpMainPrice"], dll.)
- * - Layer 4: Unhydrated SPA Fallback (window.__PAGE_TYPE__, URL path slug)
- * 
- * Sesuai Ground Truth: contohproduk-tokped.html
+ * - Layer 3: Direct DOM Selectors ([data-testid="pdpProductName"], [data-testid="lblPDPDetailProductName"], [data-testid="pdpMainPrice"], dll.)
+ * - Layer 4: Isolated-World Script Scan (__PAGE_TYPE__) & URL Path Slug Fallback
+ *
+ * Ground Truth: contohproduk-tokped.html
  */
+
+(function (root) {
+    'use strict';
 
 const BaseClass = (typeof window !== 'undefined' && window.BaseAdapter)
     ? window.BaseAdapter
-    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : class {});
+    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : (root.BaseAdapter || class {}));
+
+const TOKOPEDIA_IGNORED_FIRST_SEGMENTS = new Set([
+    'discovery', 'cart', 'user', 'search', 'promo', 'help', 'order-list', 'p',
+    'find', 'hot', 'pulsa', 'keuangan', 'mitra', 'events', 'play', 'login',
+    'register', 'bantuan', 'reksadana', 'tokopedia-seru'
+]);
 
 class TokopediaAdapter extends BaseClass {
     get marketplaceName() {
         return 'tokopedia';
     }
 
-    /**
-     * Cek apakah URL merupakan halaman produk Tokopedia
-     * @param {string} url 
-     * @returns {boolean}
-     */
     matchesUrl(url) {
         if (!url) return false;
         try {
@@ -33,58 +37,69 @@ class TokopediaAdapter extends BaseClass {
         }
     }
 
-    /**
-     * Cek penanda halaman produk di DOM Tokopedia
-     * @returns {boolean}
-     */
     hasProductMarkers() {
+        let hasValidPdpPath = false;
         try {
             const href = (typeof window !== 'undefined' && window.location) ? window.location.href : '';
             if (href) {
                 const parsedUrl = new URL(href);
-                const pathname = parsedUrl.pathname;
-                const ignoredPaths = ['/discovery', '/cart', '/user', '/search', '/promo', '/help', '/order-list', '/p/'];
-                if (ignoredPaths.some(path => pathname.startsWith(path))) {
-                    return false;
-                }
+                const pathname = parsedUrl.pathname.toLowerCase();
                 const segments = pathname.split('/').filter(Boolean);
                 if (segments.length < 2) {
                     return false;
+                }
+                if (TOKOPEDIA_IGNORED_FIRST_SEGMENTS.has(segments[0]) || segments[1] === 'etalase') {
+                    return false;
+                }
+                if (segments[1].length >= 4) {
+                    hasValidPdpPath = true;
                 }
             }
         } catch (e) {
             return false;
         }
 
-        // 1. Cek Variabel Global Tokopedia (sangat presisi berdasarkan View Page Source)
-        if (typeof window !== 'undefined' && window.__PAGE_TYPE__ && window.__PAGE_TYPE__.includes('productdetailpage')) {
+        // 1. Cek variabel global langsung (bila tersedia) atau via <script> tag di isolated world
+        if (typeof window !== 'undefined' && window.__PAGE_TYPE__ && String(window.__PAGE_TYPE__).includes('productdetailpage')) {
             return true;
         }
 
-        if (typeof document === 'undefined') return false;
+        if (typeof document !== 'undefined') {
+            const scripts = document.querySelectorAll('script');
+            for (const s of scripts) {
+                const txt = s.textContent || '';
+                if (txt.includes('__PAGE_TYPE__') && txt.includes('productdetailpage')) {
+                    return true;
+                }
+            }
 
-        // 2. Cek OpenGraph Meta Tag
-        const ogType = document.querySelector('meta[property="og:type"]')?.getAttribute('content');
-        if (ogType && (ogType.includes('product') || ogType === 'og:product')) {
-            return true;
+            // 2. Cek OpenGraph Meta Tag
+            const ogType = document.querySelector('meta[property="og:type"]')?.getAttribute('content');
+            if (ogType && (ogType.includes('product') || ogType === 'og:product')) {
+                return true;
+            }
+
+            // 3. Fallback Selector DOM Khas Tokopedia
+            const markers = (typeof window !== 'undefined' && window.PRODUCT_PAGE_MARKERS?.tokopedia) || [
+                '[data-testid="pdpProductName"]',
+                '[data-testid="lblPDPDetailProductName"]',
+                '[data-testid="pdpMainPrice"]',
+                '[data-testid="lblPDPDetailProductPrice"]',
+                '[data-testid="pdpMainImage"]',
+                '[data-testid="PDPImageMain"]',
+                '.product-summary',
+                'meta[property="og:type"][content="product"]',
+                'h1'
+            ];
+
+            if (markers.some(selector => document.querySelector(selector) !== null)) {
+                return true;
+            }
         }
 
-        // 3. Fallback Selector DOM Khas Tokopedia
-        const markers = (typeof window !== 'undefined' && window.PRODUCT_PAGE_MARKERS?.tokopedia) || [
-            '[data-testid="pdpProductName"]',
-            '[data-testid="lblPDPDetailProductName"]',
-            '[data-testid="pdpMainImage"]',
-            '.product-summary',
-            'meta[property="og:type"][content="product"]'
-        ];
-
-        return markers.some(selector => document.querySelector(selector) !== null);
+        return hasValidPdpPath;
     }
 
-    /**
-     * Ekstraksi detail produk dari halaman Tokopedia
-     * @returns {object|null}
-     */
     extractProduct() {
         if (!this.hasProductMarkers()) return null;
 
@@ -95,13 +110,15 @@ class TokopediaAdapter extends BaseClass {
             price: null,
             currency: 'IDR',
             rating: null,
+            reviewCount: 0,
             seller: null,
             imageUrl: null,
-            url: (typeof window !== 'undefined' && window.location) ? window.location.href : ''
+            description: '',
+            url: (typeof window !== 'undefined' && window.location) ? window.location.href : '',
+            observedAt: new Date().toISOString()
         };
 
         if (typeof document !== 'undefined') {
-            // Helper untuk mencari objek tipe Product pada JSON-LD
             const findProduct = (node) => {
                 if (!node) return null;
                 if (Array.isArray(node)) {
@@ -128,7 +145,13 @@ class TokopediaAdapter extends BaseClass {
                     const parsed = JSON.parse(script.textContent);
                     const data = findProduct(parsed);
                     if (data) {
+                        if (this.isStaleSsrState(data.name ? String(data.name).trim() : null, data.url || data.sku || null)) {
+                            continue;
+                        }
                         productData.title = data.name || productData.title;
+                        if (data.description && !productData.description) {
+                            productData.description = String(data.description).trim();
+                        }
 
                         if (data.image) {
                             const rawImg = Array.isArray(data.image)
@@ -146,22 +169,20 @@ class TokopediaAdapter extends BaseClass {
                             const pRaw = offer.price || offer.lowPrice;
                             if (pRaw !== undefined && pRaw !== null) {
                                 const parsedP = parseFloat(pRaw);
-                                if (!isNaN(parsedP) && parsedP > 0) productData.price = parsedP;
+                                if (!isNaN(parsedP) && parsedP > 0) productData.price = Math.round(parsedP);
                             }
                             productData.currency = offer.priceCurrency || 'IDR';
+                            if (offer.seller?.name) productData.seller = offer.seller.name;
                         }
 
                         if (data.aggregateRating) {
-                            productData.rating = parseFloat(data.aggregateRating.ratingValue);
-                        }
-
-                        if (data.offers && data.offers.seller) {
-                            productData.seller = data.offers.seller.name;
+                            const rVal = parseFloat(data.aggregateRating.ratingValue);
+                            if (!isNaN(rVal)) productData.rating = rVal;
+                            const rCount = parseInt(data.aggregateRating.reviewCount, 10);
+                            if (!isNaN(rCount)) productData.reviewCount = rCount;
                         }
                     }
-                } catch (e) {
-                    // Abaikan jika parse JSON-LD gagal
-                }
+                } catch (e) { }
             }
 
             // --- B. Fallback ke Meta Tags (OpenGraph) ---
@@ -186,30 +207,64 @@ class TokopediaAdapter extends BaseClass {
                     || document.querySelector('meta[property="og:price:amount"]')?.getAttribute('content');
                 if (priceMeta) {
                     const parsedP = parseFloat(priceMeta);
-                    if (!isNaN(parsedP) && parsedP > 0) productData.price = parsedP;
+                    if (!isNaN(parsedP) && parsedP > 0) productData.price = Math.round(parsedP);
                 }
             }
 
             // --- C. Fallback ke Direct DOM Selectors ---
             if (!productData.title) {
-                const titleEl = document.querySelector('[data-testid="pdpProductName"]') ||
-                    document.querySelector('[data-testid="lblPDPDetailProductName"]') ||
-                    document.querySelector('h1');
+                const titleEl = document.querySelector('[data-testid="pdpProductName"]')
+                    || document.querySelector('[data-testid="lblPDPDetailProductName"]')
+                    || document.querySelector('h1');
                 if (titleEl) productData.title = titleEl.textContent.trim();
             }
 
             if (!productData.price) {
-                const priceEl = document.querySelector('[data-testid="pdpMainPrice"]') ||
-                    document.querySelector('[data-testid="lblPDPSubTotalMain"]');
+                const priceEl = document.querySelector('[data-testid="pdpMainPrice"]')
+                    || document.querySelector('[data-testid="lblPDPDetailProductPrice"]')
+                    || document.querySelector('[data-testid="lblPDPSubTotalMain"]')
+                    || document.querySelector('.price');
                 if (priceEl) {
                     const cleanPrice = priceEl.textContent.replace(/[^0-9]/g, '');
-                    if (cleanPrice) productData.price = parseFloat(cleanPrice);
+                    if (cleanPrice) productData.price = parseInt(cleanPrice, 10);
                 }
             }
 
+            if (!productData.imageUrl) {
+                const imgEl = document.querySelector('[data-testid="PDPImageMain"] img')
+                    || document.querySelector('[data-testid="pdpMainImage"] img')
+                    || document.querySelector('img[data-testid="PDPImageMain"]');
+                const src = imgEl?.getAttribute('src') || imgEl?.getAttribute('data-src');
+                if (src && /^https?:\/\//i.test(src.trim())) {
+                    productData.imageUrl = src.trim();
+                }
+            }
+
+            if (!productData.rating) {
+                const ratingEl = document.querySelector('[data-testid="lblPDPDetailProductRatingNumber"]');
+                if (ratingEl) {
+                    const r = parseFloat(ratingEl.textContent.replace(',', '.'));
+                    if (!isNaN(r) && r > 0 && r <= 5) productData.rating = r;
+                }
+            }
+
+            if (!productData.reviewCount) {
+                const revEl = document.querySelector('[data-testid="lblPDPDetailProductRatingCount"]');
+                if (revEl) {
+                    const digits = revEl.textContent.replace(/[^0-9]/g, '');
+                    if (digits) productData.reviewCount = parseInt(digits, 10);
+                }
+            }
+
+            if (!productData.description) {
+                const descEl = document.querySelector('[data-testid="lblPDPDescriptionProduk"]');
+                if (descEl) productData.description = descEl.textContent.trim();
+            }
+
             if (!productData.seller) {
-                const sellerEl = document.querySelector('[data-testid="llbPDPFooterShopName"]') ||
-                    document.querySelector('a[href*="/shop/"]');
+                const sellerEl = document.querySelector('[data-testid="llbPDPFooterShopName"]')
+                    || document.querySelector('[data-testid="lblPDPShopName"]')
+                    || document.querySelector('a[href*="/shop/"]');
                 if (sellerEl) productData.seller = sellerEl.textContent.trim();
             }
         }
@@ -232,11 +287,53 @@ class TokopediaAdapter extends BaseClass {
 
         return productData.title ? productData : null;
     }
+
+    /**
+     * Ekstraksi ulasan pembeli DOM pasif untuk Tokopedia (NFR-09, non-blocking).
+     */
+    async extractReviews() {
+        if (typeof document === 'undefined') return [];
+        const reviews = [];
+        const seen = new Set();
+        const nodes = document.querySelectorAll(
+            'article[data-testid="reviewCard"], [data-testid="lblItemUlasan"], section[data-testid="pdpReviewSection"] article, [class*="review-card"]'
+        );
+
+        Array.from(nodes || []).slice(0, 25).forEach((node, idx) => {
+            const textNode = node.querySelector?.('[data-testid="lblItemUlasan"], p, span') || node;
+            const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
+            if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
+            seen.add(rawText);
+
+            const varText = node.querySelector?.('[data-testid="lblVarian"], [class*="variant"]')?.textContent?.trim() || '';
+            const variant = varText ? varText.replace(/^varian\s*:\s*/i, '').trim().slice(0, 64) : 'Varian Umum';
+            const starEl = node.querySelector?.('[data-testid="icnStarRating"], [aria-label*="bintang"]');
+            const aria = starEl?.getAttribute?.('aria-label') || '';
+            const sm = aria.match(/([1-5])/);
+            const starRating = sm ? parseInt(sm[1], 10) : 5;
+
+            reviews.push({
+                id: `tokopedia-idx-${idx}`,
+                cmtId: node.getAttribute?.('data-review-id') || null,
+                index: idx,
+                author: node.querySelector?.('[data-testid="lblReviewerName"], .name')?.textContent?.trim() || null,
+                rating: starRating,
+                starRating,
+                starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                variant,
+                text: rawText.slice(0, 250)
+            });
+        });
+
+        return reviews;
+    }
 }
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { TokopediaAdapter };
 }
-if (typeof window !== 'undefined') {
-    window.TokopediaAdapter = TokopediaAdapter;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.TokopediaAdapter = TokopediaAdapter;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -1,150 +1,204 @@
 /**
- * backend/src/server.js
- * 
- * In-House Resilient Scraping Engine API Server
- * Menyediakan endpoint REST API bagi Chrome Extension untuk melakukan pencarian produk
- * lintas marketplace tanpa ketergantungan pada tab browser visual atau API scraping berbayar.
+ * backend/src/server.js (Phase 6 T6.2)
+ *
+ * Phase 6 API server and cloud discovery entry point for the Web Command Center.
  */
 
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
-const config = require('./config.js');
-const { fetchHtml } = require('./http-client.js');
-const { runWithLimit } = require('./queue.js');
-const { getParser } = require('./parsers/index.js');
-const { fetchHtmlWithBrowser } = require('./fallback-browser.js');
 
-const app = express();
+const { defaultDiscoveryRouter } = require('./services/discovery-router.js');
+const { createDataRepository } = require('./lib/supabase.js');
+const { createAuthMiddleware } = require('./middleware/auth-middleware.js');
+const { createSyncRouter } = require('./routes/sync-routes.js');
+const { createAssistantRouter } = require('./routes/assistant-routes.js');
+const { createTryOnRouter } = require('./routes/tryon-routes.js');
+const { checkWatchlists } = require('./jobs/watchlist-checker.js');
 
-// Middleware
-app.use(cors());
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
-
-// Health Check Endpoint
-app.get('/api/health', (req, res) => {
-    res.json({
-        status: 'OK',
-        uptime: process.uptime(),
-        service: 'Shopping Intelligence In-House Scraping Engine',
-        timestamp: new Date().toISOString()
-    });
-});
-
-/**
- * Helper untuk mengeksekusi pencarian pada satu marketplace
- * @param {string} marketplaceKey - Nama marketplace ('shopee' | 'tokopedia' | 'lazada' | 'blibli')
- * @param {string} keyword - Kata kunci pencarian
- * @param {boolean} [enableBrowserFallback=true] - Izinkan headless browser jika statis kosong
- * @returns {Promise<Array>} Array of candidate objects
- */
-async function searchSingleMarketplace(marketplaceKey, keyword, enableBrowserFallback = true) {
-    const key = (marketplaceKey || 'shopee').toLowerCase();
-    const template = config.searchUrlTemplates[key] || config.searchUrlTemplates.shopee;
-    const searchUrl = template.replace('{q}', encodeURIComponent(keyword));
-    const parser = getParser(key);
-
-    return runWithLimit(key, async () => {
-        let candidates = [];
-        try {
-            // Tahap 1: Ekstraksi cepat melalui static HTTP GET
-            const fetchResult = await fetchHtml(searchUrl);
-            const html = typeof fetchResult === 'string' ? fetchResult : (fetchResult?.html || '');
-            candidates = parser(html);
-        } catch (fetchErr) {
-            console.warn(`[Server] Static fetch error untuk ${key}: ${fetchErr.message}`);
-        }
-
-        // Tahap 2: Fallback ke Headless Browser jika parser statis tidak menghasilkan produk
-        if ((!candidates || candidates.length === 0) && enableBrowserFallback) {
-            try {
-                const renderedHtml = await fetchHtmlWithBrowser(searchUrl);
-                if (renderedHtml) {
-                    candidates = parser(renderedHtml);
+// Muat backend/.env ke process.env jika tersedia (tanpa dependensi eksternal)
+(function loadEnvFile() {
+    try {
+        const envPath = path.join(__dirname, '../.env');
+        if (fs.existsSync(envPath)) {
+            const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+            for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed || trimmed.startsWith('#')) continue;
+                const eqIdx = trimmed.indexOf('=');
+                if (eqIdx > 0) {
+                    const key = trimmed.slice(0, eqIdx).trim();
+                    const val = trimmed.slice(eqIdx + 1).trim();
+                    if (key && !(key in process.env)) {
+                        process.env[key] = val;
+                    }
                 }
-            } catch (browserErr) {
-                console.warn(`[Server] Browser fallback error untuk ${key}: ${browserErr.message}`);
             }
         }
+    } catch (e) { }
+})();
 
-        // Tandai marketplace dan sumber
-        return (candidates || []).map(item => ({
-            ...item,
-            marketplace: key,
-            source: 'in-house-engine'
-        }));
-    });
-}
+const PORT = parseInt(process.env.PORT || '3000', 10);
 
-// Search Endpoint (POST /api/search)
-app.post('/api/search', async (req, res) => {
-    const startTime = Date.now();
-    const keyword = (req.body.keyword || req.body.query || '').trim();
-    const targetMarketplace = (req.body.marketplace || '').toLowerCase().trim();
-    const enableBrowserFallback = req.body.useBrowserFallback !== false;
+const CLIENT_MAP = {
+    tokopedia: true,
+    lazada: true,
+    blibli: true
+};
 
-    if (!keyword) {
-        return res.status(400).json({
-            success: false,
-            error: 'Parameter keyword atau query wajib disertakan.'
-        });
+const SUPPORTED_MARKETPLACES = Object.keys(CLIENT_MAP);
+
+/**
+ * Searches one marketplace using DiscoveryRouter (Magpie -> Exa Cloud) or custom clients map.
+ * @param {string} marketplace
+ * @param {string} query
+ * @param {Record<string, Function>} [clients=CLIENT_MAP]
+ * @param {object} [router=defaultDiscoveryRouter]
+ * @returns {Promise<Array<object>>}
+ */
+async function searchMarketplace(marketplace, query, clients = CLIENT_MAP, router = defaultDiscoveryRouter) {
+    const isDefaultClientMap = clients === CLIENT_MAP || Object.keys(clients || {}).every(key => clients[key] === true);
+    if (isDefaultClientMap && router && typeof router.search === 'function') {
+        const result = await router.search(marketplace, query);
+        return Array.isArray(result?.candidates) ? result.candidates : [];
+    }
+
+    const fn = clients[marketplace];
+    if (typeof fn !== 'function') {
+        throw new Error(`Marketplace tidak didukung: ${marketplace}`);
     }
 
     try {
-        let allCandidates = [];
-        const supported = ['shopee', 'tokopedia', 'lazada', 'blibli'];
-
-        if (targetMarketplace && targetMarketplace !== 'all') {
-            // Pencarian tunggal
-            allCandidates = await searchSingleMarketplace(targetMarketplace, keyword, enableBrowserFallback);
-        } else {
-            // Pencarian simultan ke seluruh marketplace yang didukung
-            const tasks = supported.map(m =>
-                searchSingleMarketplace(m, keyword, enableBrowserFallback)
-                    .catch(err => {
-                        console.warn(`[Server] Gagal mengambil data dari ${m}:`, err.message);
-                        return [];
-                    })
-            );
-            const results = await Promise.all(tasks);
-            allCandidates = results.flat();
-        }
-
-        const tookMs = Date.now() - startTime;
-        return res.json({
-            success: true,
-            count: allCandidates.length,
-            keyword,
-            marketplace: targetMarketplace || 'all',
-            candidates: allCandidates,
-            tookMs
-        });
+        const nodeResults = await fn(query);
+        return Array.isArray(nodeResults) ? nodeResults : [];
     } catch (err) {
-        console.error('[Server] Search error:', err);
-        return res.status(500).json({
-            success: false,
-            error: err.message || 'Internal server error saat melakukan pencarian produk.'
-        });
+        console.warn(`[Backend:CustomSearch] ${marketplace} gagal (${err.message}), mengembalikan [].`);
+        return [];
     }
-});
-
-// GET /api/search alias untuk kemudahan inspeksi via browser
-app.get('/api/search', async (req, res) => {
-    const keyword = (req.query.keyword || req.query.q || req.query.query || '').trim();
-    const targetMarketplace = (req.query.marketplace || req.query.m || '').toLowerCase().trim();
-    req.body = { keyword, marketplace: targetMarketplace };
-    return app._router.handle(req, res, () => {});
-});
+}
 
 /**
- * Memulai server listener
- * @param {number} [port] 
- * @returns {Promise<import('http').Server>}
+ * Membangun instance Express App dengan dependency injection opsional.
+ * @param {object} [deps={}]
  */
-function startServer(port = config.port) {
+function createApp(deps = {}) {
+    const repo = deps.repo || createDataRepository();
+    const requireAuth = deps.requireAuth || createAuthMiddleware({ verifyToken: deps.verifyToken, repo });
+    const discoveryRouter = deps.discoveryRouter || defaultDiscoveryRouter;
+    const watchlistChecker = deps.watchlistChecker || ((opts) => checkWatchlists({
+        ...opts,
+        notificationDispatcher: deps.notificationDispatcher
+    }));
+
+    const app = express();
+    app.use(cors());
+    app.use(express.json({ limit: '5mb' }));
+    app.use(express.urlencoded({ extended: true }));
+
+    // Health check endpoint
+    app.get('/api/health', (req, res) => {
+        res.json({
+            status: 'OK',
+            uptime: process.uptime(),
+            service: 'Shopping Intelligence API',
+            supportedMarketplaces: SUPPORTED_MARKETPLACES,
+            storageMode: repo.mode,
+            timestamp: new Date().toISOString()
+        });
+    });
+
+    /**
+     * Handles POST /api/search requests.
+     * Body: { marketplace: 'tokopedia' | 'lazada' | 'blibli' | 'all', query: string }
+     */
+    app.post('/api/search', async (req, res) => {
+        const startTime = Date.now();
+        const rawQuery = req.body?.query ?? req.body?.keyword ?? '';
+        const query = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+        const rawMarketplace = req.body?.marketplace ?? 'all';
+        const marketplace = typeof rawMarketplace === 'string' ? rawMarketplace.trim().toLowerCase() : '';
+
+        if (!query) {
+            return res.status(400).json({
+                success: false,
+                error: 'Parameter query wajib disertakan dan tidak boleh kosong.'
+            });
+        }
+
+        if (marketplace !== 'all' && !CLIENT_MAP[marketplace]) {
+            return res.status(400).json({
+                success: false,
+                error: `Marketplace "${marketplace}" tidak dikenal. Gunakan salah satu dari: ${SUPPORTED_MARKETPLACES.join(', ')}, atau all.`
+            });
+        }
+
+        try {
+            let candidates = [];
+            const errors = {};
+
+            if (marketplace === 'all') {
+                const settled = await Promise.allSettled(
+                    SUPPORTED_MARKETPLACES.map(m => searchMarketplace(m, query, CLIENT_MAP, discoveryRouter))
+                );
+                settled.forEach((outcome, idx) => {
+                    const m = SUPPORTED_MARKETPLACES[idx];
+                    if (outcome.status === 'fulfilled' && Array.isArray(outcome.value)) {
+                        candidates.push(...outcome.value);
+                    } else if (outcome.status === 'rejected') {
+                        errors[m] = outcome.reason?.message || 'Unknown upstream error';
+                    }
+                });
+            } else {
+                candidates = await searchMarketplace(marketplace, query, CLIENT_MAP, discoveryRouter);
+            }
+
+            return res.json({
+                success: true,
+                count: candidates.length,
+                query,
+                marketplace,
+                candidates,
+                ...(Object.keys(errors).length > 0 ? { warnings: errors } : {}),
+                tookMs: Date.now() - startTime
+            });
+        } catch (err) {
+            console.error('[Backend:Server] Search error:', err.message);
+            return res.status(500).json({
+                success: false,
+                error: err.message || 'Internal server error saat melakukan pencarian produk.'
+            });
+        }
+    });
+
+    // Rute Sync, Watchlist, Gear, & Pending Bundles (Phase 6 T6.2)
+    app.use('/api', createSyncRouter({ repo, requireAuth, discoveryRouter, watchlistChecker }));
+
+    // Rute AI Conversational Bundler (Phase 6 T6.4)
+    app.use('/api', createAssistantRouter({ repo, requireAuth, discoveryRouter, groqCaller: deps.groqCaller }));
+
+    // Rute Adaptive Try-On & My Gear Compatibility Guard (Phase 6 T6.5)
+    app.use('/api', createTryOnRouter({
+        repo,
+        requireAuth,
+        groqCaller: deps.groqCaller,
+        youcamCaller: deps.youcamCaller
+    }));
+
+    // Hook rute tambahan (T6.4, T6.5, T6.6)
+    if (typeof deps.registerExtraRoutes === 'function') {
+        deps.registerExtraRoutes(app, { repo, requireAuth, discoveryRouter });
+    }
+
+    return app;
+}
+
+const app = createApp();
+
+function startServer(port = PORT) {
     return new Promise((resolve) => {
         const server = app.listen(port, () => {
-            console.log(`[ScrapingEngine] Server berjalan di http://localhost:${port}`);
+            console.log(`[InHouseAPI] Server berjalan di http://localhost:${port}`);
             resolve(server);
         });
     });
@@ -156,6 +210,9 @@ if (require.main === module) {
 
 module.exports = {
     app,
+    createApp,
     startServer,
-    searchSingleMarketplace
+    searchMarketplace,
+    CLIENT_MAP,
+    SUPPORTED_MARKETPLACES
 };

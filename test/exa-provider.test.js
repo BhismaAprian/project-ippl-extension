@@ -44,11 +44,11 @@ async function runTests() {
     console.log('=== TEST SUITE: EXA PROVIDER UNIT TESTS ===');
 
     // 1. Contract & Availability Check
-    it('ExaProvider harus mengembalikan metadata kontrak yang tepat (name: exa, provenance: exa-fallback, priority: 5)', () => {
+    it('ExaProvider harus mengembalikan metadata kontrak yang tepat (name: exa, provenance: exa-fallback, priority: 2)', () => {
         const provider = new ExaProvider();
         assert.strictEqual(provider.getName(), 'exa');
         assert.strictEqual(provider.getProvenance(), 'exa-fallback');
-        assert.strictEqual(provider.getPriority(), 5);
+        assert.strictEqual(provider.getPriority(), 2);
     });
 
     await itAsync('isAvailable() harus return false jika API key belum diisi, dan true jika ada', async () => {

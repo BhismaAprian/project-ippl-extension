@@ -5,6 +5,9 @@
  * Menggunakan string pattern (ADR-03), card selector divSRPProductCard, dan generic extraction.
  */
 
+(function (root) {
+  'use strict';
+
 function createStringPattern(patternStr) {
   const s = new String(patternStr);
   s.test = function (target) {
@@ -24,15 +27,17 @@ function createStringPattern(patternStr) {
 const tokopediaManifest = {
   id: 'tokopedia',
   name: 'Tokopedia',
-  version: '1.0.0',
+  version: '1.4.0',
 
   searchUrlTemplate: 'https://www.tokopedia.com/search?st=product&q={q}',
 
   pdpPattern: createStringPattern('tokopedia\\.com\\/[^\\/]+\\/[^\\/]+|\\/[a-z0-9-]+\\/[a-z0-9-]+-[a-z0-9]+'),
-  rejectPattern: createStringPattern('/(?:discovery|promo|hot|p|pulsa|keuangan|etalase|cart|search|find|help)/'),
+  rejectPattern: createStringPattern('ta\\.tokopedia\\.com|\\/(?:discovery|promo|hot|p|pulsa|keuangan|etalase|cart|search|find|help)\\/'),
 
-  cardSelector: '[data-testid="divSRPProductCard"]:has(a[href*="tokopedia.com"])',
-  cardSelectorFallback: '[data-testid="divSRPProductCard"], [data-testid="master-product-card"], div.pcv3__container',
+  anchorSelector: '[data-testid="result-header-wrapper"], [data-ssr="tabSRPSSR"]',
+  paginationNextSelector: '[data-testid="divSRPLazyPagination"] button[aria-label*="Laman berikutnya" i], [data-testid="btnSRPNextPage"]',
+  cardSelector: '[data-testid="divSRPContentProducts"] a[data-theme="default"][href], [data-testid="divSRPProductCard"]:has(a[href*="tokopedia.com"])',
+  cardSelectorFallback: '[data-testid="divSRPContentProducts"] a[href*="tokopedia.com"], [data-testid="divProductWrapper"], [data-testid="master-product-card"], [data-testid="divSRPProductCard"], div.pcv3__container',
 
   fields: {
     link: { selector: 'a[href]', attribute: 'href' },
@@ -42,15 +47,17 @@ const tokopediaManifest = {
     discount: { regex: '(-\\d+)%', selector: '[data-testid="spnSRPProdDisc"]', group: 1 },
     rating: {
       selector: '[data-testid="spnSRPProdRating"], [class*="rating"]',
+      afterSelector: 'img[alt="rating"]',
       fallbackRegex: '(\\d\\.\\d)'
     },
     sold: { regex: '(\\d+)\\s*(?:terjual|rb terjual)', selector: '[data-testid="spnSRPProdSold"]', group: 1 },
     location: { selector: '[data-testid="spnSRPProdShopLoc"], [class*="shop-location"]' },
     shopName: { selector: '[data-testid="spnSRPProdShopName"], [class*="shop-name"]' },
     image: {
-      selector: 'img[data-testid="imgSRPProdMain"], img',
+      selector: '[data-testid="imgProduct"] img, img[data-testid="imgSRPProdMain"], img',
       attributes: ['src', 'data-src', 'data-lazy-src', 'srcset'],
-      rejectPatterns: ['data:image', 'blank', 'placeholder', '1x1']
+      rejectPatterns: ['data:image', 'blank', 'placeholder', '1x1'],
+      rejectAltPatterns: ['rating', 'shop badge', 'three dots', 'video sneakpeek', 'trash-icon', 'visibility']
     }
   },
 
@@ -82,6 +89,8 @@ const tokopediaManifest = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = tokopediaManifest;
 }
-if (typeof window !== 'undefined') {
-  window.tokopediaManifest = tokopediaManifest;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+  _win.tokopediaManifest = tokopediaManifest;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

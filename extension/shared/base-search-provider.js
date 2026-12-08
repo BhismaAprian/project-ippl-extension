@@ -5,6 +5,9 @@
  * Setiap provider turunan wajib mengimplementasikan method-method di bawah.
  */
 
+(function (root) {
+    'use strict';
+
 class BaseSearchProvider {
     /**
      * Mengembalikan identitas unik provider
@@ -52,6 +55,8 @@ class BaseSearchProvider {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { BaseSearchProvider };
 }
-if (typeof window !== 'undefined') {
-    window.BaseSearchProvider = BaseSearchProvider;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.BaseSearchProvider = BaseSearchProvider;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

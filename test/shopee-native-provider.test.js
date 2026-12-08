@@ -40,11 +40,11 @@ async function itAsync(name, fn) {
 async function runTests() {
     console.log('=== TEST SUITE: SHOPEE NATIVE PROVIDER ===');
 
-    it('Kontrak ShopeeNativeProvider harus terpenuhi (name: shopee-native, provenance: native-assisted, priority: 3)', () => {
+    it('Kontrak ShopeeNativeProvider harus terpenuhi (name: shopee-native, provenance: native-assisted, priority: 4)', () => {
         const provider = new ShopeeNativeProvider(shopeeManifest);
         assert.strictEqual(provider.getName(), 'shopee-native');
         assert.strictEqual(provider.getProvenance(), 'native-assisted');
-        assert.strictEqual(provider.getPriority(), 3);
+        assert.strictEqual(provider.getPriority(), 4);
     });
 
     await itAsync('isAvailable() harus mengembalikan true', async () => {

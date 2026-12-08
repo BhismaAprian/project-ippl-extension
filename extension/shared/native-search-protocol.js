@@ -12,9 +12,16 @@
  * - Mengembalikan kandidat ternormalisasi (Unified Candidate Schema).
  */
 
+(function (root) {
+    'use strict';
+
 const _normalizer = typeof require !== 'undefined'
     ? require('./candidate-normalizer.js')
     : (typeof window !== 'undefined' ? window.CandidateNormalizer : null);
+
+const _queryBuilder = typeof require !== 'undefined'
+    ? require('./query-builder.js')
+    : (typeof window !== 'undefined' ? window.QueryBuilder : null);
 
 class NativeSearchProtocol {
     /**
@@ -36,16 +43,39 @@ class NativeSearchProtocol {
     /**
      * Menjalankan pencarian native terbimbing
      * @param {string|object} queryOrFingerprint - String pencarian atau objek fingerprint
-     * @param {object} [options={}] - Opsi pencarian (fingerprint, timeout, onProgress)
+     * @param {object} [options={}] - Opsi pencarian (fingerprint, timeout, onProgress, queryTier)
      * @returns {Promise<Array<object>>} - Daftar NormalizedCandidate
      */
     async search(queryOrFingerprint, options = {}) {
-        // 1. Ekstraksi dan Validasi Query (Anti-Query Kosong)
-        let query = '';
+        // 1. Ekstraksi dan Validasi Query (Anti-Query Kosong + General Query Distiller v1.1.3)
+        let rawInput = '';
         if (typeof queryOrFingerprint === 'string') {
-            query = queryOrFingerprint.trim();
+            rawInput = queryOrFingerprint.trim();
         } else if (queryOrFingerprint && typeof queryOrFingerprint === 'object') {
-            query = (queryOrFingerprint.title || queryOrFingerprint.model || queryOrFingerprint.brand || '').trim();
+            rawInput = (queryOrFingerprint.title || queryOrFingerprint.model || queryOrFingerprint.brand || '').trim();
+        }
+
+        const sanitizedCheck = rawInput.replace(/[^\w\s-]/gi, ' ').replace(/\s+/g, ' ').trim();
+        if (!sanitizedCheck || sanitizedCheck.length < 2) {
+            console.warn(`[NativeSearchProtocol:${this.manifest.id}] Query kosong atau terlalu pendek (< 2 karakter).`);
+            return [];
+        }
+
+        let query = sanitizedCheck;
+        if (options.rawQuery !== true && _queryBuilder && typeof _queryBuilder.buildGeneralQueries === 'function') {
+            const shouldDistill = typeof queryOrFingerprint === 'object'
+                || sanitizedCheck.split(/\s+/).length > 5
+                || options.useGeneralQuery === true
+                || options.queryTier === 'tier2';
+            if (shouldDistill) {
+                const general = _queryBuilder.buildGeneralQueries(queryOrFingerprint, {
+                    aiData: options.aiData || options.fingerprint
+                });
+                const distilled = options.queryTier === 'tier2' ? general.tier2 : general.tier1;
+                if (distilled && distilled.toLowerCase() !== 'produk') {
+                    query = distilled;
+                }
+            }
         }
 
         query = query.replace(/[^\w\s-]/gi, ' ').replace(/\s+/g, ' ').trim();
@@ -65,7 +95,7 @@ class NativeSearchProtocol {
             action: 'START_NATIVE_SEARCH',
             query: query,
             manifestId: this.manifest.id,
-            manifest: this.manifest,
+            manifest: JSON.parse(JSON.stringify(this.manifest)),
             fingerprint: options.fingerprint || (typeof queryOrFingerprint === 'object' ? queryOrFingerprint : null),
             options: {
                 timeout: options.timeout || this.manifest.hydrationCheck?.timeout || 15000
@@ -144,6 +174,8 @@ class NativeSearchProtocol {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { NativeSearchProtocol };
 }
-if (typeof window !== 'undefined') {
-    window.NativeSearchProtocol = NativeSearchProtocol;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.NativeSearchProtocol = NativeSearchProtocol;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

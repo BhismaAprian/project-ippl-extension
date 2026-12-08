@@ -13,6 +13,9 @@
  * 4. Batch LLM Adjudication untuk Zona Abu-Abu (skor kemiripan 0.40 - 0.69)
  */
 
+(function (root) {
+    'use strict';
+
 const ACCESSORY_HEAD_NOUNS = new Set([
     'sprei', 'seprei', 'bedcover', 'bed cover', 'bantal', 'guling', 'sarung', 'cover',
     'pelindung', 'tas', 'sleeve', 'case', 'casing', 'charger', 'adaptor', 'kabel',
@@ -26,8 +29,10 @@ const STOP_WORDS_PROMO = new Set([
     'sale', 'seller', 'terpercaya', 'cashback', 'voucher', 'dan', 'di', 'ke', 'dari'
 ]);
 
+const CORE_ENTITY_IN_BODY_REGEX = /\b(kasur|springbed|spring\s+bed|matras|laptop|notebook|macbook|harddisk|hardisk|hdd|ssd|hp|smartphone|iphone|ram|sodimm|headphone|air\s*fryer)\b/i;
+
 /**
- * Membersihkan awalan promosi dan kurung/tag pada judul produk (ADR-13 / Layer 0)
+ * Membersihkan awalan promosi, kurung/tag, dan klausa bonus depan pada judul produk (ADR-13 / Layer 0)
  * @param {string} title 
  * @returns {string}
  */
@@ -43,9 +48,20 @@ function stripPromoPrefix(title) {
             .replace(/^\{[^\}]*\}\s*/i, '')
             .replace(/^(?:promo|diskon|murah|cod|terlaris|gratis\s+ongkir(?:\s+ekstra)?|terbaru|flash\s+sale|ready(?:\s+stock)?|bisa\s+cod|termurah|original|ori|garansi(?:\s+resmi)?|resmi|cuci\s+gudang|sale|best\s+seller|terpercaya|cashback|voucher)\b[\s:!\-_/]*/gi, '')
             .trim();
+
+        // Buang klausa bonus di awal judul ("gratis 2 bantal kasur...", "free pouch seagate...") jika badan judul memuat entitas utama
+        const bonusPrefixMatch = cleaned.match(/^(?:gratis|free|bonus|berhadiah|hadiah)\b(?:\s+\d+)?(?:\s+(?:2x|set|pcs))?\s+(?:bantal(?:\s+guling)?|guling|sprei|seprai|sarung|bedcover|bed\s*cover|pouch|tas|sleeve|case|casing|earbuds|mouse|kabel|kertas)\b(?:\s*(?:dan|&|\+|plus)\s*(?:bantal|guling|sprei|seprai|pouch|tas|sleeve))?[\s:!\-_/]+(.+)$/i);
+        if (bonusPrefixMatch && bonusPrefixMatch[1]) {
+            const remainder = bonusPrefixMatch[1].trim();
+            if (CORE_ENTITY_IN_BODY_REGEX.test(remainder)) {
+                cleaned = remainder;
+            }
+        }
     }
     return cleaned;
 }
+
+const DEFAULT_SIMILARITY_THRESHOLD = 0.30;
 
 /**
  * Menghitung koefisien kemiripan token Jaccard antara dua judul
@@ -68,6 +84,25 @@ function computeTokenSimilarity(titleA, titleB) {
 }
 
 /**
+ * Memeriksa apakah kandidat memenuhi ambang batas kemiripan token (default 30%, diturunkan dari 50%
+ * agar lebih banyak produk alternatif valid dari backend lolos).
+ * @param {string} origTitle
+ * @param {string} candTitle
+ * @param {number} [threshold=0.30]
+ * @returns {boolean}
+ */
+function isSimilarityMatch(origTitle, candTitle, threshold = DEFAULT_SIMILARITY_THRESHOLD) {
+    if (!origTitle || !candTitle) return true;
+    const tokensOrig = origTitle.toLowerCase().replace(/[^\w\s]/g, ' ').split(/\s+/).filter(t => t.length >= 2 && !STOP_WORDS_PROMO.has(t));
+    if (tokensOrig.length === 0) return true;
+
+    const candLower = candTitle.toLowerCase();
+    const matched = tokensOrig.filter(t => candLower.includes(t));
+    const ratio = matched.length / tokensOrig.length;
+    return ratio >= threshold;
+}
+
+/**
  * Memeriksa kesesuaian kategori kandidat produk terhadap produk referensi (Gatekeeper v2)
  * @param {string} candidateTitle - Judul kandidat produk alternatif
  * @param {object} [aiData] - Metadata pemahaman produk dari AI (category, core_keywords, banned_terms)
@@ -82,6 +117,27 @@ function isCategoryMatch(candidateTitle, aiData = null, rawProduct = null, candi
     const candTitle = candidateTitle.toLowerCase();
     const origPrice = rawProduct?.price || 0;
     const isMattress = origTitle.includes('springbed') || origTitle.includes('spring bed') || origTitle.includes('kasur') || origTitle.includes('matras');
+    const category = (aiData?.category || '').trim().toLowerCase();
+    const isKasurCategory = category === 'kasur' || category.includes('kasur') || isMattress;
+
+    // =========================================================================
+    // LAYER 0A: Strict Kasur Category Accessory Guard (CR-005)
+    // Jika aiData.category adalah "Kasur" (atau produk acuan kasur/springbed),
+    // tolak mutlak kandidat yang memuat "Sprei", "Bantal", "Guling", "Bed Cover"
+    // kecuali terdapat kata penanda "Bonus/Gratis".
+    // =========================================================================
+    if (isKasurCategory) {
+        const KASUR_ACCESSORY_REGEX = /\b(sprei|seprei|seprai|bantal|guling|bed\s*cover|bedcover)\b/i;
+        if (KASUR_ACCESSORY_REGEX.test(candTitle)) {
+            const origHasAccessory = KASUR_ACCESSORY_REGEX.test(origTitle);
+            if (!origHasAccessory) {
+                const hasBonus = /\b(bonus|gratis|free|\+|plus|include|termasuk|dapat|hadiah)\b/i.test(candTitle);
+                if (!hasBonus) {
+                    return false;
+                }
+            }
+        }
+    }
 
     // =========================================================================
     // LAYER 0: Promo Stripping & Head-Noun Lock (ADR-13)
@@ -179,6 +235,9 @@ function isCategoryMatch(candidateTitle, aiData = null, rawProduct = null, candi
         bannedSet.add('switch puller');
     }
 
+    const hasBonusKeyword = /\b(bonus|gratis|free|\+|plus|include|termasuk|dapat|hadiah)\b/i.test(candTitle);
+    const startsWithMainProduct = /\b(laptop|notebook|macbook|hp|smartphone|iphone|samsung\s+galaxy|kasur|springbed|spring\s+bed|matras|harddisk|hardisk|hdd|ssd)\b/i.test(headTokens.join(' '));
+
     for (const banned of bannedSet) {
         const isWord = banned.includes(' ')
             ? candTitle.includes(banned)
@@ -186,6 +245,10 @@ function isCategoryMatch(candidateTitle, aiData = null, rawProduct = null, candi
 
         if (isWord) {
             if (!origTitle.includes(banned)) {
+                // Izinkan produk utama (laptop/smartphone/kasur) yang menyertakan bonus aksesoris
+                if (hasBonusKeyword && startsWithMainProduct) {
+                    continue;
+                }
                 return false;
             }
         }
@@ -343,19 +406,25 @@ Kembalikan HANYA format JSON valid berikut:
 
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+        DEFAULT_SIMILARITY_THRESHOLD,
         isCategoryMatch,
+        isSimilarityMatch,
         stripPromoPrefix,
         computeTokenSimilarity,
         adjudicateCandidatesBatch,
         ACCESSORY_HEAD_NOUNS
     };
 }
-if (typeof window !== 'undefined') {
-    window.Gatekeeper = {
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.Gatekeeper = {
+        DEFAULT_SIMILARITY_THRESHOLD,
         isCategoryMatch,
+        isSimilarityMatch,
         stripPromoPrefix,
         computeTokenSimilarity,
         adjudicateCandidatesBatch,
         ACCESSORY_HEAD_NOUNS
     };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

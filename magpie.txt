@@ -1,0 +1,2324 @@
+Data API guide — SEA ecommerce dataset, refreshed monthly
+Magpie
+Magpie
+Overview
+API docs
+Data API
+Docs & guide
+Estimator
+My exports
+Scraping API
+Docs & guide
+Jobs
+Schedules
+Billing
+Pricing
+Buy credits
+Invoices & refunds
+JO
+joiklzsas777@gmail.com
+
+Data API
+Data API · monthly dataset
+Maintained marketplace dataset, refreshed monthly.
+
+Overview & guide
+Python client
+Data dictionary
+API reference
+Switch to Scraping API →
+What it is
+The Data API serves the Magpie universe — SKU-level ecommerce data (Shopee, Lazada, TikTok Shop, Tokopedia and more) across Southeast Asia that we already scraped, cleaned and deduplicated. It refreshes monthly: you query GMV, market share, brands, merchants and SKUs the moment you need them — no scrape to run, no waiting. If you instead need a specific page fetched right now, that's the Scraping API.
+
+What a row looks like — real data
+ID · Shopee · Facial Serum · 2026-05 · top 3 by GMV
+sku_name	brand	merchant	price_usd	discount	sold	gmv_usd	rating	reviews
+SKIN1004 Madagascar Centella Tone Brightening Capsule Ampoule 100ml	Skin1004	SKIN1004 Indonesia Official	$13.22	70%	9,039	$119,540.78	4.9	6,260
+d'Alba White Truffle First Spray Serum 100ml	D'Alba	d'Alba Indonesia Official Shop	$16.82	35%	5,633	$94,740.02	5.0	4,609
+d'Alba White Truffle First Spray Serum 50ml	D'Alba	d'Alba Indonesia Official Shop	$11.96	35%	6,349	$75,934.04	4.9	3,991
+9 of 32 fields shown — every row also carries the full category tree, local-currency pricing, stock, and merchant location. Browse the data dictionary →
+
+Quickstart
+Base URL https://api.magpieiq.com/data. Authenticate with an API key from your dashboard as a Bearer token.
+
+1 · See what's available (1 credit)
+
+curl "https://api.magpieiq.com/data/v1/exports/catalog?country=ID" \
+  -H "Authorization: Bearer mgk_live_..."
+Returns — every buyable category with its own month range
+
+{
+  "refresh_id": "2026-07-10-full",
+  "countries": ["ID"],
+  "platforms": ["Shopee", "Tokopedia | Shop", "Lazada", "Blibli"],
+  "coverage": {"min": "2025-01", "max": "2026-06"},
+  "categories": [
+    {"category_1": "Beauty", "category_2": "Skincare", "category_3": "Facial Serum",
+     "month_min": "2025-01", "month_max": "2026-06"},
+    ...
+  ]
+}
+2 · Estimate an export before you buy (free dry-run — exact rows & price, charges nothing)
+
+curl -X POST "https://api.magpieiq.com/data/v1/exports" \
+  -H "Authorization: Bearer mgk_live_..." -H "Content-Type: application/json" \
+  -d '{"country":"ID","category_3":["Facial Serum"],"date_from":"2026-01","date_to":"2026-05","estimate":true}'
+Returns — exact rows, credits and price; nothing charged
+
+{
+  "estimate": {"atoms": 10, "rows": 184250, "credits": 2763750, "usd": 3454.69,
+               "parts": 10, "bytes": 52428800},
+  "charged": 0
+}
+3 · Buy the export — same body, drop estimate. Pick your format: "parquet" (default) or "csv" (delivered as gzipped .csv.gz; same price)
+
+curl -X POST "https://api.magpieiq.com/data/v1/exports" \
+  -H "Authorization: Bearer mgk_live_..." -H "Content-Type: application/json" \
+  -d '{"country":"ID","category_3":["Facial Serum"],"date_from":"2026-01","date_to":"2026-05","format":"csv"}'
+Returns — charged & queued
+
+{
+  "export_id": "exp_9f3b2c", "status": "queued",
+  "charged_credits": 2763750, "balance_remaining": 1236250,
+  "format": "csv", "poll": "/v1/exports/exp_9f3b2c"
+}
+4 · Poll until ready, then download the signed URLs
+
+curl "https://api.magpieiq.com/data/v1/exports/EXPORT_ID" \
+  -H "Authorization: Bearer mgk_live_..."
+Returns — one file per category × month; each row is a SKU × month (see the sample table above)
+
+{
+  "export_id": "exp_9f3b2c", "status": "ready", "format": "csv",
+  "delivery": {
+    "format": "csv", "which": "full", "part_count": 10,
+    "files": [
+      {"name": "facial-serum_2026-01.csv.gz", "url": "https://storage.googleapis.com/…signed…"},
+      ...
+    ]
+  },
+  "expires_at": "2026-05-15T00:00:00+00:00"
+}
+Delivered files are kept for 14 days after the job becomes ready (expires_at above) — download within that window. Poll again after it passes and the same export answers "status": "expired" instead, with no delivery or signed URLs.
+
+Every endpoint, parameter and response shape is in the API reference. Prefer Python? There is an official client, installed from GitHub — see the Python quickstart and pipeline recipes.
+
+Credits & cost
+Data rows and catalog calls are billed per credit — see the rate card below for exact numbers — and dry-run estimates are always free. Credits come from the same wallet the Scraping API uses — one balance covers both products.
+
+Estimate an export before you pull →
+Plans & packs
+Per-endpoint rate card
+
+
+Magpie Universe Data API
+ 1.0.0
+OAS 3.1
+/data/openapi.json
+Programmatic access to Magpie's Indonesia / SEA e-commerce sales intelligence — brand, merchant and SKU-level GMV, units, market share, pricing, ratings and distribution across Shopee, Tokopedia, Lazada, TikTok and Blibli.
+
+Try it now
+Get an API key: sign in at https://data.magpieiq.com → API keys → Create key.
+Click Authorize (top right), paste your key.
+Open any endpoint below → Try it out → Execute. Calls need credits (top up in the dashboard); estimate=true is a free dry-run, catalog calls are 1 credit.
+Pricing
+Prepaid credits — one wallet shared with the MCP connector. 1 data row = 5 credits; the estimate dry-run is free, so run it first to see the exact cost before you pull. You're billed only for the rows actually returned, on success.
+
+Full rate card, credit packs and team plans → https://data.magpieiq.com/pricing
+
+Demo note: this instance serves a sample dataset — real Magpie Formula-Milk brands (Dancow, SGM, Bebelac…) with a synthesized monthly history — so it runs without credentials. The deployed service serves live data.
+
+Magpie IQ - Website
+Servers
+
+/data
+
+Authorize
+Export
+Raw SKU data by category, delivered as Parquet (default) or CSV ("format": "csv" → gzipped .csv.gz files). estimate=true is a free dry-run; buying charges credits/row and returns signed URLs.
+
+
+
+GET
+/v1/exports/catalog
+Browse what's available to export (countries, platforms, categories, months). 1 credit.
+
+
+
+Everything currently buyable. coverage is the overall month range; each category carries its own buyable range as month_min / month_max (a category can start later or end earlier than the overall range). Use those as the date_from / date_to bounds for POST /v1/exports.
+
+Parameters
+Try it out
+Name	Description
+country
+string | (string | null)
+(query)
+country
+Responses
+Code	Description	Links
+200
+The buyable catalog.
+
+Media type
+
+application/json
+Controls Accept header.
+Example Value
+Schema
+{
+  "refresh_id": "2026-07-01",
+  "countries": [
+    "ID"
+  ],
+  "platforms": [
+    "Shopee",
+    "Tokopedia | Shop"
+  ],
+  "coverage": {
+    "min": "2025-01",
+    "max": "2026-06"
+  },
+  "categories": [
+    {
+      "category_1": "Beauty",
+      "category_2": "Skincare",
+      "category_3": "Facial Serum",
+      "month_min": "2025-01",
+      "month_max": "2026-06"
+    }
+  ],
+  "credits_charged": 1
+}
+No links
+422
+Validation Error
+
+Media type
+
+application/json
+Example Value
+Schema
+{
+  "detail": [
+    {
+      "loc": [
+        "string",
+        0
+      ],
+      "msg": "string",
+      "type": "string",
+      "input": "string",
+      "ctx": {}
+    }
+  ]
+}
+No links
+
+POST
+/v1/exports
+Estimate (free) or submit an async export job (poll GET /v1/exports/{id})
+
+
+
+Delivered files are retained for 14 days after the job becomes ready; GET /v1/exports/{export_id} reports expires_at once ready and status: expired after that window — download promptly.
+
+Parameters
+Try it out
+No parameters
+
+Request body
+
+application/json
+Example Value
+Schema
+{
+  "country": "ID",
+  "category_3": [
+    "string"
+  ],
+  "platforms": [
+    "string"
+  ],
+  "date_from": "string",
+  "date_to": "string",
+  "format": "parquet",
+  "top": 0,
+  "estimate": false,
+  "idempotency_key": "string"
+}
+Responses
+Code	Description	Links
+200
+Successful Response
+
+Media type
+
+application/json
+Controls Accept header.
+Example Value
+Schema
+"string"
+No links
+422
+Validation Error
+
+Media type
+
+application/json
+Example Value
+Schema
+{
+  "detail": [
+    {
+      "loc": [
+        "string",
+        0
+      ],
+      "msg": "string",
+      "type": "string",
+      "input": "string",
+      "ctx": {}
+    }
+  ]
+}
+No links
+
+GET
+/v1/exports/{export_id}
+Poll an export job; returns signed download URLs when ready
+
+
+
+status is one of queued, baking, processing, ready, expired, or failed. format echoes what you ordered: parquet (default) or csv. When status is ready, delivery.files are short-lived signed URLs — Parquet part files, or gzipped CSV (.csv.gz) when the job was ordered with "format": "csv" — and expires_at is when the underlying files are deleted (14 days after delivery). Re-poll for fresh URLs if they expire before then. Once now reaches expires_at, the same job polls as status: expired with no delivery — the files are gone, so download links are never signed for it again.
+
+Parameters
+Try it out
+Name	Description
+export_id *
+string
+(path)
+export_id
+Responses
+Code	Description	Links
+200
+Job status; includes delivery URLs once ready.
+
+Media type
+
+application/json
+Controls Accept header.
+Example Value
+Schema
+{
+  "export_id": "exp_9f3b2c",
+  "status": "ready",
+  "format": "csv",
+  "delivery": {
+    "format": "csv",
+    "which": "full",
+    "part_count": 2,
+    "files": [
+      {
+        "name": "facial-serum_shopee_2026-05.csv.gz",
+        "url": "https://storage.googleapis.com/…signed…"
+      }
+    ]
+  }
+}
+No links
+422
+Validation Error
+
+Media type
+
+application/json
+Example Value
+Schema
+{
+  "detail": [
+    {
+      "loc": [
+        "string",
+        0
+      ],
+      "msg": "string",
+      "type": "string",
+      "input": "string",
+      "ctx": {}
+    }
+  ]
+}
+No links
+Account
+Your plan, credit balance, and public API info.
+
+
+
+GET
+/v1/account
+Your plan + credit balance
+
+
+
+
+Schemas
+ExportRequestExpand allobject
+HTTPValidationErrorExpand allobject
+ValidationErrorExpand allobject
+
+
+Scraping API — on-demand ecommerce data collection
+Magpie
+Magpie
+Overview
+API docs
+Data API
+Docs & guide
+Estimator
+My exports
+Scraping API
+Docs & guide
+Jobs
+Schedules
+Billing
+Pricing
+Buy credits
+Invoices & refunds
+JO
+joiklzsas777@gmail.com
+
+Scraping API
+Scraping API · on-demand jobs
+On-demand scraping jobs — submit, poll, download.
+
+Overview
+Shopify Compatibility Checker
+How jobs work
+Webhooks
+API reference
+Switch to Data API →
+What it is
+The Scraping API runs scrapes on demand: you submit URLs or product IDs, we fetch them now, and you download the raw results. Use it for pages the universe doesn't track or when you need this hour's numbers. If you want cleaned, history-deep market data without running a scrape, that's the Data API.
+
+1 · Submit
+→
+2 · Approval (batch jobs)
+→
+3 · Poll retrieve
+→
+4 · Download results
+Batch jobs (Variant Sold, Listing product, App Search) go through team approval — typically within working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB). Single-page endpoints run immediately, no approval.
+
+Endpoints
+Endpoint	Path	What it does	Approval
+Variant Sold	/v1/shopee/variant_sold_v1/submit · retrieve/{job_id}	Batch variant-sold scrape, up to 50,000 items	Approval required
+Variant Sold (alternate)	/v1/shopee/variant_sold_alt/submit · retrieve/{job_id} · download/{job_id}	Indonesia-only lite-worker scrape, up to 50,000 items; raw snake_case results and separate billing	Approval required
+Shopee Product Page	/v1/shopee/get_pc/submit · retrieve/{task_id}	Single product-page fetch (get_pc)	No approval
+Shopee Product Page (bulk)	/v1/shopee/get_pc_bulk/submit · tasks · retrieve/{task_id}	Submit CSV, recover task IDs, then poll and download CSV or JSONL results	No approval
+Shopee PDP Bundling	/v1/shopee/pdp-bundling/submit · tasks · retrieve/{task_id}	Submit CSV, recover task IDs, then poll and download captured API bundles as CSV or JSONL	No approval
+Shopee Product Ratings	/v1/shopee/product-ratings · retrieve/{job_id}	Retrieve one explicit ratings page per product, up to 50 products per job	No approval
+Shopee Listing product	/v1/shopee/search-items · merchant-items	Search / category / merchant listing pages by URL	Approval required
+Shopee App Search	/v1/shopee/app/search-items/submit · retrieve/{job_id} · jobs/{job_id}/pages/{item_id}/data	Mobile keyword results as JSON; up to 50 searches and 100 pages per search, billed per successful page	Approval required
+Shopee App Ratings	/v1/shopee/app/ratings/submit · retrieve/{job_id} · jobs/{job_id}/data	One product, fixed 50-rating pages; billed per successful non-empty page	Approval required
+Shopify Compatibility Probe	/v1/shopify/probe/submit · retrieve/{job_id}	Check whether a Shopify site is scrapeable before running a real job — same tool as the checker above	No approval
+Tokopedia PDP Bulk	/v1/tokopedia/pdp/bulk/submit · retrieve/{job_id}	Bulk Tokopedia PDP scrape, up to 2,000 items	No approval
+Tokopedia Search Bulk	/v1/tokopedia/search/bulk/submit · retrieve/{job_id}	Bulk Tokopedia search/category listing scrape	No approval
+Tokopedia Merchant Bulk	/v1/tokopedia/merchant/bulk/submit · retrieve/{job_id}	Bulk Tokopedia merchant product listing scrape	No approval
+Blibli PDP Bulk	/v1/blibli/pdp/bulk/submit · retrieve/{job_id}	Bulk Blibli PDP scrape, up to 2,000 items	No approval
+Blibli Merchant Bulk	/v1/blibli/merchant/bulk/submit · retrieve/{job_id}	Bulk Blibli merchant product listing scrape	No approval
+Mercado Libre PDP Bulk	/v1/mercadolibre/pdp/bulk/submit · retrieve/{job_id}	Up to 2,000 exact product URLs; one region per batch; 18 configured regions	No approval
+Mercado Libre Search Bulk	/v1/mercadolibre/search/bulk/submit · retrieve/{job_id}	Up to 50 listing URLs; all pages by default; one region per batch; 18 configured regions	No approval
+Amazon PDP Bulk	/v1/amazon/pdp/bulk/submit · retrieve/{job_id}	Bulk Amazon PDP scrape, up to 2,000 items (per-item country: sg, jp, us, uk, de, fr, au, it, es, ca)	No approval
+Amazon Search Bulk	/v1/amazon/search/bulk/submit · retrieve/{job_id}	Bulk Amazon search/category listing scrape, up to 50 items (per-item country: sg, jp, us, uk, de, fr, au, it, es, ca)	No approval
+Shopify Search Bulk	/v1/shopify/search/bulk/submit · retrieve/{job_id}	Bulk Shopify collection/search page scrape, up to 50 URLs	No approval
+Shopify PDP Bulk	/v1/shopify/pdp/bulk/submit · retrieve/{job_id}	Bulk Shopify PDP scrape, up to 2,000 product URLs	No approval
+TikTok PDP Bulk	/v1/tiktok/pdp/bulk/submit · retrieve/{job_id}	Bulk TikTok PDP scrape, up to 2,000 items (per-item country: id, my, sg, th, vn, ph)	No approval
+Lazada	/v1/lazada/*	Product search / details / reviews, category tree, seller directory / details / promotions, keyword tracking	No approval
+Per-marketplace guides with request examples and costs: Shopee · Tokopedia · TikTok Shop · Lazada · Blibli · Amazon
+
+Each endpoint bills its own credit rate (per request, URL or item) from the shared wallet — see the rate card.
+
+Variant Sold (alternate)
+A parallel Indonesia-only API, not a replacement for Variant Sold v1. Submit 1–50,000 products with item_id, shop_id, and country: "id". Here, ID means Indonesia, not an item-ID-only input format. The API reuses the existing Windmill approval flow but runs scraping on a separate lite-worker queue. Processing is attended Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB; submitting outside that window does not imply immediate processing.
+
+Use your private Bearer API key from Scraping jobs. Scope-restricted keys need /v1/shopee/variant_sold_alt (or /shopee/variant_sold_alt); the v1 scope alone does not grant alternate access. Billing uses the separate scrape/variant_sold_alt key at the current per-item rate. With approval enabled, balance is checked and pending credits reserved at submit, then charged on approval. Without Windmill, the job starts directly and is charged at submit. Completeness settles unsuccessful items.
+
+1. Submit, keep the job ID, then poll
+BASE="https://api.magpieiq.com/scraping"
+# Set MAGPIE_API_KEY privately before running. A valid submission can incur a charge.
+curl --fail-with-body -sS -X POST "$BASE/v1/shopee/variant_sold_alt/submit" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"items":[{"item_id":"24047826647","shop_id":"1577485226","country":"id"}]}'
+
+# HTTP 202 means accepted, not completed. Wait for team approval if configured.
+JOB_ID="<job_id from submit>"
+curl --fail-with-body -sS "$BASE/v1/shopee/variant_sold_alt/retrieve/$JOB_ID" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY"
+Poll about once a minute. Retrieve uses lowercase job_status, including awaiting_approval,pending, processing, completed, partial_complete,failed, and rejected. Batch, item, and download-job statuses are uppercase. Batch completion can precede item completeness; inspect item statuses and counters before assuming item data is ready. Keep the job ID and do not resubmit to accelerate processing or after an ambiguous network error without checking existing jobs.
+
+2. Retrieve batch or item results
+A completed job can still have a null merged download URL. The existing Windmill completeness script skips merged full JSON. Do not poll indefinitely or resubmit solely becausedownload_url is null. Instead, use the time-limited signed URLs in successfulbatches[] from retrieve, or read individual items after completeness. Refresh retrieve for fresh batch URLs; keep signed URLs private.
+
+# Counters and optional merged URL; download_url can remain null after completion.
+curl --fail-with-body -sS "$BASE/v1/shopee/variant_sold_alt/download/$JOB_ID" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY"
+
+# Individual item: inspect status, data, and error_log.
+curl --fail-with-body -sS "$BASE/v1/shopee/variant_sold_alt/download/$JOB_ID/item/24047826647" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY"
+Raw response contract
+Successful item data preserves the worker's snake_case payload unchanged: no field renaming, filtering, normalization, or API-added collected_at. It is not the original API's normalized schema. The example below is illustrative, not exhaustive: preserve value types, tolerate missing/additional fields, and do not infer price units from a field name or sample value.
+
+{
+  "job_id": "2f7dc2d1-b8f0-4ff6-af5c-37cb6109c825",
+  "item_id": "24047826647", "shop_id": "1577485226", "country": "id",
+  "status": "SUCCESS",
+  "data": {"item_id": "24047826647", "shop_id": "1577485226",
+           "normal_price_min": "3620000000", "rating": {}},
+  "error_log": null
+}
+401: check your API key. 403: check alternate-endpoint access. 402: check available balance and pending reservations.
+400: mixed countries. 422: invalid payload or a country without an alternate queue; only Indonesia is supported.
+404: wrong job/item, wrong owner, or wrong API family. Original and alternate job IDs are not interchangeable.
+For failed items, inspect error_log. For stalled processing, contact support with the job ID rather than repeatedly creating paid jobs.
+Full endpoint schemas: alternate API reference.
+
+Shopee App Search
+Get raw mobile keyword search results as JSON, separately from the existing Shopee Listing product API. Submit up to 50 searches from one country and request 1–100 pages per search with max_pages. Set start_page for an absolute page offset (default 0). Identical search page ranges must not overlap; categories and URLs are not accepted. Team approval is required, with processing during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB).
+
+Create an API key in Scraping jobs and fund your wallet before submitting. Set MAGPIE_API_KEY in your shell; keep it private. Track submitted jobs in the Shopee App Search tab.
+
+Input	Default / limit	Meaning
+country	Required	id, sg, th, ph, my, vn, tw, or br; one country per job.
+searches	1–50 entries	Each entry requires a nonempty keyword.
+start_page / max_pages	0 / 1 (maximum 100)	Absolute zero-based start page and number of pages requested; 60 items per page.
+sort_by / order	relevancy / desc	Sort: relevancy, sales, price, ctime. Order: asc or desc.
+filters	Empty object	Optional nonnegative integer price_min and price_max in the marketplace currency; minimum must not exceed maximum.
+1. Submit
+BASE="https://api.magpieiq.com/scraping"
+curl -X POST "$BASE/v1/shopee/app/search-items/submit" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"country":"id","searches":[{"keyword":"lipstick","start_page":0,"max_pages":1,"sort_by":"relevancy","order":"desc","filters":{}}]}'
+# Response: {"job_id":"...","status":"awaiting_approval","cost":10,"total_pages":1}
+# cost is illustrative: check the current per-page rate card.
+2. Wait for approval, then poll
+Keep the returned job ID. Approval changes the job from awaiting_approval to processing. Poll about once a minute; a terminal job reports completed, partial_complete, or failed.
+
+JOB_ID="<job_id from submit>"
+curl "$BASE/v1/shopee/app/search-items/retrieve/$JOB_ID" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY"
+// Example retrieval response (one successful page)
+{"job_id":"...","status":"completed","total_pages":1,"success_count":1,"failed_count":0,
+ "results":[{"search_index":0,"keyword":"lipstick","page":0,"status":"success",
+ "download_url":"/v1/shopee/app/search-items/jobs/.../pages/0:0/data"}]}
+3. Download successful pages
+Each result identifies its search_index, keyword, and absolute page. Each successful entry includes a download_url path. Append it to BASE and use the same API key. The example below downloads the first search's page 0.
+
+curl "$BASE/v1/shopee/app/search-items/jobs/$JOB_ID/pages/0:0/data" \
+  -H "Authorization: Bearer $MAGPIE_API_KEY"
+Credits are charged on approval at the current per-page rate. Unsuccessful pages and pages beyond a verified response.nomore=true boundary are refunded. The deadline stays fixed at 24 hours from the original publication attempt. Missing earlier pages can be retried once, five minutes after the last expected page is observed; priority does not guarantee completion time.
+
+Status and troubleshooting
+awaiting_approval: no charge yet; wait for team approval. Do not resubmit to speed it up.
+processing: work is queued or results are being checked. An empty worker queue does not mean results are ready.
+partial_complete / failed: inspect individual page statuses. Unsuccessful or beyond-end pages are not billed; successful pages remain downloadable.
+401: invalid or revoked API key. 403: key lacks endpoint access. 402: insufficient available credits, including pending-job reservations.
+422: invalid input, unsupported fields, or overlapping identical searches. 503: endpoint unavailable; contact support rather than repeatedly submitting.
+Save the job_id. If a network error obscures the submit response, check your dashboard before retrying; another submission may create another paid job.
+Start here
+How jobs work →
+API reference
+Your jobs & API keys
+
+
+1. Authentication
+Every request needs a bearer token in the Authorization header:
+
+Authorization: Bearer YOUR_API_TOKEN
+A missing or invalid token gets 401. A valid token that isn't scoped for the endpoint you're calling gets 403 — contact support to enable access. Create a key in Scraping jobs and fund your wallet before submitting jobs; the same key also works for the Data API.
+
+2. Job lifecycle
+Every endpoint works the same way: submit → job ID → poll → download. Nothing returns the full result in the submit response.
+
+Submit. POST the endpoint's /submit path (or its single POST route). You get back a job_id or task_id.
+Poll. GET the matching retrieve/{id} path until the status is terminal (see the table below). Keep the ID and keep polling — don't resubmit while a job is still running.
+Download. Depending on the endpoint, results come back inline in the retrieve response, via a signed download_url, or per item from a separate data path. See Results below.
+Single-item endpoints (Shopee Product Page, Product Ratings, the bulk CSV uploads, and every other marketplace's PDP/search/merchant endpoints) have no approval step and typically finish in seconds to tens of minutes. The four endpoints that go through Shopee's manual review — Variant Sold, Listing product (Search Items), Merchant Items, and Shopee App Search — queue first and can take hours; see Approval flow below.
+
+3. Approval flow and working hours
+Jobs for Variant Sold, Merchant Items, Search Items (Listing product), and Shopee App Search go through manual approval:
+
+You submit → status AWAITING_APPROVAL. No charge yet.
+Our team reviews and approves, typically within 24 hours.
+Approved work only runs inside Shopee's processing window — Monday–Friday, 08:00–17:00 Asia/Jakarta (WIB). Outside that window an approved job sits queued with a runs_after timestamp for the next window; that's expected, not an error — keep polling, don't resubmit.
+Job starts → PROCESSING, then COMPLETED or PARTIAL_COMPLETE. If approval is declined or the 24-hour window passes first, the job becomes REJECTED and nothing is charged.
+Shopee Product Page, PDP Bundling, Product Ratings, and every bulk CSV endpoint (across Shopee, Tokopedia, Blibli, TikTok Shop, Amazon, and Mercado Libre) do not require approval — they start processing immediately, any hour.
+
+Recurring (cron/run_at) schedules for Listing product and Merchant Items follow the same window — a submission isn't even created outside it.
+
+4. Job statuses
+Status	Meaning	What to do next
+AWAITING_APPROVAL	Submitted; waiting on manual review (approval-gated endpoints only). No charge yet.	Wait. Don't resubmit to speed it up.
+SCHEDULED	Waiting for its scheduled run_at or next cron time.	Nothing to do — it submits itself when due.
+QUEUED	Accepted but not yet running (also seen as SUBMITTED, PENDING, or INITIALIZING depending on the endpoint).	Keep polling retrieve.
+PROCESSING	Approved (if gated) and actively scraping.	Keep polling; an empty worker queue doesn't mean results are ready.
+COMPLETED	Every item succeeded (also reported as SUCCESS by some endpoints).	Download the results.
+PARTIAL_COMPLETE	Some items or pages failed; the rest succeeded.	Download what succeeded. Credits for the failed items are refunded.
+TERMINATED	A bulk task was stopped (by you) before finishing.	Retrieve again for the completed-so-far export; unused credits are refunded.
+FAILED	All items failed.	Credits are refunded. Check the error message before retrying.
+REJECTED	Approval was declined, or the 24-hour approval timeout passed.	Nothing was charged. Resubmit if you still need the data.
+CANCELED	Stopped before completing (also CANCELLED).	Unprocessed credits are refunded.
+Per-item status inside a job's results (not the job status itself) is typically PENDING / SUCCESS / FAILED.
+
+HTTP status codes
+
+200 / 202 — success / job accepted
+401 — invalid or missing token
+402 — insufficient credits
+403 — token lacks scope for this endpoint
+404 — job not found
+422 — validation error
+503 — endpoint unavailable; contact support rather than retrying repeatedly
+Troubleshooting
+
+Save every job_id — if a network error hides the submit response, check your jobs before resubmitting.
+awaiting_approval / queued: no charge yet; resubmitting creates a second, separately billed job.
+partial_complete: inspect individual item or page statuses — unsuccessful ones aren't billed.
+5. Results
+Inline: single-item endpoints (Shopee Product Page, Product Ratings) return the result directly in the retrieve response.
+Signed download_url: most bulk endpoints compile results into a single gzip-compressed JSONL (or CSV) file and hand back a link to it. Tokopedia PDP Bulk and Blibli PDP Bulk links are plain signed GCS URLs valid for 7 days — no bearer token needed. Other endpoints' download_url values require the same Bearer token you submitted with; the guide doesn't state a fixed expiry for those, so download promptly.
+Per item: Search Items and Merchant Items instead give each successful item its own download_url path under /v1/shopee/pgnt/jobs/{job_id}/items/{token}/data, which still needs your Bearer token.
+Most records carry collected_at as an integer Unix timestamp (UTC seconds) — when the data was actually captured upstream, not when your job ran.
+Full example results (real, anonymized)
+Every "Result data" snippet in the API reference is trimmed to one item. These are the same real, anonymized payloads in full — up to 25 records each, downloadable without a token.
+
+Endpoint	Records	Size	Captured	Download
+Variant Sold	1	4 KB	2025-09-16	variant-sold.json
+Shopee Product Page	1	178 KB	2025-09-16	shopee-product-page.json
+Shopee PDP Bundling	6	234 KB	2026-10-08	shopee-pdp-bundling.json
+Shopee Listing product (search)	1	8 KB	2025-09-16	shopee-search-items.json
+Shopee Listing product (merchant)	1	111 KB	2026-08-01	shopee-merchant-items.json
+Shopee App Search	1	3 KB	2026-10-13	shopee-app-search.json
+Shopee App Ratings	1	33 KB	2026-11-02	shopee-app-ratings.json
+Tokopedia PDP Bulk	25	175 KB	2026-10-26	tokopedia-pdp-bulk.json
+Tokopedia Search Bulk	1	240 KB	2026-10-23	tokopedia-search-bulk.json
+Tokopedia Merchant Bulk	25	31 KB	2026-10-26	tokopedia-merchant-bulk.json
+Blibli PDP Bulk	20	264 KB	2026-10-26	blibli-pdp-bulk.json
+Blibli Merchant Bulk	25	152 KB	2026-10-26	blibli-merchant-bulk.json
+Shopify PDP Bulk	7	39 KB	2026-07-30	shopify-pdp-bulk.json
+Shopify Search Bulk	1	254 KB	2026-10-26	shopify-search-bulk.json
+TikTok PDP Bulk	6	274 KB	2026-10-26	tiktok-pdp-bulk.json
+Amazon PDP Bulk	20	107 KB	2026-10-26	amazon-pdp-bulk.json
+Amazon Search Bulk	1	8 KB	2026-07-23	amazon-search-bulk.json
+Mercado Libre PDP Bulk	1	343 KB	2026-10-08	mercadolibre-pdp-bulk.json
+Mercado Libre Search Bulk	1	48 KB	2026-10-05	mercadolibre-search-bulk.json
+Lazada — Product Search	1	2 KB	2026-11-02	lazada-product-search.json
+Lazada — Product Details	1	5 KB	2026-11-02	lazada-product-details.json
+Lazada — Product Reviews	1	5 KB	2026-11-02	lazada-product-reviews.json
+Lazada — Product Reviews (V2)	1	6 KB	2026-11-02	lazada-product-reviews-v2.json
+Lazada — Category Tree	1	25 KB	2026-10-14	lazada-category-tree.json
+Lazada — Seller Directory	1	657 B	2026-10-14	lazada-seller-directory.json
+Lazada — Seller Details	1	49 KB	2026-10-14	lazada-seller-details.json
+Lazada — Seller Promotions	1	516 B	2026-10-14	lazada-seller-promotions.json
+Lazada — Keyword Tracking	1	679 B	2026-10-14	lazada-keyword-tracking.json
+6. Credits and refunds
+No-approval endpoints (bulk CSV uploads, single-item fetches, and the rest of the non-gated endpoints) reserve credits upfront at submit, for every row, URL, or item in the request.
+Approval-gated endpoints (Variant Sold, Search/Merchant Items, Shopee App Search) are not charged at submit. Credits are deducted only once a job is approved and actually starts processing — a job that's rejected or times out before that point costs nothing.
+Refunds cover whatever doesn't come back successfully: failed and canceled items are all non-billable. Terminating a bulk task early refunds its unfinished items too.
+Prices vary per endpoint and per unit (request, URL, item, or page) and change over time — see the live rate card rather than relying on a number in these docs.
+Run again: a FAILED or PARTIAL_COMPLETE job on a supported endpoint can be resubmitted from the job's page in Scraping jobs (or POST /v1/jobs/{job_id}/retry). A failed job retries all of its items; a partial-complete job retries only the ones that didn't succeed — successful items are never re-run or re-charged. The retry is always a brand-new job, charged through the normal submit path, and goes through the same approval gate as a fresh submission on approval-gated endpoints.
+7. Webhooks
+Instead of polling, bulk endpoints can notify a signed webhook when results are ready — see Scraping webhooks.
+
+
+Supported events
+Configure one HTTP or HTTPS endpoint in Scraping jobs. Select get_pc_bulk.completed, pdp_bundling.completed, or both, after the compressed CSV or JSONL result and download URL are ready. Use HTTPS in production; HTTP exposes payloads and signatures in transit.
+
+Request
+Magpie sends an HTTP POST with Content-Type: application/json and these headers:
+
+X-Magpie-Webhook-Id: get_pc_bulk.completed:<task_id>
+X-Magpie-Webhook-Timestamp: <unix-seconds>
+X-Magpie-Webhook-Signature: v1=<hex-hmac-sha256>
+{
+  "id": "get_pc_bulk.completed:<task_id>",
+  "type": "get_pc_bulk.completed",
+  "created_at": "2026-07-24T02:00:00Z",
+  "data": {
+    "event": "get_pc_bulk.completed",
+    "completed_at": "2026-07-24T02:00:00Z",
+    "task_id": "2f0fd2e4-0a7c-4ec2-8c10-f6d734a73f1d",
+    "total": 100,
+    "success": 98,
+    "failed": 2,
+    "download_url": "https://storage.googleapis.com/..."
+  }
+}
+Verify the signature
+Compute HMAC-SHA256 over timestamp + "." + raw request body. Use the exact bytes received, compare in constant time, and reject stale timestamps.
+
+import hashlib, hmac
+
+signed = timestamp.encode() + b"." + raw_request_body
+expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+valid = hmac.compare_digest(signature.removeprefix("v1="), expected)
+Delivery behavior
+Any 2xx response succeeds; timeout is 10 seconds and redirects are not followed.
+Failures retry after 1 minute, 5 minutes, 15 minutes, and 1 hour, then fail after five attempts.
+Delivery is at least once. Deduplicate with the stable id.
+The download URL is time-limited; retrieve the task again if it expires.
+Test your endpoint
+The configuration card can send an unsigned sample POST with X-Magpie-Webhook-Test: true. The test passes only for a public HTTP(S) URL that accepts POST and returns 2xx. Test requests are not queued or retried.
+
+
+v1.0.0
+OpenAPI 3.1.0
+Magpie Scraping Service API
+Magpie Team
+
+Download OpenAPI Document
+
+Download OpenAPI Document
+A managed scraping API that handles large request volumes, tracks progress, and delivers merged results on demand.
+
+Working hours
+All client-facing Shopee endpoints except /v1/shopee/get_pc and /v1/shopee/product-ratings only get processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB). Outside working hours, clients can submit and poll jobs, but should not expect new results until processing resumes.
+
+Endpoints
+Endpoint	Description
+/v1/shopee/variant_sold_v1	Batch scraping for up to 50,000 items per request. This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB)
+/v1/shopee/variant_sold_alt	Alternate ID-only variant-sold worker; returns its snake_case item payload unchanged.
+/v1/shopee/get_pc	Single Shopee Product Page task
+/v1/shopee/get_pc_bulk	Bulk Shopee Product Page tasks by CSV
+/v1/shopee/pdp-bundling	Bundle matching captured APIs per Shopee product by CSV
+/v1/shopee/search-items	Scrape Shopee search/category pages up to 50 urls per request. This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB)
+/v1/shopee/merchant-items	Scrape Shopee merchant/shop pages up to 50 urls per request. This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB)
+/v1/shopee/product-ratings	Retrieve one explicit page of product ratings per request item.
+/v1/shopee/app/search-items	Scrape Shopee's mobile app keyword/category search. This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB)
+/v1/shopee/app/ratings	Submit one product, poll job status, and retrieve aggregate 50-rating pages; approval required.
+/v1/tokopedia/pdp/bulk	Bulk Tokopedia PDP scrape — submit multiple products in one request
+/v1/tokopedia/search/bulk	Bulk Tokopedia search/category listing scrape
+/v1/tokopedia/merchant/bulk	Bulk Tokopedia merchant product listing scrape
+/v1/tiktok/pdp/bulk	Bulk TikTok Shop PDP scrape — submit multiple products in one request
+/v1/blibli/pdp/bulk	Bulk Blibli PDP scrape — submit multiple products in one request
+/v1/blibli/merchant/bulk	Bulk Blibli merchant product listing scrape
+/v1/mercadolibre/search/bulk	Mercado Libre Search — regional batches of up to 50 listing URLs; all pages by default
+/v1/mercadolibre/pdp/bulk	Mercado Libre PDP — regional batches of up to 2,000 products
+/v1/amazon/pdp/bulk	Bulk Amazon PDP scrape — submit multiple products in one request
+/v1/amazon/search/bulk	Bulk Amazon search/category listing scrape
+/v1/shopify/search/bulk	Bulk Shopify search/collection listing scrape
+/v1/shopify/pdp/bulk	Bulk Shopify PDP scrape — submit up to 2,000 product URLs in one request
+/v1/shopify/probe	Check whether a Shopify domain is compatible with the scraper before submitting it
+/v1/lazada/product-search	Search Lazada products by keyword, category, or seller.
+/v1/lazada/product-details	Retrieve Lazada product details.
+/v1/lazada/product-reviews	Retrieve Lazada product reviews through the V1 API.
+/v1/lazada/product-reviews-v2	Retrieve Lazada product reviews through the H5 V2 API.
+/v1/lazada/category-tree	Retrieve the Lazada category tree.
+/v1/lazada/seller-directory	Retrieve the Lazada seller directory.
+/v1/lazada/seller-details	Retrieve Lazada seller details.
+/v1/lazada/seller-promotions	Retrieve Lazada seller campaigns and promoted products.
+/v1/lazada/keyword-tracking	Retrieve Lazada keyword tracking logs.
+How it works
+Submit your request via the desired endpoint.
+Listing-product jobs are queued for processing through an operational readiness gate.
+Poll the retrieve endpoint to check progress.
+Once complete, use the download endpoint to fetch results.
+Credits
+Every endpoint is billed in prepaid credits — per item, per URL, or per request. Balance is checked at submit time; insufficient balance returns 402 Payment Required. Most endpoints deduct upfront; gated Shopee jobs are charged when processing starts. Items that don't complete are refunded.
+
+Live per-endpoint rate card → https://data.magpieiq.com/pricing/api
+
+Costs are not listed here on purpose: they're set in the pricing table and can change without redeploying this service, so the rate card is the only place guaranteed to match what you're charged.
+
+Authentication
+All endpoints (except /health) require a Bearer token:
+
+Authorization: Bearer <your-opaque-token> (Contact us for trial access)
+Supported countries
+id, sg, th, ph, my, vn, tw, br
+
+How jobs work
+Authentication, the approval flow, job statuses, and credits/refunds are the same across every endpoint below — see How jobs work → https://data.magpieiq.com/docs/scraping/how-jobs-work for the full reference. Each endpoint's own docs below cover only what's specific to it: its request shape, supported URL formats, and result data.
+
+Server
+Server:
+https://api.magpieiq.com/scraping
+Production
+
+
+Authentication
+Select Auth Type
+No authentication selected
+Client Libraries
+Shell Curl
+Shopee · Product page (Collapsed)​Copy link
+Single Shopee product page task. Path uses get_pc.
+
+Shopee · Product pageOperations
+post
+/v1/shopee/get_pc/submit
+get
+/v1/shopee/get_pc/retrieve/{task_id}
+Show More
+Shopee · Product page (bulk) (Collapsed)​Copy link
+Bulk Shopee product page tasks by CSV upload. Path uses get_pc_bulk.
+
+Shopee · Product page (bulk)Operations
+get
+/v1/shopee/get_pc_bulk/tasks
+post
+/v1/shopee/get_pc_bulk/submit
+post
+/v1/shopee/get_pc_bulk/terminate/{task_id}
+get
+/v1/shopee/get_pc_bulk/retrieve/{task_id}
+get
+/v1/shopee/get_pc_bulk/schedules
+post
+/v1/shopee/get_pc_bulk/schedules
+get
+/v1/shopee/get_pc_bulk/schedules/{schedule_id}
+delete
+/v1/shopee/get_pc_bulk/schedules/{schedule_id}
+Show More
+Shopee · Listing pages (Collapsed)​Copy link
+Scrape Shopee search, category, or merchant/shop listing pages. Sort/filter via the URL (sortBy=ctime newest, sortBy=sales best seller; default popularity). This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB). Internally called PGNT; paths use search-items, merchant-items, and pgnt.
+
+Shopee · Listing pagesOperations
+post
+/v1/shopee/search-items/submit
+get
+/v1/shopee/search-items/retrieve/{job_id}
+post
+/v1/shopee/search-items/terminate/{job_id}
+post
+/v1/shopee/merchant-items/submit
+post
+/v1/shopee/merchant-items/terminate/{job_id}
+get
+/v1/shopee/merchant-items/retrieve/{job_id}
+get
+/v1/shopee/pgnt/jobs/{job_id}/items/{item_token}/data
+get
+/v1/shopee/search-items/schedules
+post
+/v1/shopee/search-items/schedules
+get
+/v1/shopee/search-items/schedules/{schedule_id}
+delete
+/v1/shopee/search-items/schedules/{schedule_id}
+get
+/v1/shopee/merchant-items/schedules
+post
+/v1/shopee/merchant-items/schedules
+get
+/v1/shopee/merchant-items/schedules/{schedule_id}
+delete
+/v1/shopee/merchant-items/schedules/{schedule_id}
+Show More
+Shopee · Variant sold (Collapsed)​Copy link
+Batch scraping for Shopee product variant sold data. Submit up to 50,000 items per request. This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB). Path uses variant_sold_v1.
+
+Shopee · Variant soldOperations
+post
+/v1/shopee/variant_sold_v1/submit
+post
+/v1/shopee/variant_sold_v1/terminate/{job_id}
+get
+/v1/shopee/variant_sold_v1/retrieve/{job_id}
+get
+/v1/shopee/variant_sold_v1/download/{job_id}
+get
+/v1/shopee/variant_sold_v1/download/{job_id}/item/{item_id}
+get
+/v1/shopee/variant_sold_v1/schedules
+post
+/v1/shopee/variant_sold_v1/schedules
+get
+/v1/shopee/variant_sold_v1/schedules/{schedule_id}
+delete
+/v1/shopee/variant_sold_v1/schedules/{schedule_id}
+Show More
+Shopee · Variant sold (alternate) (Collapsed)​Copy link
+ID-only alternate variant-sold worker with a separate queue and billing key. Worker snake_case payloads are returned unchanged. Path uses variant_sold_alt.
+
+Shopee · Variant sold (alternate)Operations
+post
+/v1/shopee/variant_sold_alt/submit
+post
+/v1/shopee/variant_sold_alt/terminate/{job_id}
+get
+/v1/shopee/variant_sold_alt/retrieve/{job_id}
+get
+/v1/shopee/variant_sold_alt/download/{job_id}
+get
+/v1/shopee/variant_sold_alt/download/{job_id}/item/{item_id}
+Show More
+Shopee · PDP bundling (Collapsed)​Copy link
+Bundle matching captured APIs per Shopee product by CSV upload. Path uses pdp-bundling.
+
+Shopee · PDP bundlingOperations
+post
+/v1/shopee/pdp-bundling/submit
+get
+/v1/shopee/pdp-bundling/tasks
+get
+/v1/shopee/pdp-bundling/retrieve/{task_id}
+post
+/v1/shopee/pdp-bundling/terminate/{task_id}
+get
+/v1/shopee/pdp-bundling/schedules
+post
+/v1/shopee/pdp-bundling/schedules
+get
+/v1/shopee/pdp-bundling/schedules/{schedule_id}
+delete
+/v1/shopee/pdp-bundling/schedules/{schedule_id}
+Show More
+Shopee · Product ratings (Collapsed)​Copy link
+Retrieve one explicit page of product ratings per request item. Path uses product-ratings.
+
+Shopee · Product ratingsOperations
+post
+/v1/shopee/product-ratings
+get
+/v1/shopee/product-ratings/retrieve/{job_id}
+Show More
+Shopee · App search (Collapsed)​Copy link
+Scrape Shopee's mobile app keyword/category search (separate from the listing-pages scraper above). This endpoint only gets processed during working hours (Monday–Friday, 08:00–17:00 Asia/Jakarta / WIB).
+
+Shopee · App searchOperations
+post
+/v1/shopee/app/search-items/submit
+post
+/v1/shopee/app/search-items/terminate/{job_id}
+get
+/v1/shopee/app/search-items/retrieve/{job_id}
+get
+/v1/shopee/app/search-items/jobs/{job_id}/pages/{item_id}/data
+Show More
+Shopee App Ratings (Collapsed)​Copy link
+One product, fixed 50-rating pages; approval-gated per-successful-page billing and ClickHouse aggregate retrieval.
+
+Shopee App RatingsOperations
+post
+/v1/shopee/app/ratings/submit
+post
+/v1/shopee/app/ratings/terminate/{job_id}
+get
+/v1/shopee/app/ratings/retrieve/{job_id}
+get
+/v1/shopee/app/ratings/jobs/{job_id}/data
+Show More
+Tokopedia · Product page (bulk) (Collapsed)​Copy link
+Bulk Tokopedia product page scrape — submit multiple products in one request. Returns per-item download_url for fetching results.
+
+Tokopedia · Product page (bulk)Operations
+post
+/v1/tokopedia/pdp/bulk/submit
+get
+/v1/tokopedia/pdp/bulk/retrieve/{job_id}
+Show More
+Tokopedia · Listing pages (bulk) (Collapsed)​Copy link
+Bulk Tokopedia search/category listing scrape.
+
+Tokopedia · Listing pages (bulk)Operations
+post
+/v1/tokopedia/search/bulk/submit
+get
+/v1/tokopedia/search/bulk/retrieve/{job_id}
+Show More
+Tokopedia · Merchant listing (bulk) (Collapsed)​Copy link
+Bulk Tokopedia merchant/shop listing scrape.
+
+Tokopedia · Merchant listing (bulk)Operations
+post
+/v1/tokopedia/merchant/bulk/submit
+get
+/v1/tokopedia/merchant/bulk/retrieve/{job_id}
+Show More
+TikTok Shop · Product page (bulk) (Collapsed)​Copy link
+Bulk TikTok Shop product page scrape — submit multiple products in one request. Returns per-item download_url for fetching results.
+
+TikTok Shop · Product page (bulk)Operations
+post
+/v1/tiktok/pdp/bulk/submit
+get
+/v1/tiktok/pdp/bulk/retrieve/{job_id}
+Submit a batch of TikTok PDP scrape tasks​Copy link
+
+Auth Required
+
+Copy as Markdown
+Queues many TikTok PDP scrape tasks in one request. Accepts a JSON array of {product_id, country} items (max 2,000 per batch). Supported countries: id, my, sg, th, vn, ph.
+
+Billed per item — deducted upfront; insufficient balance returns 402. Current credit cost: rate card.
+
+The batch is recorded in NocoDB jobs/items immediately (all items start PENDING) and handed off asynchronously to a Windmill flow which publishes each item to RabbitMQ, waits for results in GCS, and updates item statuses. Poll /v1/tiktok/pdp/bulk/retrieve/{job_id} for the aggregated batch status.
+
+Body
+·TiktokPdpBulkSubmitRequest
+required
+application/json
+
+items
+Type:array of TiktokPdpBulkItem
+1…2000
+required
+{ country, product_id }
+Copy link to items
+Products to scrape. Maximum 2,000 items per batch.
+
+Properties: 2
+Responses
+
+202
+Batch accepted.
+application/json
+
+401
+Missing or invalid Bearer token.
+application/json
+
+402
+Insufficient quota balance.
+application/json
+413
+Copy link to 413
+Payload exceeds 2,000 item limit.
+
+422
+Copy link to 422
+Payload validation failed.
+
+Request Example forpost/v1/tiktok/pdp/bulk/submit
+Shell Curl
+curl https://api.magpieiq.com/scraping/v1/tiktok/pdp/bulk/submit \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "items": [
+    {
+      "product_id": "1729123456789012345",
+      "country": "id"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/tiktok/pdp/bulk/submit)
+Status:202Batch accepted.
+Status:401Missing or invalid Bearer token.
+Status:402Insufficient quota balance.
+Status:413Payload exceeds 2,000 item limit.
+Status:422Payload validation failed.
+{
+  "job_id": "123e4567-e89b-12d3-a456-426614174000",
+  "status": "processing",
+  "cost": 1,
+  "total": 1,
+  "items": [
+    {
+      "task_id": "string",
+      "product_id": "string",
+      "country": "string",
+      "status": "pending"
+    }
+  ]
+}
+
+Batch accepted.
+
+Retrieve aggregated status for a TikTok PDP bulk batch​Copy link
+
+Auth Required
+
+Copy as Markdown
+Returns aggregate counts (total/success/failed/pending) and a single batch-level download_url for the compiled JSONL file once ready.
+
+While scraping is in progress, status is processing and download_url is null. After all items reach a terminal state, the Windmill flow compiles individual result JSON files into a single gzip-compressed JSONL file. If the JSONL is not yet present, status remains processing with message set to merging_results. Once the JSONL is available, download_url contains a 24-hour signed URL.
+
+Responses are cached: 120 seconds while processing, 24 hours once the JSONL is ready.
+
+Result data (one JSONL line, trimmed):
+
+{
+  "item_id": "1234567890",
+  "country": "id",
+  "response": {
+    "product": {
+      "id": "1234567890",
+      "title": "Sample TikTok Shop Product",
+      "price": {"price": 1500000, "originalPrice": 2000000, "currency": "IDR"},
+      "stock": 50,
+      "rating": 4.8
+    },
+    "skus": [
+      {"id": "SKU-001", "name": "Default Variant", "price": 1500000, "stock": 50}
+    ]
+  }
+}
+Download full example (JSON)
+
+Path Parameters
+job_id
+Type:string
+Format:uuid
+required
+Copy link to job_id
+Responses
+
+200
+Batch status.
+application/json
+
+401
+Missing or invalid Bearer token.
+application/json
+
+404
+Job not found.
+application/json
+
+422
+Validation Error
+application/json
+Request Example forget/v1/tiktok/pdp/bulk/retrieve/{job_id}
+Shell Curl
+curl https://api.magpieiq.com/scraping/v1/tiktok/pdp/bulk/retrieve/123e4567-e89b-12d3-a456-426614174000 \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN'
+
+
+Test Request
+(get /v1/tiktok/pdp/bulk/retrieve/{job_id})
+Status:200Batch status.
+Status:401Missing or invalid Bearer token.
+Status:404Job not found.
+Status:422Validation Error
+{
+  "job_id": "123e4567-e89b-12d3-a456-426614174000",
+  "status": "processing",
+  "total": 1,
+  "success": 1,
+  "failed": 1,
+  "pending": 1,
+  "progress": 1,
+  "download_url": "string",
+  "message": "string"
+}
+
+Batch status.
+
+Lazada (Collapsed)​Copy link
+Lazada product, seller, review, and category-tree scraping. One tag covers every /v1/lazada/* operation; see the endpoint table above for what each path returns.
+
+LazadaOperations
+post
+/v1/lazada/product-search
+post
+/v1/lazada/product-details
+post
+/v1/lazada/product-reviews
+post
+/v1/lazada/product-reviews-v2
+post
+/v1/lazada/category-tree
+post
+/v1/lazada/seller-directory
+post
+/v1/lazada/seller-details
+post
+/v1/lazada/seller-promotions
+post
+/v1/lazada/keyword-tracking
+get
+/v1/lazada/retrieve/{task_id}
+Product Search​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/catalog/?q=<keyword>, /<category>/, or /<seller>/?q=All-Products&from=wangpu.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/product-search
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/product-search?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/product-search)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Product Details​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/products/<product-slug>-i<product-id>-s<seller-id>.html.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/product-details
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/product-details?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/product-details)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Product Reviews​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://my.lazada.<tld>/pdp/review/getReviewList?itemId=<item-id>.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/product-reviews
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/product-reviews?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/product-reviews)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Product Reviews V2​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: POST https://acs-m.lazada.<tld>/h5/mtop.lazada.review.item.getpcreviewlist/1.0/ with a payload containing itemId (and optional review filters).
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/product-reviews-v2
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/product-reviews-v2?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/product-reviews-v2)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Category Tree​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://acs-m.lazada.<tld>/h5/mtop.lazada.guided.shopping.categories.categorieslpcommon/1.0/.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/category-tree
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/category-tree?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/category-tree)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Seller Directory​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/sitemap-sellers.xml?limit=<limit>&offset=<offset>.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/seller-directory
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/seller-directory?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/seller-directory)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Seller Details​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/shop/<seller-slug>/.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/seller-details
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/seller-details?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/seller-details)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Seller Promotions​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/shop/site/api/shop/campaignTppProducts/query?shopId=<shop-id>&sellerId=<seller-id>&itemId=<item-id>; storefront/wangpu URLs belong to product-search.
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/seller-promotions
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/seller-promotions?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/seller-promotions)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Keyword Tracking​Copy link
+
+Auth Required
+
+Copy as Markdown
+Submits this operation through Magpie's dedicated Lazada scraper. Expected request: GET https://www.lazada.<tld>/tag-order-last-<30|60|90>days-morethan0.xml?limit=<limit>&offset=<offset> (ID/VN: 30, PH/TH: 60, MY/SG: 90).
+
+Query Parameters
+waitForCompletion
+Type:boolean
+Default
+Copy link to waitForCompletion
+autoCancelAfterSec
+Type:integer
+min:
+1
+max:
+3600
+Default
+Copy link to autoCancelAfterSec
+Integer numbers.
+
+Body
+·LazadaRunRequest
+required
+application/json
+
+requests
+Type:array of LazadaRequest
+1…50
+required
+{ url, method, payload }
+Copy link to requests
+Lazada requests to run through Magpie.
+
+Properties: 3
+cleanResponseBody
+Type:boolean
+Default
+Copy link to cleanResponseBody
+Return the cleaned Lazada response body when available.
+
+emulateMobileDevice
+Type:boolean
+Default
+Copy link to emulateMobileDevice
+Ask upstream to emulate mobile web traffic.
+
+language
+Type:string
+nullable
+Copy link to language
+Optional Lazada language: en, id, ms, th, vi.
+
+Responses
+
+202
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+402
+Payment Required
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+
+503
+Service Unavailable
+application/json
+Request Example forpost/v1/lazada/keyword-tracking
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/keyword-tracking?waitForCompletion=false&autoCancelAfterSec=600' \
+  --request POST \
+  --header 'Content-Type: application/json' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN' \
+  --data '{
+  "cleanResponseBody": true,
+  "requests": [
+    {
+      "url": "https://www.lazada.com.ph/catalog/?q=bando+vbelt"
+    }
+  ]
+}'
+
+
+Test Request
+(post /v1/lazada/keyword-tracking)
+Status:202Successful Response
+Status:401Unauthorized
+Status:402Payment Required
+Status:422Validation Error
+Status:502Bad Gateway
+Status:503Service Unavailable
+{
+  "status": "submitted",
+  "cost": 1,
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Retrieve Lazada scraper task​Copy link
+
+Auth Required
+
+Copy as Markdown
+Polls one owned Lazada task by its task_id (returned by any of the Lazada submit endpoints) and returns the upstream response once available.
+
+Result data (real, anonymized examples — shape varies by operation): Product Search · Product Details · Product Reviews · Product Reviews V2 · Category Tree · Seller Directory · Seller Details · Seller Promotions · Keyword Tracking
+
+Path Parameters
+task_id
+Type:string
+required
+Copy link to task_id
+Responses
+
+200
+Successful Response
+application/json
+
+401
+Unauthorized
+application/json
+
+404
+Not Found
+application/json
+
+422
+Validation Error
+application/json
+
+502
+Bad Gateway
+application/json
+Request Example forget/v1/lazada/retrieve/{task_id}
+Shell Curl
+curl 'https://api.magpieiq.com/scraping/v1/lazada/retrieve/{task_id}' \
+  --header 'Authorization: Bearer YOUR_SECRET_TOKEN'
+
+
+Test Request
+(get /v1/lazada/retrieve/{task_id})
+Status:200Successful Response
+Status:401Unauthorized
+Status:404Not Found
+Status:422Validation Error
+Status:502Bad Gateway
+{
+  "task_id": "string",
+  "upstream": {
+    "additionalProperty": "anything"
+  }
+}
+
+Successful Response
+
+Blibli · Product page (bulk) (Collapsed)​Copy link
+Bulk Blibli product page scrape — submit multiple products in one request. Returns per-item download_url for fetching results.
+
+Blibli · Product page (bulk)Operations
+post
+/v1/blibli/pdp/bulk/submit
+get
+/v1/blibli/pdp/bulk/retrieve/{job_id}
+Show More
+Blibli · Merchant listing (bulk) (Collapsed)​Copy link
+Bulk Blibli merchant/shop listing scrape.
+
+Blibli · Merchant listing (bulk)Operations
+post
+/v1/blibli/merchant/bulk/submit
+get
+/v1/blibli/merchant/bulk/retrieve/{job_id}
+Show More
+Amazon · Product page (bulk) (Collapsed)​Copy link
+Bulk Amazon product page scrape — submit multiple products in one request. Returns per-item download_url for fetching results.
+
+Amazon · Product page (bulk)Operations
+post
+/v1/amazon/pdp/bulk/submit
+get
+/v1/amazon/pdp/bulk/retrieve/{job_id}
+Show More
+Amazon · Listing pages (bulk) (Collapsed)​Copy link
+Bulk Amazon search/category listing scrape.
+
+Amazon · Listing pages (bulk)Operations
+post
+/v1/amazon/search/bulk/submit
+get
+/v1/amazon/search/bulk/retrieve/{job_id}
+Show More
+Mercado Libre · Product page (bulk) (Collapsed)​Copy link
+Mercado Libre product page scrape — regional batches of up to 2,000 products, plus per-item retrieval.
+
+Mercado Libre · Product page (bulk)Operations
+post
+/v1/mercadolibre/pdp/bulk/submit
+get
+/v1/mercadolibre/pdp/bulk/retrieve/{job_id}
+get
+/v1/mercadolibre/pdp/retrieve/{task_id}
+Show More
+Mercado Libre · Listing pages (bulk) (Collapsed)​Copy link
+Mercado Libre search/listing scrape — regional batches of up to 50 listing URLs (all pages by default), plus per-item retrieval.
+
+Mercado Libre · Listing pages (bulk)Operations
+post
+/v1/mercadolibre/search/bulk/submit
+get
+/v1/mercadolibre/search/bulk/retrieve/{job_id}
+get
+/v1/mercadolibre/search/retrieve/{task_id}
+Show More
+Shopify · Listing pages (bulk) (Collapsed)​Copy link
+Bulk Shopify search/collection listing scrape.
+
+Shopify · Listing pages (bulk)Operations
+post
+/v1/shopify/search/bulk/submit
+get
+/v1/shopify/search/bulk/retrieve/{job_id}
+Show More
+Shopify · Product page (bulk) (Collapsed)​Copy link
+Bulk Shopify product page scrape — submit up to 2,000 product URLs in one request. Returns a single gzip-compressed JSONL file.
+
+Shopify · Product page (bulk)Operations
+post
+/v1/shopify/pdp/bulk/submit
+get
+/v1/shopify/pdp/bulk/retrieve/{job_id}
+Show More
+Shopify · Compatibility check (Collapsed)​Copy link
+Check whether a Shopify domain is compatible with the scraper before submitting it. Path uses probe.
+
+Shopify · Compatibility checkOperations
+post
+/v1/shopify/probe/submit
+get
+/v1/shopify/probe/retrieve/{job_id}
+Show More
+System (Collapsed)​Copy link
+Operational endpoints (health checks).
+
+SystemOperations
+get
+/health
+Health check​Copy link
+
+Copy as Markdown
+Simple liveness probe. Returns {"status": "ok"} if the service is running.
+
+Responses
+
+200
+Successful Response
+application/json
+Request Example forget/health
+Shell Curl
+curl https://api.magpieiq.com/scraping/health
+
+
+Test Request
+(get /health)
+Status:200Successful Response
+null
+Successful Response

@@ -6,9 +6,12 @@
  * ke NativeSearchProtocol berbasis Lazada Manifest.
  */
 
+(function (root) {
+    'use strict';
+
 const BaseProviderClass = typeof require !== 'undefined'
     ? require('../base-search-provider.js').BaseSearchProvider
-    : (typeof window !== 'undefined' ? window.BaseSearchProvider : class {});
+    : (typeof window !== 'undefined' ? window.BaseSearchProvider : (root.BaseSearchProvider || class {}));
 
 const _protocolClass = typeof require !== 'undefined'
     ? require('../native-search-protocol.js').NativeSearchProtocol
@@ -45,10 +48,10 @@ class LazadaNativeProvider extends BaseProviderClass {
     }
 
     /**
-     * @returns {number} Prioritas 3 (Pencarian native marketplace)
+     * @returns {number} Prioritas 4 (Pencarian native marketplace)
      */
     getPriority() {
-        return 3;
+        return 4;
     }
 
     /**
@@ -78,6 +81,8 @@ class LazadaNativeProvider extends BaseProviderClass {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { LazadaNativeProvider };
 }
-if (typeof window !== 'undefined') {
-    window.LazadaNativeProvider = LazadaNativeProvider;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.LazadaNativeProvider = LazadaNativeProvider;
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

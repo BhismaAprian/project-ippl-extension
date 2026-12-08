@@ -6,10 +6,19 @@
  * Murni URL parsing tanpa dependensi scraping DOM atau jaringan.
  */
 
+(function (root) {
+    'use strict';
+
 const TOKOPEDIA_BLOCKED_FIRST_SEGMENTS = new Set([
     'discovery', 'cart', 'search', 'find', 'help', 'promo', 'hot', 'p',
     'pulsa', 'keuangan', 'mitra', 'user', 'events', 'play', 'login',
     'register', 'bantuan', 'reksadana', 'tokopedia-seru'
+]);
+
+const SHOPEE_RESERVED_SEGMENTS = new Set([
+    'search', 'cart', 'buyer', 'user', 'checkout', 'flash_sale', 'mall', 'm',
+    'daily_discover', 'product', 'find_similar_products', 'notifications',
+    'verify', 'events', 'seller', 'help', 'blog', 'promo', 'digital-product', 'web'
 ]);
 
 /**
@@ -63,17 +72,24 @@ function classifyUrl(url) {
     // 1. Filter Sampah Global (Pencarian, Etalase, Keranjang, Tag, Katalog)
     const hasSearchQuery = parsed.searchParams.has('q')
         || parsed.searchParams.has('keyword')
-        || parsed.searchParams.has('searchterm')
-        || parsed.searchParams.has('key');
+        || parsed.searchParams.has('searchterm');
 
     if (hasSearchQuery) {
         return { isPdp: false, marketplace, reason: 'URL mengandung parameter pencarian (?q=/?keyword=)' };
     }
 
-    const junkPathSegments = ['/find/', '/find', '/search/', '/search', '/etalase/', '/etalase', '/cart/', '/cart', '/catalog/', '/catalog', '/tag/', '/tag'];
-    for (const junk of junkPathSegments) {
-        if (pathname === junk || pathname.startsWith(junk + '/') || pathname.includes(junk)) {
-            return { isPdp: false, marketplace, reason: `URL mengarah ke halaman non-PDP (${junk})` };
+    const pathSegments = pathname.split('/').filter(Boolean);
+    const junkSegments = new Set(['find', 'search', 'etalase', 'cart', 'catalog', 'tag', 'jual', 'promosi']);
+
+    // Periksa apakah URL merupakan halaman kategori/pencarian sampah
+    if (pathSegments.some(seg => junkSegments.has(seg))) {
+        const isLegitPdp = (marketplace === 'tokopedia' && pathSegments.length >= 2 && !junkSegments.has(pathSegments[0]) && pathSegments[1] !== 'etalase')
+            || (marketplace === 'lazada' && pathSegments[0] === 'products')
+            || (marketplace === 'blibli' && pathSegments[0] === 'p')
+            || (marketplace === 'shopee' && (/-i\.\d+\.\d+/i.test(pathname) || /\/product\/\d+\/\d+/i.test(pathname)));
+
+        if (!isLegitPdp) {
+            return { isPdp: false, marketplace, reason: 'URL mengarah ke halaman non-PDP / pencarian / kategori' };
         }
     }
 
@@ -83,7 +99,7 @@ function classifyUrl(url) {
             // Shopee PDP resmi wajib mengandung pola -i.{shopId}.{itemId} atau /product/{shopId}/{itemId}
             const hasShopeePdpPattern = /-i\.\d+\.\d+/i.test(pathname) || /\/product\/\d+\/\d+/i.test(pathname);
             if (!hasShopeePdpPattern) {
-                return { isPdp: false, marketplace, reason: 'Bukan pola PDP Shopee (-i.{shop}.{item})' };
+                return { isPdp: false, marketplace, reason: 'Bukan pola PDP Shopee (-i.{shop}.{item} atau /product/{shop}/{item})' };
             }
 
             // Larang halaman profil toko atau halaman akun
@@ -103,22 +119,23 @@ function classifyUrl(url) {
             }
 
             const firstSegment = segments[0];
-            if (TOKOPEDIA_BLOCKED_FIRST_SEGMENTS.has(firstSegment)) {
+            if (TOKOPEDIA_BLOCKED_FIRST_SEGMENTS.has(firstSegment) || junkSegments.has(firstSegment)) {
                 return { isPdp: false, marketplace, reason: `Segmen pertama '${firstSegment}' adalah halaman sistem/kategori Tokopedia` };
             }
 
-            if (segments[1] === 'etalase') {
-                return { isPdp: false, marketplace, reason: 'URL etalase toko Tokopedia' };
+            const TOKOPEDIA_SHOP_SUBTABS = new Set(['etalase', 'product', 'review', 'info', 'feed', 'home']);
+            if (TOKOPEDIA_SHOP_SUBTABS.has(segments[1])) {
+                return { isPdp: false, marketplace, reason: `URL sub-tab toko Tokopedia (/${segments[1]})` };
             }
 
             return { isPdp: true, marketplace, reason: 'PDP Tokopedia valid' };
         }
 
         case 'lazada': {
-            // Lazada PDP resmi mengandung pola -i{itemId}-s{skuId} atau berada di dalam /products/
-            const hasLazadaPdpPattern = /-i\d+-s\d+/i.test(pathname) || pathname.startsWith('/products/');
+            // Lazada PDP resmi mengandung pola -i{itemId}-s{skuId}, -i{itemId}, atau berada di dalam /products/
+            const hasLazadaPdpPattern = /-i\d+/i.test(pathname) || pathname.startsWith('/products/');
             if (!hasLazadaPdpPattern) {
-                return { isPdp: false, marketplace, reason: 'Bukan pola PDP Lazada (-i...-s...)' };
+                return { isPdp: false, marketplace, reason: 'Bukan pola PDP Lazada (/products/ atau -i...)' };
             }
 
             if (pathname.startsWith('/shop/') || pathname.startsWith('/helpcenter/')) {
@@ -163,19 +180,153 @@ function isProductUrl(url, expectedMarketplace) {
     return true;
 }
 
+function classifyPageType(url) {
+    if (!url || typeof url !== 'string' || !url.trim()) {
+        return { pageType: 'OTHER', marketplace: 'unknown', keyword: '', reason: 'URL kosong' };
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(url.trim());
+    } catch (_) {
+        return { pageType: 'OTHER', marketplace: 'unknown', keyword: '', reason: 'URL malformed' };
+    }
+
+    const pdpCheck = classifyUrl(url);
+    if (pdpCheck.isPdp) {
+        return {
+            pageType: 'PDP',
+            marketplace: pdpCheck.marketplace,
+            keyword: '',
+            reason: pdpCheck.reason
+        };
+    }
+
+    const marketplace = detectMarketplaceFromHost(parsed.hostname);
+    const pathname = parsed.pathname.toLowerCase();
+
+    if (marketplace === 'shopee' && pathname.startsWith('/search')) {
+        const kw = (parsed.searchParams.get('keyword') || parsed.searchParams.get('q') || '').trim();
+        return { pageType: 'SRP', marketplace: 'shopee', keyword: kw, reason: 'Halaman pencarian Shopee (SRP)' };
+    }
+
+    if (marketplace === 'tokopedia' && (pathname.startsWith('/search') || pathname.startsWith('/find/'))) {
+        let kw = (parsed.searchParams.get('q') || '').trim();
+        if (!kw && pathname.startsWith('/find/')) {
+            kw = decodeURIComponent(pathname.replace('/find/', '').replace(/[-_]+/g, ' ')).trim();
+        }
+        return { pageType: 'SRP', marketplace: 'tokopedia', keyword: kw, reason: 'Halaman pencarian Tokopedia (SRP)' };
+    }
+
+    if (marketplace === 'lazada' && (pathname.startsWith('/catalog') || pathname.startsWith('/tag/'))) {
+        let kw = (parsed.searchParams.get('q') || '').trim();
+        if (!kw && pathname.startsWith('/tag/')) {
+            kw = decodeURIComponent(pathname.replace('/tag/', '').replace(/[-_/]+/g, ' ')).trim();
+        }
+        return { pageType: 'SRP', marketplace: 'lazada', keyword: kw, reason: 'Halaman pencarian Lazada (SRP)' };
+    }
+
+    if (marketplace === 'blibli' && pathname.startsWith('/cari/')) {
+        const rawSlug = pathname.replace('/cari/', '').split('/')[0] || '';
+        const kw = decodeURIComponent(rawSlug).replace(/[-_+]+/g, ' ').trim();
+        return { pageType: 'SRP', marketplace: 'blibli', keyword: kw, reason: 'Halaman pencarian Blibli (SRP)' };
+    }
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    const firstLower = (segments[0] || '').toLowerCase();
+
+    if (marketplace === 'shopee' && segments.length >= 1) {
+        if (firstLower === 'shop' && segments[1]) {
+            return {
+                pageType: 'SHOP',
+                marketplace: 'shopee',
+                shopSlug: segments[1],
+                keyword: '',
+                reason: 'Halaman toko Shopee'
+            };
+        }
+        if (
+            segments.length === 1 &&
+            !SHOPEE_RESERVED_SEGMENTS.has(firstLower) &&
+            !/-i\.\d+\.\d+/i.test(pathname) &&
+            !/\.(?:html?|php|jsp)$/i.test(firstLower)
+        ) {
+            return {
+                pageType: 'SHOP',
+                marketplace: 'shopee',
+                shopSlug: segments[0],
+                keyword: '',
+                reason: 'Halaman toko Shopee'
+            };
+        }
+    }
+
+    if (marketplace === 'tokopedia' && segments.length >= 1) {
+        const secondLower = (segments[1] || '').toLowerCase();
+        const isReservedFirst = TOKOPEDIA_BLOCKED_FIRST_SEGMENTS.has(firstLower) || firstLower === 'etalase' || firstLower === 'tag' || firstLower === 'catalog' || firstLower === 'jual' || firstLower === 'promosi';
+        if (!isReservedFirst && !/\.(?:html?|php|jsp)$/i.test(firstLower)) {
+            if (segments.length === 1) {
+                return {
+                    pageType: 'SHOP',
+                    marketplace: 'tokopedia',
+                    shopSlug: segments[0],
+                    keyword: '',
+                    reason: 'Halaman toko Tokopedia'
+                };
+            }
+            const TOKOPEDIA_SHOP_SUBTABS = new Set(['etalase', 'product', 'review', 'info', 'feed', 'home']);
+            if (TOKOPEDIA_SHOP_SUBTABS.has(secondLower)) {
+                return {
+                    pageType: 'SHOP',
+                    marketplace: 'tokopedia',
+                    shopSlug: segments[0],
+                    keyword: '',
+                    reason: 'Halaman etalase/produk toko Tokopedia'
+                };
+            }
+        }
+    }
+
+    if (marketplace === 'lazada' && firstLower === 'shop' && segments[1]) {
+        return {
+            pageType: 'SHOP',
+            marketplace: 'lazada',
+            shopSlug: segments[1],
+            keyword: '',
+            reason: 'Halaman toko Lazada'
+        };
+    }
+
+    if (marketplace === 'blibli' && (firstLower === 'merchant' || firstLower === 'brand') && segments[1]) {
+        return {
+            pageType: 'SHOP',
+            marketplace: 'blibli',
+            shopSlug: segments[1],
+            keyword: '',
+            reason: 'Halaman toko Blibli'
+        };
+    }
+
+    return { pageType: 'OTHER', marketplace, keyword: '', reason: pdpCheck.reason || 'Bukan halaman PDP maupun SRP' };
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         classifyUrl,
+        classifyPageType,
         isProductUrl,
         normalizeHostname,
         detectMarketplaceFromHost
     };
 }
-if (typeof window !== 'undefined') {
-    window.PdpUrlClassifier = {
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.PdpUrlClassifier = {
         classifyUrl,
+        classifyPageType,
         isProductUrl,
         normalizeHostname,
         detectMarketplaceFromHost
     };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);

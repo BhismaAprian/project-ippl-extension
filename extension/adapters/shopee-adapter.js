@@ -1,7 +1,7 @@
 /**
  * extension/adapters/shopee-adapter.js
  * 
- * Shopee Adapter menggunakan arsitektur "God-Level Scraper" berlapis:
+ * Shopee Adapter menggunakan arsitektur Cascade 3-Layer Scraper berlapis:
  * - Layer 1: JSON State MFE (<script type="text/mfe-initial-data">) - Data spesifikasi, atribut, dan identitas toko
  * - Layer 2: Schema.org JSON-LD (<script type="application/ld+json">) - Fallback data semantik (harga, seller, rating)
  * - Layer 3: Direct DOM & OpenGraph Heuristic Fallback - Penyelamat hidrasi dinamis & varian harga aktif
@@ -11,9 +11,12 @@
  * - Smart Recommendations: Ekstraksi 3 produk serupa teratas langsung dari DOM (0 network calls)
  */
 
+(function (root) {
+    'use strict';
+
 const BaseClass = (typeof window !== 'undefined' && window.BaseAdapter)
     ? window.BaseAdapter
-    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : class {});
+    : (typeof require !== 'undefined' ? require('./base-adapter.js').BaseAdapter : (root.BaseAdapter || class {}));
 
 class ShopeeAdapter extends BaseClass {
         get marketplaceName() {
@@ -89,13 +92,24 @@ class ShopeeAdapter extends BaseClass {
         let str = String(val).trim();
         if (!str) return null;
 
-        // Jika berupa rentang varian ("Rp 50.000 - Rp 150.000"), ambil harga minimum
-        if (str.includes('-')) {
-            str = str.split('-')[0].trim();
+        // Jika berupa rentang varian ("Rp 50.000 - Rp 150.000", "Rp1.002.800 – Rp1.499.000", "~"), ambil harga terendah pertama
+        if (/[-–—~]/.test(str)) {
+            str = str.split(/[-–—~]/)[0].trim();
         }
 
-        // Buang prefix mata uang dan spasi
-        str = str.replace(/^(?:Rp|IDR)\s*/i, '').trim();
+        // Jika teks memuat lebih dari satu segmen mata uang ("Rp1.002.800Rp1.499.000"), ambil yang pertama saja
+        const firstCurrencyMatch = str.match(/(?:Rp\.?|IDR)\s*(\d{1,3}(?:\.\d{3})+|\d{3,15})(?:,\d{2})?/i);
+        if (firstCurrencyMatch && firstCurrencyMatch[1]) {
+            str = firstCurrencyMatch[1];
+        } else {
+            // Buang prefix mata uang dan spasi
+            str = str.replace(/^(?:Rp\.?|IDR)\s*/i, '').trim();
+            // Tangkap angka terstruktur pertama agar tidak menempel dengan digit rating/terjual di sebelahnya
+            const firstNumMatch = str.match(/^(\d{1,3}(?:\.\d{3})+|\d{1,15})(?:,\d{2})?/);
+            if (firstNumMatch && firstNumMatch[1]) {
+                str = firstNumMatch[1];
+            }
+        }
 
         // Hapus desimal koma/titik (misal: ",00" atau ".00")
         str = str.replace(/[,\.]\d{2}$/, '');
@@ -105,9 +119,15 @@ class ShopeeAdapter extends BaseClass {
 
         // Bersihkan karakter non-digit dan parse integer murni
         const cleaned = str.replace(/[^\d]/g, '');
-        const parsed = parseInt(cleaned, 10);
+        let parsed = parseInt(cleaned, 10);
+        if (isNaN(parsed) || parsed <= 0) return null;
 
-        return (!isNaN(parsed) && parsed > 0) ? parsed : null;
+        // Normalisasi micro-unit untuk input string bernilai > 100.000.000 (v1.1.3)
+        if (parsed > 100000000) {
+            parsed = Math.round(parsed / 100000);
+        }
+
+        return parsed > 0 ? parsed : null;
     }
 
     /**
@@ -329,6 +349,12 @@ class ShopeeAdapter extends BaseClass {
                 );
 
                 if (!product) continue;
+
+                const jsonTitle = product.name ? String(product.name).trim() : null;
+                const jsonRef = product.url || (Array.isArray(product.offers) ? product.offers[0]?.url : product.offers?.url) || product.productID || null;
+                if (this.isStaleSsrState(jsonTitle, jsonRef)) {
+                    continue;
+                }
 
                 const offer = Array.isArray(product.offers) ? product.offers[0] : (product.offers || {});
                 const rawPrice = offer?.price ?? offer?.lowPrice ?? null;
@@ -772,20 +798,24 @@ class ShopeeAdapter extends BaseClass {
                     }
                 }
 
-                // 4. Ekstrak Harga
+                // 4. Ekstrak Harga (v1.1.3: anti-merge digit rating/terjual, ambil harga terendah rentang, & normalisasi micro-unit)
                 let price = null;
                 let rawPrice = null;
                 const cardText = (card || link).textContent || '';
-                const pMatch = cardText.match(/Rp\s*([0-9\.]+)/i);
-                if (pMatch) {
-                    rawPrice = pMatch[0];
-                    price = this.normalizePrice(pMatch[1]);
-                } else {
-                    const priceSpan = (card || link).querySelector('span[class*="text-base"], [class*="price"]');
-                    if (priceSpan?.textContent) {
-                        rawPrice = priceSpan.textContent.trim();
-                        price = this.normalizePrice(rawPrice);
+                const priceSpan = (card || link).querySelector('span[class*="text-base"], [data-testid*="price"], [class*="price"]');
+                if (priceSpan?.textContent && /Rp|\d{3,}/i.test(priceSpan.textContent)) {
+                    rawPrice = priceSpan.textContent.trim();
+                    price = this.normalizePrice(rawPrice);
+                }
+                if (price === null) {
+                    const pMatch = cardText.match(/Rp\.?\s*(\d{1,3}(?:\.\d{3})+|\d{3,15})(?:\s*[-–—~]\s*Rp\.?\s*[\d\.]+)?/i);
+                    if (pMatch) {
+                        rawPrice = pMatch[0];
+                        price = this.normalizePrice(pMatch[1]);
                     }
+                }
+                if (price !== null && price > 100000000) {
+                    price = Math.round(price / 100000);
                 }
 
                 // C. Price Sanity Check (Batas Bawah Anomali Harga Aksesoris)
@@ -904,8 +934,9 @@ class ShopeeAdapter extends BaseClass {
             // Ignore url parsing error
         }
 
-        // Ekstraksi dari masing-masing lapisan
-        const l1 = this.extractFromMfeState() || {};
+        // Ekstraksi dari masing-masing lapisan dengan SPA Stale SSR Guard
+        const rawL1 = this.extractFromMfeState();
+        const l1 = (rawL1 && !this.isStaleSsrState(rawL1.title, rawL1.itemId || rawL1.url)) ? rawL1 : {};
         const l2 = this.extractFromJsonLd() || {};
         const l3 = this.extractFromDom() || {};
 
@@ -1086,27 +1117,109 @@ class ShopeeAdapter extends BaseClass {
     }
 
     /**
-     * (Review Intelligence) Ekstrak ulasan pembeli dengan metadata cmtId & anchor link
-     * @returns {Promise<Array<object>>}
+     * Helper (ADR-08): Deteksi tantangan keamanan / CAPTCHA / login wall sebelum aksi filter ulasan
      */
-    async extractReviews() {
-        await this.ensureReviewsLoaded();
+    _isReviewPageBlocked(doc = document) {
+        if (!doc || typeof doc.querySelector !== 'function') return false;
+        const selectors = [
+            '.shopee-captcha',
+            '.geetest_holder',
+            '[class*="verify-wrap"]',
+            '[class*="modal-login"]',
+            'form[action*="login"]'
+        ];
+        for (const sel of selectors) {
+            try {
+                if (doc.querySelector(sel)) return true;
+            } catch (_) { }
+        }
+        return false;
+    }
 
-        const rawReviews = [];
-        const seen = new Set();
+    /**
+     * Helper (v1.1.0): Ekstraksi metadata varian ("Variasi: Samsung") & tanggal dari elemen ulasan
+     * Menggunakan pola semantik terverifikasi dari snapshot offline Shopee (AGENTS.md §3.6).
+     */
+    _extractReviewMetadata(item) {
+        let variant = null;
+        let dateText = null;
+        if (!item) return { variant, dateText };
 
-        // 1. Kumpulkan elemen komentar dengan selector [data-cmtid] utama & fallback class
-        let items = document.querySelectorAll(
+        const metaCandidates = [];
+        try {
+            const metaEls = item.querySelectorAll('.XYk98l, [class*="time"], [class*="variation"], [class*="variant"]');
+            metaEls.forEach((el) => {
+                const t = (el.textContent || '').trim();
+                if (t) metaCandidates.push(t);
+            });
+        } catch (_) { }
+
+        const fullText = (item.textContent || '').trim();
+        if (fullText) metaCandidates.push(fullText);
+
+        for (const txt of metaCandidates) {
+            if (!dateText) {
+                const dm = txt.match(/(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2})?)/);
+                if (dm && dm[1]) dateText = dm[1].trim();
+            }
+            if (!variant) {
+                const vm = txt.match(/(?:Variasi|Variation|Variant)\s*:\s*([^\n|]+)/i);
+                if (vm && vm[1]) {
+                    const cleaned = vm[1].replace(/\s+/g, ' ').trim();
+                    if (cleaned.length >= 1) variant = cleaned.slice(0, 64);
+                }
+            }
+            if (variant && dateText) break;
+        }
+
+        return { variant: variant || 'Varian Umum', dateText };
+    }
+
+    /**
+     * Helper (v1.1.0): Menemukan tombol filter bintang Shopee berdasarkan snapshot offline
+     * (.product-rating-overview__filters > .product-rating-overview__filter)
+     */
+    _findStarFilterButton(starKey, doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return null;
+        const buttons = Array.from(doc.querySelectorAll(
+            '.product-rating-overview__filters .product-rating-overview__filter, .product-rating-overview__filter'
+        ));
+        if (buttons.length === 0) return null;
+
+        const matchers = {
+            all: /^(semua|all)\b/i,
+            '1_star': /\b1\s*(?:bintang|star)\b/i,
+            '2_star': /\b2\s*(?:bintang|star)\b/i
+        };
+        const re = matchers[starKey];
+        if (!re) return null;
+
+        const el = buttons.find((btn) => re.test((btn.textContent || '').replace(/\s+/g, ' ').trim()));
+        if (!el) return null;
+
+        const label = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        const countMatch = label.match(/\(([\d.,]+)\)/);
+        const count = countMatch ? parseInt(countMatch[1].replace(/[.,]/g, ''), 10) : null;
+        const isActive = Boolean(
+            el.classList?.contains('product-rating-overview__filter--active')
+            || el.getAttribute?.('aria-pressed') === 'true'
+        );
+
+        return { el, label, count: Number.isFinite(count) ? count : null, isActive };
+    }
+
+    _getCurrentReviewItems(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+        let items = doc.querySelectorAll(
             '[data-cmtid], div[data-cmtid], .shopee-product-comment-list > div, div.shopee-product-rating, [data-testid="product-comment-item"]'
         );
 
         if (!items || items.length === 0) {
-            items = document.querySelectorAll('div.product-rating-overview ~ div, [class*="product-comment"], [class*="product-rating"]');
+            items = doc.querySelectorAll('div.product-rating-overview ~ div, [class*="product-comment"], [class*="product-rating"]');
         }
 
-        // 2. Selector berbasis teks jika Shopee mengganti class secara menyeluruh
         if (!items || items.length === 0) {
-            const allElements = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, div, span'));
+            const allElements = Array.from(doc.querySelectorAll('h1, h2, h3, h4, h5, div, span'));
             const heading = allElements.find(el => /^(penilaian produk|ulasan pembeli|product ratings|product reviews)$/i.test(el.textContent?.trim() || ''));
             if (heading) {
                 const section = heading.closest('section') || heading.parentElement?.parentElement;
@@ -1122,103 +1235,306 @@ class ShopeeAdapter extends BaseClass {
                 }
             }
         }
+        return Array.from(items || []);
+    }
 
-        if (items && items.length > 0) {
-            items.forEach((item, index) => {
-                // Tangkap data-cmtid asli jika tersedia (langsung atau dari parent terdekat)
-                const cmtId = item.getAttribute('data-cmtid') || item.closest('[data-cmtid]')?.getAttribute('data-cmtid') || null;
+    _getReviewListFingerprint(doc = document) {
+        const items = this._getCurrentReviewItems(doc);
+        return items.slice(0, 8).map((el) => {
+            const id = el.getAttribute?.('data-cmtid');
+            if (id) return id;
+            return (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+        }).join('|');
+    }
 
-                // Sematkan backup index anchor pada elemen DOM asli
+    _collectReviewsFromCurrentDom(doc = document, starBucket = 'all', forcedStarRating = null, seenKeys = new Set()) {
+        const collected = [];
+        const items = this._getCurrentReviewItems(doc);
+
+        items.forEach((item, index) => {
+            const cmtId = item.getAttribute('data-cmtid') || item.closest?.('[data-cmtid]')?.getAttribute('data-cmtid') || null;
+            if (starBucket === 'all' && typeof item.setAttribute === 'function') {
                 item.setAttribute('data-si-review-idx', String(index));
+            }
 
-                // Ekstrak nama penulis
-                const author = item.querySelector(
-                    '.InK5kS, .shopee-product-rating__author-name, a[href*="/shop/buyer/"], a[href*="/buyer/"], [class*="author"]'
-                )?.textContent?.trim() || null;
+            const author = item.querySelector?.(
+                '.InK5kS, .shopee-product-rating__author-name, a[href*="/shop/buyer/"], a[href*="/buyer/"], [class*="author"]'
+            )?.textContent?.trim() || null;
 
-                // Ekstrak rating bintang
-                const stars = item.querySelectorAll('.icon-rating-solid, svg[class*="icon-rating"], svg[class*="YBGCRA"]').length || 5;
+            const iconStars = item.querySelectorAll?.('.icon-rating-solid, svg[class*="icon-rating"], svg[class*="YBGCRA"]').length || 0;
+            const stars = forcedStarRating || (iconStars >= 1 && iconStars <= 5 ? iconStars : 5);
+            const { variant, dateText } = this._extractReviewMetadata(item);
 
-                // Ekstrak isi ulasan
-                let text = '';
+            let text = '';
+            const textEl = item.querySelector?.(
+                'div.shopee-product-rating__content, div.meQyXP, div.YNedDV, div.Rk3V3e, div._28I_B3, [data-testid="comment-text"]'
+            );
 
-                // Selector langsung untuk teks konten
-                const textEl = item.querySelector(
-                    'div.shopee-product-rating__content, div.meQyXP, div.YNedDV, div.Rk3V3e, div._28I_B3, [data-testid="comment-text"]'
-                );
+            if (textEl && textEl.textContent.trim().length >= 8) {
+                text = textEl.textContent.trim();
+            } else {
+                try {
+                    const clone = item.cloneNode(true);
+                    clone.querySelectorAll(
+                        'a[href*="/buyer/"], svg, [class*="avatar"], .rating-media-list, img, [class*="media"], .XYk98l'
+                    ).forEach(el => el.remove());
+                    const raw = clone.textContent.replace(/\d{4}-\d{2}-\d{2}\s*\d{2}:\d{2}/g, '').trim();
+                    if (raw.length >= 10 && raw.length <= 800) {
+                        text = raw;
+                    }
+                } catch (e) { }
 
-                if (textEl && textEl.textContent.trim().length >= 8) {
-                    text = textEl.textContent.trim();
-                } else {
-                    // Fallback: clone node dan buang avatar, link buyer, svgs, dates, dan media
-                    try {
-                        const clone = item.cloneNode(true);
-                        clone.querySelectorAll(
-                            'a[href*="/buyer/"], svg, [class*="avatar"], .rating-media-list, img, [class*="media"]'
-                        ).forEach(el => el.remove());
-                        let raw = clone.textContent.replace(/\d{4}-\d{2}-\d{2}\s*\d{2}:\d{2}/g, '').trim();
-                        if (raw.length >= 10 && raw.length <= 800) {
-                            text = raw;
-                        }
-                    } catch (e) { }
-
-                    if (!text) {
-                        const candidateDivs = item.querySelectorAll('div, span, p');
-                        for (const div of candidateDivs) {
-                            const content = div.textContent?.trim() || '';
-                            if (content.length >= 15 && content.length <= 600 && !/\d{4}-\d{2}-\d{2}/.test(content) && !/^(balas|komentar|variasi|beli)/i.test(content)) {
-                                text = content;
-                                break;
-                            }
+                if (!text) {
+                    const candidateDivs = item.querySelectorAll?.('div, span, p') || [];
+                    for (const div of candidateDivs) {
+                        const content = div.textContent?.trim() || '';
+                        if (content.length >= 15 && content.length <= 600 && !/\d{4}-\d{2}-\d{2}/.test(content) && !/^(balas|komentar|variasi|beli)/i.test(content)) {
+                            text = content;
+                            break;
                         }
                     }
                 }
+            }
 
-                // Sanitasi Teks
-                text = text
-                    .replace(/<[^>]*>/g, ' ')
-                    .replace(/\s+/g, ' ')
-                    .trim();
+            text = text
+                .replace(/<[^>]*>/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
 
-                // Filter ulasan kosong atau terlalu pendek
-                if (!text || text.length < 5) return;
+            if (!text || text.length < 5) return;
 
-                // Filter boilerplate murni jika ulasan sudah cukup banyak, tetapi jangan hilangkan jika ulasan masih sedikit (< 3)
-                if (/^(pengiriman cepat|kurir ramah|barang sampai dengan selamat|makasih seller|mantap|mantap gan|sip|oke|bagus|barang belum dicoba semoga awet)([\s.,!]*)$/i.test(text)) {
-                    if (rawReviews.length >= 3) {
-                        return;
-                    }
+            if (/^(pengiriman cepat|kurir ramah|barang sampai dengan selamat|makasih seller|mantap|mantap gan|sip|oke|bagus|barang belum dicoba semoga awet)([\s.,!]*)$/i.test(text)) {
+                if (collected.length >= 3 && stars >= 4) {
+                    return;
                 }
+            }
 
-                // Truncate teks agar hemat token Groq (maks 250 karakter)
-                if (text.length > 250) {
-                    text = text.substring(0, 250) + '...';
-                }
+            if (text.length > 250) {
+                text = text.substring(0, 250) + '...';
+            }
 
-                if (!seen.has(text)) {
-                    seen.add(text);
-                    rawReviews.push({
-                        id: cmtId ? `shopee-cmt-${cmtId}` : `shopee-idx-${index}`,
-                        cmtId,
-                        index,
-                        author,
-                        rating: stars,
-                        text
-                    });
+            const dedupKey = cmtId ? `cmt:${cmtId}` : `txt:${stars}:${text}`;
+            if (!seenKeys.has(dedupKey)) {
+                seenKeys.add(dedupKey);
+                collected.push({
+                    id: cmtId ? `shopee-cmt-${cmtId}` : `shopee-idx-${starBucket}-${index}`,
+                    cmtId,
+                    index,
+                    author,
+                    rating: stars,
+                    starRating: stars,
+                    starBucket,
+                    variant,
+                    dateText,
+                    text
+                });
+            }
+        });
+
+        return collected;
+    }
+
+    _scrollToReviewFilterBar(doc = document) {
+        if (!doc || typeof doc.querySelector !== 'function') return;
+        const anchor = doc.querySelector(
+            '.product-rating-overview__filters, .product-ratings, #product-rating-overview, [class*="product-rating"], div.page-product__rating'
+        );
+        if (anchor && typeof anchor.scrollIntoView === 'function') {
+            try {
+                anchor.scrollIntoView({ behavior: 'instant', block: 'start' });
+                if (typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
+                    window.scrollBy({ top: 350, behavior: 'instant' });
                 }
-            });
+            } catch (_) { }
+        }
+        try {
+            if (typeof window !== 'undefined' && typeof Event === 'function') {
+                window.dispatchEvent(new Event('scroll', { bubbles: true }));
+            }
+            if (typeof document !== 'undefined' && typeof Event === 'function') {
+                document.dispatchEvent(new Event('scroll', { bubbles: true }));
+            }
+        } catch (_) { }
+    }
+
+    async _clickFilterAndWait(filterBtn, prevFingerprint, doc = document, options = {}) {
+        const waitTimeoutMs = typeof options.waitTimeoutMs === 'number' ? options.waitTimeoutMs : 800;
+        const pollMs = typeof options.pollMs === 'number' ? options.pollMs : 80;
+        const settleDelayMs = typeof options.settleDelayMs === 'number' ? options.settleDelayMs : 100;
+
+        if (!filterBtn || typeof filterBtn.click !== 'function') return false;
+        try {
+            filterBtn.click();
+        } catch (_) {
+            return false;
         }
 
-        console.log(`[ShopeeAdapter] Ekstraksi ulasan selesai: ${rawReviews.length} ulasan valid.`);
-        // Batasi maksimal 25 ulasan teratas
+        const start = Date.now();
+        while (Date.now() - start < waitTimeoutMs) {
+            await new Promise((r) => setTimeout(r, pollMs));
+            if (this._isReviewPageBlocked(doc)) return false;
+            const currentFp = this._getReviewListFingerprint(doc);
+            const activeNow = Boolean(
+                filterBtn.classList?.contains('product-rating-overview__filter--active')
+                || filterBtn.getAttribute?.('aria-pressed') === 'true'
+            );
+            if (currentFp !== prevFingerprint && (activeNow || currentFp.length > 0)) {
+                if (settleDelayMs > 0) {
+                    await new Promise((r) => setTimeout(r, settleDelayMs));
+                }
+                return true;
+            }
+        }
+        // DOM komentar tidak berubah dalam <= 800ms -> skip tanpa hang
+        return false;
+    }
+
+    /**
+     * State Machine Panen Ulasan Multi-Bintang Shopee (FR-33 / ADR-21 / v1.1.2):
+     * Batas waktu keras total <= 2.500 ms, per filter <= 800 ms, selalu kembalikan ke Semua di blok finally (NFR-09).
+     */
+    async harvestMultiStarReviews(options = {}) {
+        const doc = options.doc || (typeof document !== 'undefined' ? document : null);
+        const totalBudgetMs = typeof options.totalBudgetMs === 'number' ? options.totalBudgetMs : 2500;
+        const stepDelayMs = typeof options.stepDelayMs === 'number' ? options.stepDelayMs : 120;
+        const maxTotal = typeof options.maxReviews === 'number' ? options.maxReviews : 40;
+        const startedAt = Date.now();
+
+        if (!options.skipEnsureLoaded) {
+            this._scrollToReviewFilterBar(doc);
+            await Promise.race([
+                this.ensureReviewsLoaded(),
+                new Promise((resolve) => setTimeout(resolve, 900))
+            ]);
+            if (doc && !this._findStarFilterButton('all', doc) && (Date.now() - startedAt) < 1200) {
+                this._scrollToReviewFilterBar(doc);
+                await new Promise((r) => setTimeout(r, 150));
+            }
+        }
+
+        const seen = new Set();
+        const allReviews = [];
+        const meta = {
+            harvestedBuckets: ['all'],
+            skippedBuckets: [],
+            blocked: false,
+            restoredAll: true
+        };
+
+        if (!doc) {
+            return { reviews: allReviews, meta };
+        }
+
+        // Tahap 1: Panen tab default "Semua"
+        const baseItems = this._collectReviewsFromCurrentDom(doc, 'all', null, seen);
+        allReviews.push(...baseItems);
+
+        const allBtnInfo = this._findStarFilterButton('all', doc);
+        let switchedAwayFromAll = false;
+
+        try {
+            const starSteps = [
+                { key: '1_star', rating: 1 },
+                { key: '2_star', rating: 2 }
+            ];
+
+            for (const step of starSteps) {
+                const remainingMs = totalBudgetMs - (Date.now() - startedAt);
+                if (remainingMs <= 250) break;
+                if (this._isReviewPageBlocked(doc)) {
+                    meta.blocked = true;
+                    break;
+                }
+
+                const btnInfo = this._findStarFilterButton(step.key, doc);
+                if (!btnInfo || btnInfo.count === 0) {
+                    meta.skippedBuckets.push(step.key);
+                    continue;
+                }
+
+                const prevFp = this._getReviewListFingerprint(doc);
+                switchedAwayFromAll = true;
+                const perFilterCap = Math.min(
+                    typeof options.waitTimeoutMs === 'number' ? options.waitTimeoutMs : 800,
+                    Math.max(120, remainingMs - 150)
+                );
+                const changed = await this._clickFilterAndWait(btnInfo.el, prevFp, doc, {
+                    ...options,
+                    waitTimeoutMs: perFilterCap
+                });
+
+                if (this._isReviewPageBlocked(doc)) {
+                    meta.blocked = true;
+                    break;
+                }
+
+                if (!changed) {
+                    meta.skippedBuckets.push(step.key);
+                    continue;
+                }
+
+                const harvested = this._collectReviewsFromCurrentDom(doc, step.key, step.rating, seen);
+                allReviews.push(...harvested);
+                meta.harvestedBuckets.push(step.key);
+
+                if (stepDelayMs > 0 && (Date.now() - startedAt) < totalBudgetMs - 300) {
+                    await new Promise((r) => setTimeout(r, stepDelayMs));
+                }
+            }
+        } finally {
+            // NFR-09: Wajib mengembalikan filter aktif ke "Semua" bila sempat berpindah
+            if (switchedAwayFromAll && allBtnInfo && allBtnInfo.el && typeof allBtnInfo.el.click === 'function') {
+                try {
+                    const prevFp = this._getReviewListFingerprint(doc);
+                    await this._clickFilterAndWait(allBtnInfo.el, prevFp, doc, {
+                        waitTimeoutMs: options.restoreTimeoutMs ?? 600,
+                        pollMs: options.pollMs ?? 60,
+                        settleDelayMs: 0
+                    });
+                    meta.restoredAll = true;
+                } catch (_) {
+                    meta.restoredAll = false;
+                }
+            }
+        }
+
+        console.log(`[ShopeeAdapter] Panen ulasan multi-bintang selesai (${Date.now() - startedAt}ms): ${allReviews.length} ulasan (${meta.harvestedBuckets.join(', ')}).`);
+        return {
+            reviews: allReviews.slice(0, maxTotal),
+            meta
+        };
+    }
+
+    /**
+     * (Review Intelligence) Ekstrak ulasan pembeli dengan batas waktu keras <= 2.500 ms (v1.1.2)
+     * @param {object} [options]
+     * @returns {Promise<Array<object>>}
+     */
+    async extractReviews(options = {}) {
+        if (options && options.multiStar === true) {
+            const res = await this.harvestMultiStarReviews({ totalBudgetMs: 2500, ...options });
+            return res.reviews;
+        }
+
+        const startTime = Date.now();
+        await Promise.race([
+            this.ensureReviewsLoaded(),
+            new Promise((resolve) => setTimeout(resolve, Math.max(200, 2500 - (Date.now() - startTime))))
+        ]);
+        const seen = new Set();
+        const rawReviews = this._collectReviewsFromCurrentDom(document, 'all', null, seen);
+
+        console.log(`[ShopeeAdapter] Ekstraksi ulasan selesai (${Date.now() - startTime}ms): ${rawReviews.length} ulasan valid.`);
         return rawReviews.slice(0, 25);
     }
 }
 
 // Bind ke window object & export UMD-Lite
-if (typeof window !== 'undefined') {
-    window.ShopeeAdapter = ShopeeAdapter;
+const _win = typeof window !== 'undefined' ? window : root;
+if (_win) {
+    _win.ShopeeAdapter = ShopeeAdapter;
 }
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { ShopeeAdapter };
 }
+})(typeof globalThis !== 'undefined' ? globalThis : this);
