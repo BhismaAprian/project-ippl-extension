@@ -139,23 +139,9 @@ test('v1.8.0 T12.3: SupabaseCloudClient auto-refreshes expiring JWT, writes Post
     assert.equal(flushRes.ok, true);
     assert.equal(flushRes.processed, 1);
     assert.equal(mem.data.si_cloud_sync_queue_v1.length, 0);
-
-    // 4. Watchlist PostgREST chain (products -> price_history -> watchlists)
-    const wlFetch = async (url) => {
-        if (url.includes('/rest/v1/products')) {
-            return { ok: true, status: 201, text: async () => JSON.stringify([{ id: 'prod-uuid-99' }]) };
-        }
-        return { ok: true, status: 201, text: async () => JSON.stringify([{ id: 'wl-uuid-99' }]) };
-    };
-    const wlRes = await cloud.syncWatchlistItem(
-        { product: { source: 'shopee', itemId: '99', url: 'https://shopee.co.id/item-i.1.99', title: 'Item 99', price: 150000 }, targetPrice: 120000 },
-        { storage: mem, fetchFn: wlFetch }
-    );
-    assert.equal(wlRes.ok, true);
-    assert.equal(wlRes.product.id, 'prod-uuid-99');
 });
 
-test('v1.8.0 Guardrail #1: SYNC_AUTH_SESSION triggers initial extension sync & Service Worker supports direct Supabase watchlist', async () => {
+test('v1.8.0 Guardrail #1: SYNC_AUTH_SESSION triggers initial extension sync to Supabase', async () => {
     const calls = [];
     const mem = makeMemoryStorage({
         si_seller_projects_v1: {
@@ -196,16 +182,6 @@ test('v1.8.0 Guardrail #1: SYNC_AUTH_SESSION triggers initial extension sync & S
         calls.some((c) => c.method === 'POST' && c.url.includes('/rest/v1/seller_projects')),
         'Initial sync after SYNC_AUTH_SESSION must push pre-login real local project to Supabase'
     );
-
-    const directWl = await sw.syncProductToWatchlist(
-        {
-            product: { source: 'shopee', itemId: '777', url: 'https://shopee.co.id/a-i.1.777', title: 'Monitor 24', price: 1500000 },
-            targetPrice: 1300000
-        },
-        { storage: mem, fetchFn: fetchMock }
-    );
-    assert.equal(directWl.success, true);
-    assert.equal(directWl.via, 'supabase_direct');
 });
 
 test('v1.8.0 Guardrail #2 & Web UI Polish: Zero Sample Data on Auth, PDP Audit Cloud Pull, /login extension handshake & sticky table', async () => {
@@ -260,7 +236,7 @@ test('v1.8.0 Guardrail #2 & Web UI Polish: Zero Sample Data on Auth, PDP Audit C
 
     assert.ok(wsSrc.includes('saveLocalKeywordSessions(res.sessions)'));
     assert.ok(loginSrc.includes("params.get('source') === 'extension'"));
-    assert.ok(shellSrc.includes('ALAT PENJUAL') && shellSrc.includes('Supabase Cloud'));
+    assert.ok(shellSrc.includes('UNTUK PENJUAL') && shellSrc.includes('Supabase Cloud'));
     assert.ok(mrwSrc.includes('sticky top-0 z-10'));
     assert.ok(mrwSrc.includes('Belum ada sesi Riset Pasar di akun Anda'));
     assert.ok(prodSrc.includes('Belum ada folder Riset Produk di akun Anda'));

@@ -109,10 +109,10 @@ test('v1.3.0 T7.4 & T7.5: Menu deferred disembunyikan non-destruktif, Guest-firs
         assert.equal(layout.includes(deferred), false, `Footer layout tidak boleh menampilkan menu deferred ${deferred}`);
     }
 
-    // Berkas rute deferred lama tetap dipertahankan non-destruktif
+    // Berkas rute deferred non-watchlist tetap dipertahankan; /watchlist dihapus pada v1.9.0
     assert.ok(fs.existsSync(path.join(ROOT, 'web/src/app/try-on/page.tsx')));
     assert.ok(fs.existsSync(path.join(ROOT, 'web/src/app/gear/page.tsx')));
-    assert.ok(fs.existsSync(path.join(ROOT, 'web/src/app/watchlist/page.tsx')));
+    assert.equal(fs.existsSync(path.join(ROOT, 'web/src/app/watchlist/page.tsx')), false);
 
     // 3 modul inti wajib terpasang di Navbar
     assert.ok(navbar.includes('/seller/market-research'));

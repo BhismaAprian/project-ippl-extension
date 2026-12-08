@@ -307,7 +307,7 @@ async function main() {
         assert.strictEqual(loadingDisplay, 'none', `getComputedStyle(#loadingState).display wajib 'none', aktual: ${loadingDisplay}`);
 
         const verdictText = (await spPage.textContent('#dealVerdictBadge'))?.trim();
-        assert.ok(['BUY', 'CHECK', 'WAIT'].includes(verdictText), `Verdict harus BUY/CHECK/WAIT, aktual: ${verdictText}`);
+        assert.ok(['LAYAK BELI', 'PERLU CEK', 'TUNDA'].includes(verdictText), `Verdict harus LAYAK BELI/PERLU CEK/TUNDA, aktual: ${verdictText}`);
 
         // Panggil ulang analyzeActiveProduct(false) untuk membuktikan Guard 1 mencegah looping (runCount tetap 1)
         await spPage.evaluate(async () => {
@@ -357,16 +357,28 @@ async function main() {
         assert.strictEqual(uiCheck.hasStopBtn, true, 'Tombol Hentikan DeepSearch harus tersedia di DOM');
         console.log(`[E2E] ✅ UI v1.1.3 terverifikasi: body=${uiCheck.bodySize}px, heading=${uiCheck.headingSize}px, card=${uiCheck.simDir}, price=${uiCheck.simPriceText}`);
 
-        // 1c. Uji seluruh 3 Sub-Tab Mode Pembeli
+        // 1c. Uji seluruh 2 Sub-Tab Mode Pembeli fokus (v1.9.0 - bebas Watchlist & Riwayat Harga)
         for (const [tabKey, panelId] of [
             ['decision', '#buyerTabDecision'],
-            ['reviews', '#buyerTabReviews'],
-            ['saved', '#buyerTabSaved']
+            ['reviews', '#buyerTabReviews']
         ]) {
             await spPage.click(`button[data-buyer-tab="${tabKey}"]`);
             await spPage.waitForSelector(`${panelId}:not(.hidden)`, { state: 'visible' });
         }
-        console.log('[E2E] ✅ Seluruh 3 sub-tab Mode Pembeli (Keputusan & Harga, Ulasan & Varian, Simpanan & Tren) terverifikasi.');
+        const bentoSidePanelCheck = await spPage.evaluate(() => {
+            const dealHero = document.querySelector('.deal-focal-hero');
+            const dealBg = dealHero ? getComputedStyle(dealHero).backgroundColor : '';
+            const hasWatchlistDom = Boolean(
+                document.getElementById('priceHistoryWatchlistSection') ||
+                document.getElementById('quickWatchlistBtn') ||
+                document.getElementById('saveToWatchlistBtn') ||
+                document.getElementById('buyerTabSaved')
+            );
+            return { dealBg, hasWatchlistDom };
+        });
+        assert.strictEqual(bentoSidePanelCheck.hasWatchlistDom, false, 'Watchlist dan Riwayat Harga tidak boleh ada di DOM Side Panel');
+        assert.strictEqual(bentoSidePanelCheck.dealBg, 'rgb(255, 255, 255)', `Deal hero harus putih bersih #FFFFFF, aktual: ${bentoSidePanelCheck.dealBg}`);
+        console.log('[E2E] ✅ Seluruh 2 sub-tab fokus Mode Pembeli (Keputusan & Harga, Ulasan & Garansi) & kartu putih Bento terverifikasi.');
 
         // 1c. Uji Copilot Pembeli ("Tanya Produk Ini" dengan 2 chip cepat)
         const chipCount = await spPage.locator('#copilotQuickChips .copilot-chip-btn').count();
@@ -507,10 +519,27 @@ async function main() {
             await new Promise((r) => setTimeout(r, 40));
             const chipsAfter = pShadow?.querySelectorAll('.pill-chip').length || 0;
 
+            const oppWrap = mShadow?.querySelector('.si-opp-wrap');
+            const oppBg = oppWrap ? getComputedStyle(oppWrap).backgroundColor : '';
+            const hasPagination = Boolean(mShadow?.getElementById('siGridPagination'));
+            let page2Active = false;
+            if (hasPagination) {
+                const p2Btn = mShadow?.querySelector('#siGridPagination [data-action="goto-page"][data-page="2"]');
+                p2Btn?.click();
+                await new Promise((r) => setTimeout(r, 30));
+                page2Active = mShadow?.querySelector('#siGridPagination .si-page-btn.active')?.getAttribute('data-page') === '2';
+                const p1Btn = mShadow?.querySelector('#siGridPagination [data-action="goto-page"][data-page="1"]');
+                p1Btn?.click();
+                await new Promise((r) => setTimeout(r, 30));
+            }
+
             return {
                 mounted,
                 placedAfterSortBar,
                 oppScore,
+                oppBg,
+                hasPagination,
+                page2Active,
                 subCards,
                 sum6Boxes,
                 ageBars,
@@ -534,6 +563,7 @@ async function main() {
         }, srpResult.items);
 
         assert.strictEqual(inpageCheck.mounted, true, 'In-page Shadow DOM overlay harus terpasang pada SRP');
+        assert.strictEqual(inpageCheck.oppBg, 'rgb(255, 255, 255)', `Skor Peluang SRP Overlay harus berlatar putih, aktual: ${inpageCheck.oppBg}`);
         assert.strictEqual(inpageCheck.placedAfterSortBar, true, '#si-srp-market-host harus tepat di bawah .shopee-sort-bar');
         assert.ok(inpageCheck.oppScore >= 0 && inpageCheck.oppScore <= 100);
         assert.strictEqual(inpageCheck.subCards, 4, 'In-page card harus memiliki 4 sub-kartu indikator');

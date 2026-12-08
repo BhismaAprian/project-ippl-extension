@@ -19,7 +19,6 @@ const vm = require('node:vm');
 
 const { ShopeeAdapter } = require('../extension/adapters/shopee-adapter.js');
 const VariantReviewAnalyzer = require('../extension/shared/variant-review-analyzer.js');
-const PriceHistoryStore = require('../extension/shared/price-history-store.js');
 const ProjectBasket = require('../extension/shared/project-basket.js');
 const SellerCalculator = require('../extension/shared/seller-calculator.js');
 const { AIClient } = require('../extension/shared/ai-client.js');
@@ -264,74 +263,14 @@ describe('v1.1.0 — Auto Multi-Star Review Harvester, 3 Pillars & MV3 Guard', (
         assert.ok(weakSummary.items.length >= 2);
     });
 
-    it('PriceHistoryStore menyelesaikan T5.1-T5.4 lokal (riwayat, SVG sparkline, Fake Discount Detector, Watchlist)', async () => {
-        const mem = createMockMemoryStorage();
-        const url = 'https://shopee.co.id/Produk-Uji-i.11.22?sp_atk=abc';
-
-        await PriceHistoryStore.recordPriceObservation({ url, title: 'Produk Uji', price: 200000, observedAt: '2026-12-01T10:00:00Z' }, mem);
-        await PriceHistoryStore.recordPriceObservation({ url, title: 'Produk Uji', price: 205000, observedAt: '2026-12-03T10:00:00Z' }, mem);
-        const rec = await PriceHistoryStore.recordPriceObservation({ url, title: 'Produk Uji', price: 200000, originalPrice: 350000, observedAt: '2026-12-06T10:00:00Z' }, mem);
-
-        assert.strictEqual(rec.points.length, 3);
-        const svgMetrics = PriceHistoryStore.buildSparklineMetrics(rec.points);
-        assert.strictEqual(svgMetrics.valid, true);
-        assert.strictEqual(svgMetrics.coords.length, 3);
-
-        const fakeRes = PriceHistoryStore.detectFakeDiscount(rec.points, 200000, 350000);
-        assert.strictEqual(fakeRes.status, 'SUSPICIOUS_MARKUP');
-
-        const realRes = PriceHistoryStore.detectFakeDiscount(rec.points, 170000, 205000);
-        assert.strictEqual(realRes.status, 'GENUINE_DISCOUNT');
-        assert.ok(realRes.realDropPct >= 10);
-
-        const added = await PriceHistoryStore.addToWatchlist({ url, title: 'Produk Uji', marketplace: 'shopee', currentPrice: 200000, targetPrice: 185000 }, mem);
-        assert.ok(added && added.id);
-        const alertCheck = PriceHistoryStore.evaluateWatchlistAlert(added, 180000, Date.now());
-        assert.strictEqual(alertCheck.shouldNotify, true);
-    });
-
-    it('Service Worker checkLocalWatchlistPrices memicu chrome.notifications saat target tercapai dan berhenti pada HTTP 429', async () => {
-        const mem = createMockMemoryStorage({
-            si_local_watchlist_v1: [
-                {
-                    id: 'wl_1',
-                    url: 'https://www.tokopedia.com/toko/ssd-1tb',
-                    canonicalUrl: 'https://www.tokopedia.com/toko/ssd-1tb',
-                    title: 'SSD NVMe 1TB',
-                    marketplace: 'tokopedia',
-                    currentPrice: 950000,
-                    targetPrice: 850000,
-                    alertEnabled: true
-                }
-            ]
-        });
-
-        const notified = [];
-        const resOk = await ServiceWorker.checkLocalWatchlistPrices({
-            storage: mem,
-            fetchFn: async () => ({
-                ok: true,
-                status: 200,
-                text: async () => '<script type="application/ld+json">{"@type":"Product","offers":{"price":"820000"}}</script>'
-            }),
-            notifications: {
-                create: (id, opts) => notified.push({ id, opts })
-            },
-            nowMs: Date.now()
-        });
-
-        assert.strictEqual(resOk.checked, 1);
-        assert.strictEqual(resOk.alertsTriggered, 1);
-        assert.strictEqual(notified.length, 1);
-        assert.ok(notified[0].opts.message.includes('820.000'));
-
-        const resBlocked = await ServiceWorker.checkLocalWatchlistPrices({
-            storage: mem,
-            fetchFn: async () => ({ ok: false, status: 429, text: async () => '' }),
-            notifications: { create: () => {} },
-            nowMs: Date.now() + 86400000
-        });
-        assert.strictEqual(resBlocked.blocked, true);
+    it('v1.9.0 Declutter: PriceHistoryStore & Watchlist lokal telah dihentikan bersih dari ekstensi', () => {
+        assert.strictEqual(
+            fs.existsSync(path.join(__dirname, '../extension/shared/price-history-store.js')),
+            false,
+            'price-history-store.js harus dihapus pada v1.9.0'
+        );
+        assert.strictEqual(ServiceWorker.checkLocalWatchlistPrices, undefined);
+        assert.strictEqual(ServiceWorker.syncProductToWatchlist, undefined);
     });
 
     it('ProjectBasket menyimpan multi-produk lintas marketplace dan mengekspor CSV/JSON valid', async () => {
@@ -437,7 +376,6 @@ describe('v1.1.0 — Auto Multi-Star Review Harvester, 3 Pillars & MV3 Guard', (
         const buzzRegex = /\b(god-level|overpower|seamless|revolutionary)\b/i;
         for (const rel of [
             'extension/shared/variant-review-analyzer.js',
-            'extension/shared/price-history-store.js',
             'extension/shared/project-basket.js',
             'extension/shared/seller-calculator.js',
             'extension/sidepanel/sidepanel.html',
@@ -479,14 +417,14 @@ describe('v1.1.0 — Auto Multi-Star Review Harvester, 3 Pillars & MV3 Guard', (
         }
 
         assert.ok(ctx.window.VariantReviewAnalyzer);
-        assert.ok(ctx.window.PriceHistoryStore);
+        assert.strictEqual(ctx.window.PriceHistoryStore, undefined);
         assert.ok(ctx.window.ProjectBasket);
         assert.ok(html.includes('id="buyer-workspace"'));
-        assert.strictEqual(html.includes('id="seller-workspace"'), false, 'Mode Penjual (#seller-workspace) harus dihapus dari Side Panel v1.1.2');
-        assert.strictEqual(html.includes('id="modeSellerBtn"'), false, 'Tombol Mode Penjual harus dihapus dari Side Panel v1.1.2');
-        assert.strictEqual(html.includes('id="modeSwitcherBar"'), false, 'Mode switcher harus dihapus dari Side Panel v1.1.2');
+        assert.strictEqual(html.includes('id="seller-workspace"'), false, 'Mode Penjual (#seller-workspace) harus dihapus dari Side Panel');
+        assert.strictEqual(html.includes('id="modeSellerBtn"'), false, 'Tombol Mode Penjual harus dihapus dari Side Panel');
+        assert.strictEqual(html.includes('id="modeSwitcherBar"'), false, 'Mode switcher harus dihapus dari Side Panel');
         assert.ok(html.includes('id="settingsDrawerOverlay"'));
-        assert.strictEqual((html.match(/data-buyer-tab=/g) || []).length, 3, 'Mode Pembeli harus memiliki tepat 3 sub-tab');
+        assert.strictEqual((html.match(/data-buyer-tab=/g) || []).length, 2, 'Mode Pembeli v1.9.0 harus memiliki tepat 2 sub-tab fokus');
 
         const css = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.css'), 'utf8');
         assert.ok(css.includes('[hidden], .hidden, .is-hidden'), 'sidepanel.css harus memiliki aturan [hidden], .hidden, .is-hidden { display: none !important; }');

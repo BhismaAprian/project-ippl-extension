@@ -110,99 +110,17 @@ describe('Task T6.7 — Chrome Extension Sync Bridge & MV3 Resilience Test Suite
         assert.strictEqual(draftOutcome.handled, false);
     });
 
-    it('syncProductToWatchlist harus mengirim POST /api/sync/product dan POST /api/watchlist', async () => {
-        const { syncProductToWatchlist } = require('../extension/background/service-worker.js');
-        const calls = [];
-
-        const res = await syncProductToWatchlist(
-            {
-                product: {
-                    source: 'shopee',
-                    itemId: '9911',
-                    url: 'https://shopee.co.id/Product-i.1.9911',
-                    title: 'RAM DDR4 8GB',
-                    price: 400000
-                },
-                targetPrice: 350000
-            },
-            {
-                session: { accessToken: 'jwt-ext-2' },
-                fetchFn: async (url, opts) => {
-                    calls.push({ url, body: JSON.parse(opts.body) });
-                    if (url.endsWith('/sync/product')) {
-                        return { ok: true, json: async () => ({ success: true, product: { id: 'prod-uuid-1' } }) };
-                    }
-                    return { ok: true, json: async () => ({ success: true, watchlist: { id: 'wl-uuid-1', target_price: 350000 } }) };
-                }
-            }
-        );
-
-        assert.strictEqual(res.success, true);
-        assert.strictEqual(calls.length, 2);
-        assert.strictEqual(calls[1].body.product_id, 'prod-uuid-1');
-        assert.strictEqual(calls[1].body.target_price, 350000);
-    });
-
-    it('syncProductToWatchlist harus memakai fallback dev-local-bypass-token untuk backend lokal Phase 6', async () => {
-        const { syncProductToWatchlist } = require('../extension/background/service-worker.js');
-        const authHeadersSeen = [];
-
-        const localRes = await syncProductToWatchlist(
-            {
-                product: {
-                    source: 'shopee',
-                    itemId: '7788',
-                    url: 'https://shopee.co.id/Product-i.1.7788',
-                    title: 'Mouse Wireless Silent',
-                    price: 180000
-                }
-            },
-            {
-                session: null,
-                backendBaseUrl: 'http://localhost:3001/api',
-                fetchFn: async (url, opts) => {
-                    authHeadersSeen.push(opts.headers.Authorization);
-                    if (url.endsWith('/sync/product')) {
-                        return { ok: true, json: async () => ({ success: true, product: { id: 'prod-local-1' } }) };
-                    }
-                    return { ok: true, json: async () => ({ success: true, watchlist: { id: 'wl-local-1' } }) };
-                }
-            }
-        );
-
-        assert.strictEqual(localRes.success, true);
-        assert.deepStrictEqual(authHeadersSeen, ['Bearer dev-local-bypass-token', 'Bearer dev-local-bypass-token']);
-
-        // Pastikan backend non-lokal TIDAK memakai dev-local-bypass-token
-        const remoteRes = await syncProductToWatchlist(
-            {
-                product: {
-                    source: 'shopee',
-                    url: 'https://shopee.co.id/Product-i.1.7788',
-                    title: 'Mouse Wireless Silent',
-                    price: 180000
-                }
-            },
-            {
-                session: null,
-                backendBaseUrl: 'https://api.shopping-intelligence.app/api',
-                fetchFn: async () => ({ ok: true, json: async () => ({}) })
-            }
-        );
-        assert.strictEqual(remoteRes.success, false);
-        assert.strictEqual(remoteRes.needsAuth, true);
-    });
-
-    it('Side Panel HTML & JS harus memiliki tombol Simpan ke Watchlist, Web Command Center, dan Realtime listener aktif', () => {
+    it('Side Panel HTML & JS harus memiliki Web Command Center (/assistant), Realtime listener aktif, dan bebas tombol Watchlist', () => {
         const html = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.html'), 'utf8');
         const js = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.js'), 'utf8');
+        const sw = require('../extension/background/service-worker.js');
 
-        assert.ok(html.includes('id="saveToWatchlistBtn"'));
+        assert.strictEqual(sw.syncProductToWatchlist, undefined);
+        assert.strictEqual(html.includes('id="saveToWatchlistBtn"'), false);
         assert.ok(html.includes('id="openWebCommandCenterLink"'));
         assert.ok(html.includes('http://localhost:3001/assistant'));
         assert.ok(html.includes('id="assistiveCartSection"'));
         assert.ok(js.includes('connectSidepanelRealtime'));
-        assert.ok(js.includes('onSaveToWatchlistClick'));
 
         // Pastikan tidak ada sintaks ESM import/export di extension/shared & extension/adapters (ADR-02)
         const dirs = [
