@@ -78,11 +78,29 @@
     @apply bg-[#F9F9F7] border border-[#E6E6E0] rounded-[12px];
   }
 
-  .ledger-focus-card {
-    background: linear-gradient(155deg, #D44318 0%, #C73B12 100%);
-    color: #FFFFFF;
+  .ledger-focus-card,
+  .ledger-highlight-card {
+    background: #FFFFFF;
+    color: #1A1918;
     border-radius: 18px;
-    border: 1px solid #B83610;
+    border: 1px solid #E6E6E0;
+    border-left: 3px solid #D44318;
+  }
+
+  .hatch-carbon {
+    background-image: repeating-linear-gradient(
+      45deg,
+      #2D2B29 0px,
+      #2D2B29 4px,
+      #1A1918 4px,
+      #1A1918 8px
+    );
+  }
+
+  .bento-accent-bar {
+    width: 3px;
+    border-radius: 9999px;
+    flex-shrink: 0;
   }
 
   .hatch-vermilion {

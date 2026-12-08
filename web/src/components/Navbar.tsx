@@ -55,7 +55,7 @@ export function Navbar() {
         <Link href="/" className="flex items-center gap-2.5 shrink-0">
           <span
             aria-hidden="true"
-            className="w-9 h-9 rounded-[10px] bg-[#D44318] flex items-center justify-center font-bold text-sm text-white"
+            className="w-9 h-9 rounded-[10px] bg-[#1A1918] flex items-center justify-center font-bold text-sm text-white"
           >
             SI
           </span>
@@ -64,7 +64,7 @@ export function Navbar() {
               Shopping Intelligence
             </span>
             <span className="text-[11px] font-medium text-[#52524C] hidden lg:block">
-              Command Center v1.4
+              Command Center v1.9
             </span>
           </span>
         </Link>
@@ -90,7 +90,7 @@ export function Navbar() {
             aria-pressed={role === 'seller'}
             onClick={() => handleSwitchRole('seller')}
             className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold text-xs transition-colors ${
-              role === 'seller' ? 'bg-[#D44318] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
+              role === 'seller' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
             }`}
           >
             <Store className="w-3.5 h-3.5" aria-hidden="true" />
@@ -160,7 +160,7 @@ export function Navbar() {
               type="button"
               onClick={() => handleSwitchRole('seller')}
               className={`min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-full border border-[#E6E6E0] font-semibold text-xs ${
-                role === 'seller' ? 'bg-[#D44318] text-white' : 'bg-[#F9F9F7] text-[#1A1918]'
+                role === 'seller' ? 'bg-[#1A1918] text-white' : 'bg-[#F9F9F7] text-[#1A1918]'
               }`}
             >
               <Store className="w-4 h-4" aria-hidden="true" />

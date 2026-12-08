@@ -37,13 +37,9 @@ interface NavSection {
 
 const NAV_SECTIONS: NavSection[] = [
   {
-    group: 'RINGKASAN',
-    items: [{ href: '/', label: 'Dashboard', icon: LayoutDashboard }]
-  },
-  {
-    group: 'ALAT PENJUAL',
+    group: 'UNTUK PENJUAL',
     items: [
-      { href: '/riset-produk', label: 'Riset Produk', icon: FolderKanban, countKey: 'projects' },
+      { href: '/', label: 'Ringkasan', icon: LayoutDashboard },
       {
         href: '/riset-pasar',
         matchPrefix: ['/riset-pasar', '/seller/market-research'],
@@ -51,19 +47,20 @@ const NAV_SECTIONS: NavSection[] = [
         icon: BarChart3,
         countKey: 'sessions'
       },
+      { href: '/riset-produk', label: 'Riset Produk', icon: FolderKanban, countKey: 'projects' },
       { href: '/riset-toko', label: 'Riset Toko', icon: Store, countKey: 'shops' },
-      { href: '/seller/competitor-lab', label: 'Bedah Kompetitor', icon: Microscope }
+      { href: '/seller/competitor-lab', label: 'Hitung Margin & Kompetitor', icon: Microscope }
     ]
   },
   {
-    group: 'ALAT PEMBELI',
-    items: [{ href: '/assistant', label: 'Audit & Bandingkan', icon: ShoppingCart }]
+    group: 'UNTUK PEMBELI',
+    items: [{ href: '/assistant', label: 'Cek Produk & Asisten Belanja', icon: ShoppingCart }]
   },
   {
-    group: 'AI STUDIO & SISTEM',
+    group: 'PENDUKUNG',
     items: [
       { href: '/insight-ai', label: 'Insight AI', icon: Sparkles },
-      { href: '/settings/api', label: 'Kelola API', icon: KeyRound },
+      { href: '/settings/api', label: 'Pengaturan API', icon: KeyRound },
       { href: '/login', label: 'Akun', icon: UserCircle }
     ]
   }
@@ -134,16 +131,17 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Link href="/" className="flex items-center gap-3 px-2 py-1">
           <span
             aria-hidden="true"
-            className="w-9 h-9 rounded-[10px] bg-[#D44318] text-white flex items-center justify-center font-bold text-sm shrink-0"
+            className="w-9 h-9 rounded-[10px] bg-[#1A1918] text-white flex items-center justify-center font-bold text-sm shrink-0 relative"
           >
             SI
+            <span className="w-2 h-2 rounded-full bg-[#D44318] absolute -top-0.5 -right-0.5 border border-white" />
           </span>
           <span className="min-w-0">
             <span className="block font-bold text-sm text-[#1A1918] tracking-tight truncate">
               Shopping Intelligence
             </span>
             <span className="block text-[11px] font-medium text-[#52524C]">
-              Command Center v1.8
+              Command Center v1.9
             </span>
           </span>
         </Link>
@@ -203,7 +201,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 : 'bg-[#EAEAE4] text-[#52524C]'
             }`}
           >
-            {extensionStatus.connected ? `Aktif v${extensionStatus.version || '1.8'}` : 'Mode Lokal'}
+            {extensionStatus.connected ? `Aktif v${extensionStatus.version || '1.9'}` : 'Mode Lokal'}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
@@ -296,10 +294,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                   onClick={() => handleSwitchRole('seller')}
                   className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold transition-colors ${
                     role === 'seller'
-                      ? 'bg-[#D44318] text-white'
+                      ? 'bg-[#1A1918] text-white'
                       : 'text-[#52524C] hover:text-[#1A1918]'
                   }`}
                 >
+                  <span
+                    className={`w-2 h-2 rounded-full ${role === 'seller' ? 'bg-[#D44318]' : 'bg-[#787871]'}`}
+                    aria-hidden="true"
+                  />
                   <Store className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Mode Penjual</span>
                 </button>
@@ -393,7 +395,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <footer className="border-t border-[#E6E6E0] bg-white mt-10">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#52524C]">
             <p className="font-semibold text-[#1A1918]">
-              Shopping Intelligence • Command Center v1.8.0
+              Shopping Intelligence · Command Center v1.9.0
             </p>
             <p>Asistif & transparan: validasi harga, riset pasar, dan margin dalam satu ruang kerja.</p>
           </div>
