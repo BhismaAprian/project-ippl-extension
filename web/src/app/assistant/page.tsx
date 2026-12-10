@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Globe,
+  Plus,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -22,6 +23,9 @@ import {
 import { formatRp } from '@/lib/market-analytics';
 import { loadLocalPdpAudit, saveLocalPdpAudit } from '@/lib/session-store';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { ProductThumbnail } from '@/components/ProductThumbnail';
+import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
+import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
@@ -48,7 +52,12 @@ const STARTER_PROMPTS = [
 ];
 
 export default function AssistantPage() {
-  const { pdpAudit: workspacePdpAudit, setActivePageContext, openCopilotWithPrompt } = useWorkspace();
+  const {
+    pdpAudit: workspacePdpAudit,
+    setActivePageContext,
+    openCopilotWithPrompt,
+    openProjectPickerModal
+  } = useWorkspace();
 
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
@@ -73,8 +82,8 @@ export default function AssistantPage() {
     summaryNote: string;
     recommendedAction: string;
     savingsAmount: number;
-    marketplaceSummary: Array<{ marketplace: string; count: number; minPrice: number | null; topUrl: string | null }>;
-    matches: Array<{ title: string; url: string; marketplace: string; price: number | null }>;
+    marketplaceSummary: FourMarketSummaryRow[];
+    matches: Array<{ title: string; url: string; marketplace: string; price: number | null; imageUrl?: string | null }>;
   } | null>(null);
   const [offerPage, setOfferPage] = useState(1);
   const [offerPageSize, setOfferPageSize] = useState(10);
@@ -304,15 +313,26 @@ export default function AssistantPage() {
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
               <div className="md:col-span-8 space-y-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <MarketplaceBadge marketplace={pdpAudit.marketplace} />
-                  {pdpAudit.product.seller && (
-                    <span className="text-xs font-medium text-[#52524C]">{pdpAudit.product.seller}</span>
-                  )}
-                </div>
-                <h3 className="font-bold text-base text-[#1A1918]">{pdpAudit.product.title}</h3>
-                <div className="text-2xl sm:text-[28px] leading-none display-num text-[#1A1918]">
-                  {formatRp(pdpAudit.product.price)}
+                <div className="flex items-start gap-3">
+                  <ProductThumbnail
+                    storedImageUrl={pdpAudit.product.storedImageUrl}
+                    imageUrl={pdpAudit.product.imageUrl}
+                    title={pdpAudit.product.title}
+                    marketplace={pdpAudit.marketplace}
+                    size="lg"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <MarketplaceBadge marketplace={pdpAudit.marketplace} />
+                      {pdpAudit.product.seller && (
+                        <span className="text-xs font-medium text-[#52524C]">{pdpAudit.product.seller}</span>
+                      )}
+                    </div>
+                    <h3 className="font-bold text-base text-[#1A1918]">{pdpAudit.product.title}</h3>
+                    <div className="text-2xl sm:text-[28px] leading-none display-num text-[#1A1918]">
+                      {formatRp(pdpAudit.product.price)}
+                    </div>
+                  </div>
                 </div>
                 {pdpAudit.deal?.verdictReason && (
                   <p className="text-xs text-[#52524C] leading-relaxed">{pdpAudit.deal.verdictReason}</p>
@@ -360,6 +380,29 @@ export default function AssistantPage() {
                 >
                   <Globe className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>{comparing ? 'Mencari Termurah…' : 'Cek Harga 4 Marketplace'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openProjectPickerModal({
+                      product: {
+                        url: pdpAudit.product.url,
+                        title: pdpAudit.product.title,
+                        price: pdpAudit.product.price,
+                        marketplace: pdpAudit.marketplace,
+                        imageUrl: pdpAudit.product.imageUrl ?? null,
+                        storedImageUrl: pdpAudit.product.storedImageUrl ?? null,
+                        shopName: pdpAudit.product.seller || null,
+                        rating: pdpAudit.product.rating ?? null,
+                        reviewCount: pdpAudit.product.reviewCount ?? 0,
+                        soldCount: pdpAudit.product.soldCount ?? 0
+                      }
+                    })
+                  }
+                  className="btn-secondary text-xs min-h-[38px]"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>+ Riset Produk</span>
                 </button>
                 <button
                   type="button"
@@ -451,6 +494,8 @@ export default function AssistantPage() {
           </button>
         </form>
 
+        <MarketplaceSearchProgress active={comparing} query={compareQuery || pdpAudit?.product?.title} />
+
         {compareResult && (() => {
           const allOffers = compareResult.matches || [];
           const { pageItems: pagedOffers, safePage: safeOfferPage } = paginateItems(
@@ -464,29 +509,11 @@ export default function AssistantPage() {
                 <p className="font-semibold text-[#1A1918]">{compareResult.summaryNote}</p>
                 <p className="text-[#52524C]">{compareResult.recommendedAction}</p>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {compareResult.marketplaceSummary.map((row) => (
-                  <div key={row.marketplace} className="ledger-subcard p-3.5 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <MarketplaceBadge marketplace={row.marketplace} />
-                      <span className="text-[#52524C] tabular-nums">{row.count}</span>
-                    </div>
-                    <div className="text-sm font-bold text-[#1A1918] tabular-nums">
-                      {row.minPrice ? formatRp(row.minPrice) : 'Cek listing'}
-                    </div>
-                    {row.topUrl && (
-                      <a
-                        href={row.topUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-[11px] font-semibold text-[#D44318] hover:underline block"
-                      >
-                        Buka penawaran
-                      </a>
-                    )}
-                  </div>
-                ))}
-              </div>
+              <FourMarketResultsGrid
+                summary={compareResult.marketplaceSummary}
+                referencePrice={pdpAudit?.product?.price || null}
+                searchQuery={compareQuery || pdpAudit?.product?.title || ''}
+              />
 
               {allOffers.length > 0 && (
                 <div className="space-y-3">
@@ -506,19 +533,50 @@ export default function AssistantPage() {
                             <td className="p-3">
                               <MarketplaceBadge marketplace={item.marketplace} />
                             </td>
-                            <td className="p-3 font-medium text-[#1A1918]">{item.title}</td>
+                            <td className="p-3 font-medium text-[#1A1918]">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <ProductThumbnail
+                                  imageUrl={item.imageUrl}
+                                  title={item.title}
+                                  marketplace={item.marketplace}
+                                  size="sm"
+                                />
+                                <span className="line-clamp-2">{item.title}</span>
+                              </div>
+                            </td>
                             <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
                               {item.price ? formatRp(item.price) : 'Lihat toko'}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
-                              <a
-                                href={item.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-semibold text-[#D44318] hover:underline"
-                              >
-                                Buka
-                              </a>
+                              <div className="inline-flex items-center gap-2 justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openProjectPickerModal({
+                                      product: {
+                                        url: item.url,
+                                        title: item.title,
+                                        price: item.price || 0,
+                                        marketplace: item.marketplace.toLowerCase(),
+                                        imageUrl: item.imageUrl ?? null,
+                                        sourceKeyword: compareQuery
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#E6E6E0] bg-white hover:border-[#1A1918] text-[11px] font-semibold text-[#1A1918]"
+                                >
+                                  <Plus className="w-3 h-3" aria-hidden="true" />
+                                  <span>Riset Produk</span>
+                                </button>
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-[#D44318] hover:underline"
+                                >
+                                  Buka
+                                </a>
+                              </div>
                             </td>
                           </tr>
                         ))}
