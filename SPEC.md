@@ -405,6 +405,20 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
   - When pengguna membuka halaman atau berpindah ke halaman `2` lalu mengubah filter/kata kunci,
   - Then tidak ada kartu utama full-blok oranye ataupun gradien hijau `#00AA5B`, halaman tabel kembali otomatis ke `1` dengan kontrol paginasi akurat, fitur Watchlist/Price History tidak tampil di UI maupun kode runtime aktif, dan Mode Pembeli menyajikan 3 pilar inti dengan bahasa awam.
 
+#### FR-50: Upgraded 264px Collapsible Sidebar, Mandatory Project Picker, Smart HPP Price Warning, Exa Deep Search 4-MP Engine, Context-Aware Copilot Memory, Brand Colors & Real Complaint Map (`v1.10.0`)
+- **Deskripsi:** Menyempurnakan kejelasan antarmuka, ketahanan React, akurasi pencarian lintas marketplace, dan kecerdasan AI pada `v1.10.0`: (1) Perbaikan hook deterministik `HistoricalTrendDiffPanel.tsx` (zero React Error #310) dan `minWidth={0}` Recharts; (2) Sidebar desktop `264px` (*collapsible*, 0 pemotongan teks `...`, dengan 1 baris penjelasan fungsi awam di bawah setiap menu) serta panduan alur kerja 3 langkah di Dashboard; (3) Komponen wajib `<AddToProjectModal />` (pilih folder yang ada beserta jumlah SKU atau buat folder baru) pada seluruh tombol `+ Riset Produk` / `+ Simpan ke Riset Produk` tanpa penyimpanan diam-diam, disertai perapian hierarki tombol di `/riset-produk`; (4) Kalkulator HPP cerdas dengan pencocokan median pasar sesuai produk (`findRelevantMarketMedian`), tombol cek harga 4 marketplace langsung, dan endpoint `POST /api/ai/margin-advisor` (`PERINGATAN: HARGA OVERPRICED`, `PERINGATAN: HARGA TERLALU RENDAH`, atau `HARGA KOMPETITIF & MARGIN SEHAT`); (5) Mesin **Exa Deep Search 4 Marketplace** (`web/src/lib/exa-marketplace-search.ts` patuh spesifikasi `Exa.txt`: `Authorization: Bearer`, paralel 4 domain via `includeDomains`, `type: "deep-lite"`/`"deep"` + failover `"auto"`, `contents: { highlights: true }`, `outputSchema` `<= 10` properti & `<= 2` level nesting, `0` field usang) dengan progres loading 3 tahap (`<MarketplaceSearchProgress />`) & grid Bento 4 kolom (`<FourMarketResultsGrid />`); (6) **Context-Aware Seller Copilot** (`web/src/lib/copilot-context-builder.ts` menyertakan Top 15 SKU, OOS, Pareto, mirroring, unit ekonomi) dengan memori percakapan persisten per entitas di `GlobalCopilotDrawer` + chip indikator konteks aktif; (7) Pewarnaan brand resmi 4 marketplace konsisten (Shopee `#EE4D2D`, Tokopedia `#00AA5B`, Lazada `#0F146D`, Blibli `#0086CA`) lintas Web & Ekstensi serta pembersihan total teks keluhan dummy diganti bukti keluhan nyata dari panen ekstensi maupun Exa + AI.
+- **Acceptance Test:**
+  - Given user berpindah jumlah snapshot `< 2` <-> `>= 2`, menekan tombol `+ Riset Produk`, menghitung HPP produk lintas kategori, memanggil pencarian 4 marketplace Exa, atau bertanya ke Copilot Penjual,
+  - When aksi dieksekusi di Web App maupun Ekstensi,
+  - Then tidak terjadi React Error #310, modal pemilihan project selalu muncul sebelum menyimpan, `marketMedianPrice` tidak tertukar kategori lain & menampilkan lencana peringatan harga yang akurat, Exa mematuhi batas skema `Exa.txt`, Copilot mengingat riwayat per entitas dengan Top 15 SKU, warna brand 4 marketplace konsisten, dan `0` keluhan hijab dummy hardcoded tampil di UI.
+
+#### FR-51: Review Intelligence Database & Auto-Harvester (Shopee + TikTok Shop/Tokopedia), Production-Ready Media Persistence, 4-MP Product Photos, Dedicated Trend Tab, Floating Bento Shell & Review Audit Studio (`v1.11.0`)
+- **Deskripsi:** Menyediakan infrastruktur persisten untuk suara pembeli dan media produk serta merombak tata letak antarmuka dashboard dan studio audit ulasan pada `v1.11.0`: (1) Migrasi `005_review_intelligence_and_media_persistence.sql` (`public.review_intelligence` ber-RLS `(SELECT auth.uid()) = user_id`, kolom `stored_image_url` di 4 tabel riset, dan Storage bucket `product-images` dengan policy pemilik folder); (2) Endpoint server-side `POST /api/media/persist-image` dengan validasi SSRF ketat (`media-guard.ts`: `https:` saja, tolak IP privat/loopback/link-local/DNS privat & setiap hop redirect, MIME `image/*`, maks `2 MB`, deduplikasi SHA-256) beserta komponen `<ProductThumbnail />` yang bebas ikon gambar rusak; (3) Auto-harvester ulasan bintang 1–5 pasif di Ekstensi (`pdp-action-bar.js`, `shop-research-bar.js`, `tokopedia-adapter.js`, `pdp-url-classifier.js`, `manifest.json`) mencakup **Shopee** dan **TikTok Shop / Shop|Tokopedia** (`ADR-08` & `ADR-02`) serta auto-save ulasan + AI summary ke `public.review_intelligence` (dan cache lokal Mode Tamu `si_review_intelligence_v1`, `NFR-15`); (4) Ekstraksi & tampilan foto produk pada hasil 4 marketplace (`exa-marketplace-search.ts`, `<FourMarketResultsGrid />`, serta propagasi ke `<AddToProjectModal />`); (5) **Floating Editorial Bento Shell** (`AppShell.tsx` & `globals.css`), sub-tab anti-scroll pada `/riset-pasar` & `/riset-toko`, halaman khusus **`/tren-historis`**, serta komponen **`<ReviewAuditStudio />`** pada `/seller/competitor-lab` dan `/riset-toko`.
+- **Acceptance Test:**
+  - Given user menyimpan produk dengan ulasan & URL foto ke project, memanen toko/PDP di Shopee atau TikTok Shop/Tokopedia, atau mengirim URL SSRF ke `/api/media/persist-image`,
+  - When pipeline penyimpanan media, auto-summary AI, dan rendering dashboard dijalankan,
+  - Then URL berbahaya (`127.0.0.1`, `169.254.169.254`, `file://`, atau redirect privat) ditolak `400`, gambar sah diunggah terdeduplikasi ke `product-images`, `review_intelligence` menyimpan distribusi bintang 1–5 + AI summary tanpa mengganggu Mode Tamu (`NFR-15`), hasil 4-MP menampilkan foto produk, halaman utama bebas scroll panjang berkat sub-tab & `/tren-historis`, dan `<ReviewAuditStudio />` menampilkan audit ulasan nyata berpaginasi.
+
 ## 5. Non-Functional Requirements
 
 | ID | Parameter | Deskripsi Kebutuhan | Target Numerik | Harness Command Name |
@@ -657,6 +671,16 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
 - **Context:** Pada rilis `v1.8.0`, kartu blok penuh oranye (`#D44318 -> #C73B12` dengan teks putih), gradien hijau lama di Side Panel Pembeli, daftar tabel panjang tanpa paginasi, istilah analitik padat, serta fitur Buyer Watchlist & Riwayat Harga membuat antarmuka terasa melelahkan dan membingungkan bagi pengguna awam.
 - **Decision:** (1) Mengadopsi **Clean Light Editorial Bento Ledger** (`DESIGN.md` v1.9.0) di Web dan Ekstensi: seluruh kartu utama berlatar `#FFFFFF` di atas kanvas `#F4F4F2` dengan border `1px solid #E6E6E0`, teks `#1A1918`/`#52524C`, dan aksen Vermilion terukur hanya pada *Semi-Donut 180°*, batang progres berarsir diagonal 45°, garis tren halus, garis kiri `3px`, dan titik indikator; (2) Memberlakukan komponen `<LedgerPagination />` pada 100% tabel/daftar Web serta paginasi ringkas `< 1 2 3 >` pada Side Panel & SRP Overlay; (3) Menghentikan Buyer Watchlist & Riwayat Harga pada sisi klien/UI (`price-history-store.js`, `si_local_watchlist_v1`, `si_price_history_v1`, tombol/tab Watchlist, dan `/watchlist`) sambil membiarkan tabel historis database Supabase tidak tersentuh (*non-destructive*) dan menjaga penuh sinkronisasi cloud 5 domain riset aktif (`keyword_sessions`, `seller_projects`, `shop_research_snapshots`, `market_history_snapshots`, `pdp_audit_snapshots`).
 - **Consequences:** Antarmuka Web dan Ekstensi konsisten, ramah bagi pengguna awam dengan 1 baris penjelasan per KPI dan 0 em-dash (`—`), seluruh daftar panjang terpaginasi, dan Mode Pembeli berfokus tajam pada Kelayakan Beli, Perbandingan 4 Marketplace, serta Ringkasan Ulasan & Garansi.
+
+### ADR-31: Exa Deep Search Parallel 4-Domain Synthesis (`Exa.txt`), Persistent Per-Entity Copilot Memory & Product-Matched HPP Guard (`CR-20261210-v1-10-0`)
+- **Context:** Audit teknis pada `v1.9.0` menemukan bahwa panggilan Exa di sisi Web (`ai-providers.ts`) belum memakai mode `deep-lite`/`deep` dengan `outputSchema` terstruktur per spesifikasi resmi `Exa.txt`, Copilot Penjual belum menyimpan memori per entitas maupun menyertakan Top 15 SKU toko aktif, sidebar memotong label menu, penyimpanan `+ Riset Produk` berjalan diam-diam, Kalkulator HPP berisiko mengambil median kategori lain, dan `DEFAULT_SAMPLE_REVIEWS` masih mengotori form keluhan.
+- **Decision:** (1) Membangun `web/src/lib/exa-marketplace-search.ts` yang menjalankan 4 panggilan paralel berbasis `includeDomains` (Shopee, Tokopedia, Lazada, Blibli) memakai `Authorization: Bearer`, `type: "deep-lite"`/`"deep"` (+ fallback `"auto"`), `contents: { highlights: true }`, `objective`, `systemPrompt`, `outputSchema` maksimal 10 properti & maksimal 2 level nesting, serta logging `warnings` & penerusan `notices`; (2) Membangun `web/src/lib/copilot-context-builder.ts` dan menyimpan memori chat terpisah per `memoryKey` di `sessionStorage` (`si_copilot_memory_v1`) dengan payload konteks `<= 12000` karakter + 12 pesan terakhir; (3) Mewajibkan `<AddToProjectModal />` di seluruh tombol `+ Riset Produk`, menambahkan `findRelevantMarketMedian()` + `POST /api/ai/margin-advisor`, menerapkan token brand resmi 4 marketplace (`web/src/lib/marketplace-brand.ts`), serta mengganti keluhan dummy dengan ekstraksi nyata dan pencarian keluhan Exa.
+- **Consequences:** Pencarian 4 marketplace menjadi seimbang, terstruktur, dan mudah dibaca melalui progres 3 tahap & grid Bento berwarna brand; Copilot mengingat konteks toko/pasar/produk secara mendalam; dan pengguna awam terlindungi dari kesalahan median HPP lintas kategori serta data keluhan fiktif.
+
+### ADR-32: Server-Side SSRF-Guarded Media Mirroring (`product-images`), Unified `review_intelligence` Persistence & Floating Editorial Bento Architecture (`CR-20261210-v1-11-0`)
+- **Context:** Foto produk langsung dari URL CDN marketplace rentan gagal dimuat akibat pembatasan hotlink atau perubahan URL, sementara data ulasan bintang 1–5 beserta ringkasan AI belum disimpan ke tabel cloud khusus, halaman Riset Pasar/Toko memanjang akibat panel tren historis di bagian bawah, dan antarmuka Web perlu ditingkatkan ke Floating Shell dan Review Audit Studio yang rapi.
+- **Decision:** (1) Menambahkan tabel `public.review_intelligence` (RLS per `user_id`) serta bucket Storage `product-images` (`public: true`, `2 MB`, owner-scoped write policies untuk klien) melalui migrasi `005`; (2) Membangun `media-guard.ts` + `POST /api/media/persist-image` di sisi server dengan validasi protokol HTTPS, pengecekan DNS anti-IP-privat, pemeriksaan hop redirect (`redirect: 'manual'`), verifikasi MIME `image/*`, dan deduplikasi SHA-256 memakai `SUPABASE_SERVICE_ROLE_KEY` server-only (`NFR-11`), disertai `<ProductThumbnail />`; (3) Memperluas ekstensi untuk panen ulasan pasif **Shopee** + **TikTok Shop / Shop|Tokopedia** (`ADR-08`) ke `review_intelligence`, menambahkan `imageUrl` dari Exa pada UI 4-MP, memisahkan `HistoricalTrendDiffPanel` ke sub-tab & rute `/tren-historis`, dan membangun Floating Shell + `<ReviewAuditStudio />`.
+- **Consequences:** Foto produk tersimpan persisten dan aman dari SSRF, ulasan pembeli + AI summary tersedia konsisten lintas perangkat dan di Mode Tamu, navigasi lebih ringkas bebas scroll panjang, dan panel audit ulasan mudah dipahami awam.
 
 ## 7. Data Contracts
 
@@ -1152,6 +1176,106 @@ export interface UniversalPaginationState {
   totalPages: number;
   itemLabel: string;
 }
+
+export interface ExaFourMarketResponse {
+  ok: boolean;
+  provider: 'gemini' | 'groq' | 'deterministic';
+  exaMode: 'deep' | 'deep-lite' | 'auto' | 'none';
+  exaStatus: string;
+  exaLatencyMs: number;
+  groundingCount: number;
+  query: string;
+  marketplaceSummary: Array<{
+    key: 'shopee' | 'tokopedia' | 'lazada' | 'blibli';
+    marketplace: string;
+    count: number;
+    minPrice: number | null;
+    medianPrice: number | null;
+    topUrl: string | null;
+    topTitle: string | null;
+    shopName: string | null;
+    diffFromRefIdr: number | null;
+    diffFromRefPct: number | null;
+  }>;
+  matches: Array<{
+    title: string;
+    url: string;
+    marketplace: string;
+    price: number | null;
+    shopName?: string | null;
+    snippet: string;
+  }>;
+  summaryNote: string;
+  recommendedAction: string;
+}
+
+export interface MarginAdvisorResponse {
+  ok: boolean;
+  provider: 'gemini' | 'groq' | 'deterministic';
+  priceStatus: 'OVERPRICED' | 'UNDERPRICED' | 'COMPETITIVE' | 'NO_MARKET_DATA';
+  diffPct: number;
+  warningLabel: string;
+  optimalPriceRange: { min: number; max: number };
+  maxAdSpendPerUnit: number;
+  rationale: string;
+  bundlingStrategies: string[];
+}
+
+export interface RealComplaintItem {
+  productTitle?: string;
+  variant?: string | null;
+  issue: string;
+  rating: number;
+  sourceUrl?: string | null;
+  source?: 'extension_harvest' | 'exa_verified';
+}
+
+export interface CopilotEntityContext {
+  entityKey: string;
+  entityLabel: string;
+  detailText: string;
+  pageType: string;
+  payload: Record<string, unknown>;
+}
+
+export interface ReviewIntelligenceRecord {
+  id?: string;
+  entityType: 'product' | 'shop';
+  entityKey: string;
+  entityTitle: string;
+  marketplace: string;
+  sourceUrl?: string | null;
+  storedImageUrl?: string | null;
+  reviews: Array<{
+    author?: string | null;
+    rating: number;
+    variant?: string | null;
+    comment: string;
+    createdAt?: string | null;
+    source?: string;
+  }>;
+  ratingDistribution: Record<'1' | '2' | '3' | '4' | '5', number>;
+  totalReviewsCaptured: number;
+  aiSummary?: {
+    executiveSummary?: string;
+    sentimentScore?: number;
+    topComplaints?: string[];
+    topPraises?: string[];
+    fiveUsp?: string[];
+    seoTitle?: string;
+    packagingAdvice?: string[];
+  };
+  evidenceSources?: Array<{ title: string; url: string; marketplace: string }>;
+  updatedAt: string;
+}
+
+export interface PersistImageResponse {
+  ok: boolean;
+  storedImageUrl: string | null;
+  deduplicated?: boolean;
+  fallbackUrl?: string | null;
+  status?: string;
+}
 ```
 
 ## 8. Core Invariants
@@ -1296,6 +1420,24 @@ export interface UniversalPaginationState {
   3. `node --test backend/test/*.test.js` lulus 100%.
   4. `npm --prefix web run build` berhasil dengan exit code `0`.
   5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.9.0`).
+
+### Phase 13: UX Clarity, Exa Deep Search 4-MP (`Exa.txt`), Context-Aware Copilot, Brand Coloring & Real Complaint Map (`CR-20261210-v1-10-0`)
+- **Lingkup:** Perbaikan React Error #310 (`HistoricalTrendDiffPanel.tsx`) & Recharts sizing, sidebar `264px` *collapsible* dengan deskripsi awam 1 baris, modal wajib `<AddToProjectModal />` di seluruh tombol `+ Riset Produk` + perapian `/riset-produk`, Kalkulator HPP anti-salah-kategori + AI price warning (`/api/ai/margin-advisor`), mesin `exa-marketplace-search.ts` patuh `Exa.txt` + progres 3 tahap & grid Bento 4 marketplace, `copilot-context-builder.ts` + memori chat per entitas, warna brand resmi 4 marketplace konsisten (Web & Ekstensi), dan penggantian seluruh data keluhan dummy dengan bukti keluhan nyata.
+- **Falsifiable Exit Gate:**
+  1. `grep -c '^## ' SPEC.md` bernilai tepat `14`.
+  2. `node test/verify-fixes.test.js && node --test test/*.test.js` (termasuk `test/v1-10-ux-exa-deep-and-copilot.test.js`) lulus 100%.
+  3. `node --test backend/test/*.test.js` lulus 100%.
+  4. `npm --prefix web run build` berhasil dengan exit code `0`.
+  5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.10.0`).
+
+### Phase 14: Review Intelligence DB & Auto-Harvester, Production Media Storage, 4-MP Photos, Trend Tab & Floating Review Studio (`CR-20261210-v1-11-0`)
+- **Lingkup:** Migrasi Supabase `005_review_intelligence_and_media_persistence.sql` (`public.review_intelligence` ber-RLS, `stored_image_url`, bucket `product-images`), endpoint SSRF-guarded `/api/media/persist-image` + `<ProductThumbnail />`, pipeline auto-save ulasan & AI summary (`/api/review-intelligence`, `/api/ai/review-auditor`), auto-harvester ekstensi Shopee + TikTok Shop / Shop|Tokopedia, foto produk pada hasil 4-MP Exa & `<FourMarketResultsGrid />`, Floating Editorial Bento Shell (`AppShell.tsx` & `globals.css`), sub-tab anti-scroll + halaman khusus `/tren-historis`, dan `<ReviewAuditStudio />`.
+- **Falsifiable Exit Gate:**
+  1. `grep -c '^## ' SPEC.md` bernilai tepat `14`.
+  2. `node test/verify-fixes.test.js && node --test test/*.test.js` (termasuk `test/v1-11-review-db-media-floating-ui.test.js`) lulus 100%.
+  3. `node --test backend/test/*.test.js` lulus 100%.
+  4. `npm --prefix web run build` berhasil dengan exit code `0`.
+  5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.11.0`).
 
 ## 11. Evaluation Plan
 

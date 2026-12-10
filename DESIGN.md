@@ -1,72 +1,86 @@
-# DESIGN.md: Shopping Intelligence Visual System (v1.9.0)
+# DESIGN.md: Shopping Intelligence Visual System (v1.12.0)
 
-> **Design Read:** Clean Light Editorial Bento Ledger across Web App Command Center (`web/`) and Chrome Extension (`extension/`), dial `ENERGY 2 / RHYTHM 2 / MOTION 1`.
+> **Design Read:** Reading this as: E-commerce intelligence workspace for Indonesian sellers and buyers, in a sculpted warm-editorial top-nav style inspired by the user's reference, dial `ENERGY 2 / RHYTHM 3 / MOTION 1`.
 
-Dokumen ini menetapkan sistem visual tunggal untuk **Shopping Intelligence** (*"Pahami produk dan peluang pasar sebelum bertindak"*), mengacu pada rancangan Bento editorial terang agar antarmuka terasa tenang, lapang, dan mudah dibaca pengguna awam tanpa kelelahan mata.
-
----
-
-## 1. Identity & Aturan Inti Permukaan
-
-- **Produk apa ini:** Ekstensi Chrome Side Panel, in-page Shadow DOM overlays, dan Web Command Center untuk membantu **Penjual** (riset pasar, riset produk, riset toko, margin) dan **Pembeli** (kelayakan beli, perbandingan harga 4 marketplace, ringkasan ulasan dan garansi).
-- **Karakter Visual:** Kanvas kertas hangat (`#F4F4F2`) yang lapang dengan kartu putih bersih (`#FFFFFF`) berbatas garis tipis (`1px solid #E6E6E0`), angka metrik berukuran besar dalam tinta karbon (`#1A1918`), serta penjelasan singkat bahasa sehari-hari (`#52524C`).
-- **Aturan Keras Larangan Kartu Full-Blok Warna (v1.9.0):**
-  1. **Dilarang keras** menggunakan kartu utama berlatar blok penuh oranye (`#D44318` / `#C73B12` dengan teks putih `#FFFFFF`).
-  2. **Dilarang keras** menggunakan gradien penuh hijau emerald (`#00AA5B` / `#047857`) pada Side Panel Mode Pembeli.
-  3. Aksen **Vermilion (`#D44318` / `#E85324`)** dan **Karbon (`#1A1918`)** digunakan **secara terukur hanya sebagai aksen grafis**:
-     - segmen aktif pada *Semi-Donut Gauge 180°*,
-     - isi batang progres berarsir diagonal 45° (`repeating-linear-gradient(45deg, #E85324 0 4px, #D44318 4px 8px)`),
-     - garis & titik puncak grafik tren,
-     - garis aksen vertikal tipis `3px` di samping kiri label kategori atau sisi kiri kartu sorotan (`border-left: 3px solid #D44318`), dan
-     - titik indikator status aktif.
+Dokumen ini menjadi arah desain tunggal untuk Web Command Center (`web/`) dan referensi keselarasan ekstensi (`extension/`), menggantikan tata letak sidebar kiri generik dan strip kartu seragam dengan kanvas tenang berbasis keputusan pengguna (*decision-led layout*).
 
 ---
 
-## 2. Palette & Token Warna Resmi
+## 1. Brand Identity & Dial Liveliness (`R-20`, `R-37`)
 
-Seluruh pasangan teks dan latar belakang memenuhi standar kontras WCAG AA (`>= 4.5:1` teks normal, `>= 3.0:1` elemen grafis):
+- **Identitas Visual & Logo Resmi (`web/public/logo.jpeg`):** Tag harga geometris tegas berwarna karbon (`#161615`) dengan satu titik aksen vermilion (`#E8531D`) di atas kertas hangat (`#F3F3F1`).
+- **Dials:**
+  - `ENERGY 2` (Tegas namun seimbang: angka KPI besar tenang, permukaan matte rapi, aksen vermilion terukur).
+  - `RHYTHM 3` (Asimetris & bervariasi antar bagian: rasio 8:4 pada `/`, komposisi ringkas 1-layar dengan tab terfokus di `/riset-toko`, grid 2-kolom kompak dengan detail lipat di `/riset-produk`).
+  - `MOTION 1` (Tenang: hanya transisi hover/focus singkat `150ms`, nol animasi berulang tanpa henti, menghormati `prefers-reduced-motion`).
+- **Pola Anti-Slop yang Dilarang Keras:**
+  1. **Tanpa Sidebar Kiri pada Desktop:** Navigasi dipindahkan ke *Floating Top Pill Navigation Rail* (`AppShell.tsx`) agar lebar konten maksimal dan nol pemotongan label.
+  2. **Tanpa Strip Kiri Dekoratif (`border-left: 3px solid`):** Dilarang memasang garis warna di tepi kiri kartu bila tidak menandai status fungsional.
+  3. **Tanpa Template "How It Works 3 Langkah" & Eyebrow Pill di atas H1:** Tidak ada blok tutorial generik di atas dasbor atau kapsul kecil pengulang judul di atas H1.
+  4. **Tanpa Kartu Full-Blok Oranye / Gradien AI (`#D44318` block bg):** Kartu utama tetap putih matte `#FFFFFF` di atas kanvas `#F3F3F1`; blok gelap karbon (`#161615`) digunakan tepat satu kali sebagai jangkar fokus kesiapan/kesehatan (`carbon-focus-card`).
+  5. **Nol Em-Dash (`—`) & Nol Buzzword Promosi:** Seluruh salinan antarmuka memakai Bahasa Indonesia langsung dan faktual.
 
-| Token CSS | Nilai Hex | Peran | Aturan Pemakaian |
+---
+
+## 2. Palette & Restraint (`R-01`, `R-25`, `R-29`)
+
+Batas aktif palet dijaga ketat pada **2 netral inti + 1 aksen utama**:
+
+| Token | Nilai Hex | Peran | Aturan Pemakaian |
 |---|---|---|---|
-| `--bg-canvas` | `#F4F4F2` | Kanvas Dasar Hangat | Latar belakang utama halaman Web dan Chrome Side Panel. |
-| `--bg-surface` | `#FFFFFF` | Permukaan Kartu Bento | Seluruh kartu utama (`border: 1px solid #E6E6E0`, `border-radius: 18px`). |
-| `--bg-subsurface` | `#F9F9F7` | Sub-Kartu & Panel Dalam | Kontainer bersarang, baris tabel alternatif, dan panel input (`border-radius: 12px`). |
-| `--border-hairline` | `#E6E6E0` | Garis Pemisah Halus | Border `1px` untuk memisahkan kartu tanpa bayangan berat. |
-| `--ink-primary` | `#1A1918` | Tinta Karbon Utama | Judul kartu, angka KPI besar, tombol primer, dan halaman aktif paginasi. |
-| `--ink-secondary` | `#52524C` | Tinta Sekunder | Penjelasan 1 baris bahasa awam, label kolom tabel, dan metadata. |
-| `--ink-muted` | `#787871` | Tinta Halus | Placeholder input, label sumbu sekunder, dan keterangan bantu tersier. |
-| `--accent-vermilion` | `#D44318` / `#E85324` | Aksen Grafis Terukur | Segmen gauge/chart, arsir progres 45°, garis aksen kiri `3px`, dan titik puncak. |
-| `--hatch-track` | `#EAEAE4` | Trek Sisa Progress | Latar arsir netral `45deg` di belakang progress bar aktif. |
-| `--sem-buy-fg` / `--sem-buy-bg` | `#166534` / `#EBF7EE` | Semantik Layak / Sehat | Chip `LAYAK BELI`, status `Layak Jual (GO)`, dan delta positif. |
-| `--sem-warn-fg` / `--sem-warn-bg` | `#92400E` / `#FEF3C7` | Semantik Perhatian | Chip `PERLU CEK`, `Perlu Cek Margin (CAUTION)`, dan peringatan varian. |
-| `--sem-risk-fg` / `--sem-risk-bg` | `#B91C1C` / `#FDECEC` | Semantik Risiko | Chip `TUNDA`, `Risiko Tinggi (SKIP)`, dan indikasi stok/diskrepansi. |
+| `--bg-canvas` | `#F3F3F1` | Kanvas Kertas Hangat | Latar belakang utama ruang kerja. |
+| `--bg-surface` | `#FFFFFF` | Kartu Permukaan Matte | Kontainer utama (`1px solid #E7E6E1`, tanpa bayangan berat). |
+| `--bg-subcard` | `#F7F7F5` | Sub-Permukaan Dalam | Panel metrik bersarang, kartu folder dalam, dan header tabel. |
+| `--ink-primary` | `#161615` | Karbon Utama & Focus Surface | Teks angka/judul, pill aktif navigasi, dan kartu jangkar `.carbon-focus-card`. |
+| `--ink-secondary` | `#52524C` | Tinta Sekunder | Subjudul fungsional 1 baris, label kolom, dan keterangan metrik (`>= 4.5:1` di atas `#FFFFFF`). |
+| `--ink-muted` | `#787871` | Tinta Halus | Placeholder dan keterangan sekunder tersier. |
+| `--accent-vermilion` | `#E8531D` / `#D44318` | Aksen Tunggal Terukur | Titik logo, puncak grafik batang/area, segmen aktif *pill meter*, dan tombol fokus utama. |
+| `--border-hairline` | `#E7E6E1` | Garis Pemisah Halus | Border `1px` konsisten di seluruh permukaan. |
+
+**Identitas Brand Marketplace (Khusus Label/Grafik Provenance):**
+- Shopee `#EE4D2D` (`#FFF1EE` / `#C9381B`)
+- Tokopedia `#00AA5B` (`#EBF7EE` / `#166534`)
+- Lazada `#0F146D` (`#EEF0FA` / `#0F146D`)
+- Blibli `#0086CA` (`#EAF5FC` / `#00689E`)
+- TikTok Shop `#111111` (`#FFF0F3` / `#FE2C55`)
 
 ---
 
-## 3. Typography & Standar Penulisan Awam
+## 3. Typography & Radius Hierarchy (`R-06`, `R-11`, `R-12`)
 
-- **Keluarga Font Tunggal:** `Plus Jakarta Sans` (`font-variant-numeric: tabular-nums` untuk seluruh angka harga Rupiah, persentase, dan jumlah produk).
-- **Angka KPI Besar:** Ukuran `26px-34px`, bobot tenang (`400` atau `500`), warna karbon pekat `#1A1918`, `letter-spacing: -0.025em`.
-- **Bahasa Sehari-hari & Bebas Beban Kognitif:**
-  - Setiap judul KPI dan bagian wajib menggunakan bahasa Indonesia lugas disertai **maksimal 1 baris penjelasan awam** di bawahnya (misalnya *"Estimasi Omzet Pasar (30 Hari)"* dengan subteks *"Perkiraan total penjualan seluruh toko dalam sebulan"*).
-  - **Nol em-dash (`—`)** pada string antarmuka pengguna; gunakan titik, koma, tanda hubung (`-`), atau pemisah tengah (`·`) yang bersih.
+- **Keluarga Font Utama:** `DM Sans` (`400`, `500`, `600`, `700`) untuk judul dan antarmuka Web, dengan fallback `Plus Jakarta Sans`, `system-ui`, `sans-serif`. Seluruh nominal Rupiah, jumlah produk, dan persentase memakai `font-variant-numeric: tabular-nums`.
+- **Skala Radius Terstruktur (`R-11`):**
+  - `24px`: Kartu kontainer luar (`.ledger-card`, `.carbon-focus-card`).
+  - `16px`: Sub-kartu dalam, kotak input, dan panel detail lipat.
+  - `8px`: Lencana status (`GO`, `CAUTION`, `SKIP`, skor peluang) agar berbeda jelas dari tombol.
+  - `9999px`: Rail navigasi pill atas, tombol aksi utama/sekunder, dan paginasi.
+- **Disiplin Bayangan (`R-12`):** Kartu konten bersifat matte datar (`border: 1px solid #E7E6E1`). Bayangan halus (`0 6px 24px rgba(22, 22, 21, 0.06)`) hanya digunakan pada bar navigasi atas mengambang, popover akun, dan modal dialog.
 
 ---
 
-## 4. Komponen Baku (Unified Web + Extension Bento)
+## 4. Widget Baku & Komposisi Layar (`v1.12.0`)
 
-1. **Hierarki 3 Tingkat & Radius Konsisten:**
-   - Susunan halaman mengikuti urutan tetap: *(1) Ringkasan Angka Utama (maks 2-3 kartu Bento per baris, jarak `16px-20px`) -> (2) Grafik / Perbandingan Visual -> (3) Tabel Rincian Berpaginasi*.
-   - Radius konsisten: `18px` kartu luar (`16px` di Side Panel sempit), `12px` sub-kartu dalam, `8px` chip status (`Terlaris`, `Termurah`, `Sedang Tren`, `Stabil`), dan `9999px` pada tombol aksi & pil paginasi.
-   - Kontrol teknis/lanjutan ditempatkan dalam panel lipat (*progressive disclosure*) agar layar utama tetap bersih.
-2. **Kartu Semi-Donut Breakdown (180°):**
-   - Busur 180 derajat untuk Pangsa Marketplace (Shopee `#E85324`, Tokopedia `#1A1918`, Lazada `#8B8B84`, Blibli `#D6D6CE`) dengan angka total karbon `#1A1918` di tengah dan legenda 4 marketplace rapi di bawahnya.
-3. **Kartu Metrik + Striped Horizontal Progress Bars:**
-   - Angka besar `#1A1918` + subteks awam 1 baris + daftar bar progres dengan garis aksen vertikal `3px` di sisi kiri label kategori, isi aktif berarsir diagonal 45° (`#E85324`/`#D44318`) atau karbon (`#1A1918`), trek sisa berarsir netral `#EAEAE4`, dan persentase + nominal di bawah batang.
-4. **Kartu Smooth Trend Line Chart:**
-   - Pemilih periode (`Harian | Mingguan | Bulanan`), garis halus vermilion `#D44318` dengan area gradien lembut, serta tooltip gelap `#1A1918` teks `#FFFFFF`.
-5. **Komponen `<LedgerPagination />` Universal & Paginasi Ringkas Ekstensi:**
-   - **Web App (`web/src/components/LedgerPagination.tsx`):** Wajib hadir di bawah seluruh tabel dan daftar item: teks kiri `Menampilkan X-Y dari Z <item>`, pemilih baris (`10 / 25 / 50`, default `10`), tombol `< Sebelumnya`, deret nomor halaman dengan elipsis `1 2 3 4 5 ... N` (halaman aktif `#1A1918` teks putih), dan `Berikutnya >`. Wajib reset ke halaman `1` otomatis saat filter/pencarian/tab berubah.
-   - **Chrome Extension (Side Panel & SRP Overlay):** Paginasi ringkas `< 1 2 3 >` + keterangan halaman aktif, tanpa daftar panjang tak berujung.
-6. **Fokus Mode Pembeli (Tanpa Watchlist & Riwayat Harga):**
-   - Mode Pembeli difokuskan ketat pada 3 hal praktis: *(1) Cek Kelayakan Produk (`LAYAK BELI` / `PERLU CEK` / `TUNDA`)*, *(2) Perbandingan Harga 4 Marketplace*, dan *(3) Ringkasan Ulasan & Garansi*. Fitur Watchlist Pembeli dan Riwayat Harga dihentikan dari antarmuka agar pengalaman belanja tetap ringan.
+1. **Floating Top Pill Navigation Shell (`web/src/components/AppShell.tsx`):**
+   - Kiri: Pil logo `/logo.jpeg` + nama produk `Shopping Intelligence`.
+   - Tengah: Pil navigasi horizontal (`Ringkasan`, `Riset Pasar`, `Riset Produk`, `Riset Toko`, `HPP & AI`, `Cek Pembeli`) plus menu `Lainnya` (`Tren Historis`, `Insight AI`, `Pengaturan API`).
+   - Kanan: Tombol bulat utilitas (`42px`) untuk sinkronisasi ekstensi dan asisten AI, serta pil akun (`Mode Tamu (Lokal)` / `Cloud Tersinkron` + popover `Masuk Google` / `Keluar`).
+   - Mobile (`< 1024px`): Tombol menu `44px x 44px` membuka drawer responsif dengan dukungan tombol `Escape`.
+2. **Widget Grafis Non-Generic (`web/src/components/BentoCharts.tsx`):**
+   - `<AnalyticsPillBarChart />`: Batang vertikal kapsul dengan puncak tertinggi disorot vermilion `#E8531D` plus kurva tren halus dan angka sorotan riil di sisi kiri.
+   - `<MarketplaceSegmentedRing />`: Cincin 360 derajat bersegmen berjarak (`strokeLinecap="round"`) berdasarkan data riil 4 marketplace.
+   - `<SegmentedCapsuleMeter />`: Meteran kapsul vertikal tersegmentasi (`14` segmen) untuk rasio kelayakan SKU dan distribusi kategori.
+3. **Arsitektur Tanpa Scroll Berlebih (`/riset-toko` & `/riset-produk`):**
+   - `/riset-toko`: 1 bar ringkas header toko + 4 metrik horizontal dalam satu kartu, diikuti 5 tab bersih (`Ringkasan & Grafik`, `Katalog & Stok Habis`, `Cermin 4 Marketplace`, `Ulasan Toko`, `Tren Historis`). Tab pertama menampilkan grafik pita harga + kartu gelap Pareto Health dalam rasio 8:4.
+   - `/riset-produk`: Grid 2-kolom kartu SKU ringkas menampilkan thumbnail, badge verdict, 3 metrik kunci, `<SegmentedCapsuleMeter />`, dan kontrol `Detail & HPP` yang melipat input teknis HPP/catatan/SEO/Bedah agar tidak menumpuk.
+   - `<LedgerPagination />` wajib tetap hadir di seluruh daftar data.
+
+---
+
+## 5. Decision Ledger (`R-31`: Alasan Satu Baris per Keputusan)
+
+- **Mengapa palet `#F3F3F1` + `#161615` + `#E8531D`:** Menurunkan kelelahan mata pada layar analisis angka padat dan menyambungkan antarmuka langsung ke karakter logo `logo.jpeg`.
+- **Mengapa `DM Sans` + `tabular-nums`:** Bobot medium dengan tracking rapat `-0.03em` menjaga judul tenang seperti jurnal analitik sementara `tabular-nums` meluruskan perbandingan harga Rupiah.
+- **Mengapa Top Floating Pill Nav menggantikan Sidebar Kiri:** Menghilangkan pemotongan label di sidebar sempit dan memberi ruang horizontal penuh bagi tabel/grid 2-kolom riset tanpa mendorong konten ke bawah.
+- **Mengapa asimetri 8:4 + satu `.carbon-focus-card` per layar:** Mengarahkan perhatian ke satu titik aksi terpenting (kesiapan riset di `/` dan skor kesehatan Pareto di `/riset-toko`) alih-alih menyebar 4 kartu statistik identik.
+- **Mengapa kartu SKU 2-kolom dengan laci `Detail & HPP`:** Mengurangi tinggi scroll `/riset-produk` secara drastis namun tetap menjaga kontrol input HPP, catatan, AI SEO, dan Cek 4 Marketplace tersedia dalam 1 klik.
+- **Mengapa ikon fungsional selektif (`R-04`):** Setiap ikon (keranjang, toko, kalkulator, grafik) merujuk langsung ke tindakan nyata tanpa ikon dekoratif acak di kartu fitur.
