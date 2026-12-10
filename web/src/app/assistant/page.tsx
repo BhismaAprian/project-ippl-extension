@@ -87,6 +87,7 @@ export default function AssistantPage() {
   } | null>(null);
   const [offerPage, setOfferPage] = useState(1);
   const [offerPageSize, setOfferPageSize] = useState(10);
+  const [activeAssistantTab, setActiveAssistantTab] = useState<'audit' | 'chat'>('audit');
 
   useEffect(() => {
     if (workspacePdpAudit?.product) {
@@ -251,17 +252,14 @@ export default function AssistantPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Header (No Eyebrow Above H1) */}
       <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#D44318]">
-            Intelijen Pembeli
-          </p>
           <h1 className="text-2xl sm:text-[28px] font-bold text-[#1A1918] tracking-tight">
             Audit Produk, Pembanding 4 Marketplace &amp; AI Bundler
           </h1>
           <p className="text-sm text-[#52524C]">
-            Validasi skor kelayakan deal sebelum membayar, cari harga termurah lintas marketplace, dan rakit paket sesuai anggaran tanpa auto-checkout.
+            Validasi skor kelayakan deal sebelum membayar, cari harga termurah lintas marketplace, dan rakit paket sesuai anggaran.
           </p>
         </div>
 
@@ -285,6 +283,43 @@ export default function AssistantPage() {
           </button>
         </div>
       </section>
+
+      {/* Focused 2-Tab Switcher (Anti-Fatigue) */}
+      <div
+        role="tablist"
+        aria-label="Bagian Cek Produk Pembeli"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-white border border-[#E7E6E1]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeAssistantTab === 'audit'}
+          onClick={() => setActiveAssistantTab('audit')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeAssistantTab === 'audit'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Cek Produk &amp; 4 Marketplace
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeAssistantTab === 'chat'}
+          onClick={() => setActiveAssistantTab('chat')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeAssistantTab === 'chat'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Asisten Belanja &amp; Paket
+        </button>
+      </div>
+
+      {activeAssistantTab === 'audit' ? (
+        <>
 
       {/* Pilar 1 & 3 Pembeli: Kelayakan Produk + Ringkasan Ulasan & Garansi (Zero Full-Orange Card) */}
       {pdpAudit && pdpAudit.product && (() => {
@@ -600,8 +635,9 @@ export default function AssistantPage() {
           );
         })()}
       </section>
-
-      {/* AI Conversational Bundler + Daftar Paket */}
+        </>
+      ) : (
+      /* AI Conversational Bundler + Daftar Paket */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <section
           aria-label="Percakapan asisten belanja"
@@ -786,6 +822,7 @@ export default function AssistantPage() {
           )}
         </section>
       </div>
+      )}
     </div>
   );
 }

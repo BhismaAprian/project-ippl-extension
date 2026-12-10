@@ -124,7 +124,7 @@ export function MarketResearchWorkspace() {
   const [searchQuery, setSearchQuery] = useState('');
   const [tablePage, setTablePage] = useState(1);
   const [tablePageSize, setTablePageSize] = useState(10);
-  const [activeTab, setActiveTab] = useState<'overview' | 'trends'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'ai_compare' | 'trends'>('overview');
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({});
@@ -552,10 +552,10 @@ export function MarketResearchWorkspace() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-4 border-t border-[#E6E6E0]">
-          <div className="md:col-span-5">
-            <label htmlFor="select-keyword-main" className="block text-xs font-semibold text-[#52524C] mb-1.5">
-              Keyword Utama
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#E6E6E0]">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+            <label htmlFor="select-keyword-main" className="text-xs font-semibold text-[#52524C] shrink-0">
+              Keyword Aktif:
             </label>
             <select
               id="select-keyword-main"
@@ -567,7 +567,7 @@ export function MarketResearchWorkspace() {
                 setBucketFilter(null);
                 if (compareId === e.target.value) setCompareId('');
               }}
-              className="field-input font-semibold"
+              className="field-input font-semibold max-w-md"
             >
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -577,33 +577,12 @@ export function MarketResearchWorkspace() {
             </select>
           </div>
 
-          <div className="md:col-span-5">
-            <label htmlFor="select-keyword-compare" className="block text-xs font-semibold text-[#52524C] mb-1.5">
-              Bandingkan Dengan Keyword Ke-2 (Opsional)
-            </label>
-            <select
-              id="select-keyword-compare"
-              value={compareId}
-              onChange={(e) => setCompareId(e.target.value)}
-              className="field-input"
-            >
-              <option value="">-- Tidak dibandingkan --</option>
-              {sessions
-                .filter((s) => s.id !== activeSession?.id)
-                .map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.keyword} ({s.marketplace.toUpperCase()} · {s.items.length} produk)
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="md:col-span-2 flex items-end">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs">
             <button
               type="button"
               onClick={handleDeleteLocalSession}
               disabled={!activeSession}
-              className="btn-secondary w-full text-xs text-red-700 min-h-[42px]"
+              className="btn-secondary text-xs text-red-700 min-h-[38px]"
             >
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Hapus Sesi</span>
@@ -612,11 +591,11 @@ export function MarketResearchWorkspace() {
         </div>
       </section>
 
-      {/* Anti-Scroll Top Sub-Tabs */}
+      {/* Focused 4-Tab Switcher (Anti-Fatigue) */}
       <div
         role="tablist"
         aria-label="Bagian Riset Pasar"
-        className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-full bg-white border border-[#E6E6E0]"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-white border border-[#E6E6E0]"
       >
         <button
           type="button"
@@ -627,7 +606,29 @@ export function MarketResearchWorkspace() {
             activeTab === 'overview' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
           }`}
         >
-          Ringkasan &amp; Produk
+          Ringkasan &amp; Grafik
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'products'}
+          onClick={() => setActiveTab('products')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeTab === 'products' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
+          }`}
+        >
+          Daftar Produk ({filteredTableItems.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ai_compare'}
+          onClick={() => setActiveTab('ai_compare')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeTab === 'ai_compare' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
+          }`}
+        >
+          AI &amp; Perbandingan
         </button>
         <button
           type="button"
@@ -638,7 +639,7 @@ export function MarketResearchWorkspace() {
             activeTab === 'trends' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
           }`}
         >
-          Tren Historis &amp; Snapshot ({(
+          Tren Historis ({(
             keywordHistory[activeSession.id] ||
             keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
             []
@@ -646,23 +647,10 @@ export function MarketResearchWorkspace() {
         </button>
       </div>
 
-      {activeTab === 'trends' ? (
-        <HistoricalTrendDiffPanel
-          mode="keyword"
-          title={`${activeSession.keyword} (${activeSession.marketplace.toUpperCase()})`}
-          snapshots={
-            keywordHistory[activeSession.id] ||
-            keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
-            []
-          }
-          onCaptureSnapshot={() => captureKeywordSnapshot(activeSession, { forceSnapshot: true })}
-        />
-      ) : (
-        <>
-          {keywordVsData && <EntityComparisonVsPanel data={keywordVsData} />}
-
-          {/* Kartu Skor Peluang & 4 Diagnostik Ramah Awam */}
-          <section aria-label="Diagnosis Peluang Pasar Awam" className="ledger-card p-5 space-y-4">
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          {/* Kartu Skor Peluang & 4 Diagnostik Ramah Awam + Compact 4-Metric Strip */}
+          <section aria-label="Diagnosis Peluang Pasar Awam" className="ledger-card p-5 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="flex items-center gap-3.5">
                 <div className="w-16 h-16 rounded-2xl bg-[#FFF8F5] border border-[#D44318]/30 flex flex-col items-center justify-center shrink-0">
@@ -695,6 +683,29 @@ export function MarketResearchWorkspace() {
                     </span>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1 border-t border-[#E6E6E0] text-xs tabular-nums">
+              <div className="ledger-subcard px-3.5 py-2.5">
+                <span className="text-[11px] text-[#52524C] block">Produk Dianalisis</span>
+                <strong className="text-base font-semibold text-[#161615]">{kpis.totalAnalyzed} SKU</strong>
+              </div>
+              <div className="ledger-subcard px-3.5 py-2.5">
+                <span className="text-[11px] text-[#52524C] block">Median Harga</span>
+                <strong className="text-base font-semibold text-[#D44318]">{formatRp(kpis.medianPrice)}</strong>
+              </div>
+              <div className="ledger-subcard px-3.5 py-2.5">
+                <span className="text-[11px] text-[#52524C] block">Rentang Harga</span>
+                <strong className="text-sm font-semibold text-[#161615]">
+                  {formatShortRp(kpis.minPrice)} - {formatShortRp(kpis.maxPrice)}
+                </strong>
+              </div>
+              <div className="ledger-subcard px-3.5 py-2.5">
+                <span className="text-[11px] text-[#52524C] block">Rating Rata-rata</span>
+                <strong className="text-base font-semibold text-[#161615]">
+                  {kpis.avgRating ? `${kpis.avgRating} / 5` : '-'}
+                </strong>
               </div>
             </div>
 
@@ -735,100 +746,6 @@ export function MarketResearchWorkspace() {
             </div>
           </section>
 
-          {/* 8 KPI Ledger Grid (Clean Light Editorial Bento - Zero Full-Orange Card) */}
-      <section aria-label="8 Metrik Utama Pasar" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="ledger-highlight-card p-5 flex flex-col justify-between gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-[#52524C]">Estimasi Omzet Pasar (30 Hari)</span>
-            <span className="px-2 py-0.5 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-[11px] font-semibold text-[#1A1918] tabular-nums">
-              Skor {kpis.opportunityScore}/100
-            </span>
-          </div>
-          <div className="text-2xl sm:text-[32px] leading-none display-num text-[#1A1918]">
-            ~{formatShortRp(kpis.marketSizeEst30d)}
-          </div>
-          <div className="space-y-1.5">
-            <div className="h-2.5 rounded-[6px] hatch-neutral border border-[#E6E6E0]/70 overflow-hidden">
-              <div
-                className="h-full rounded-[5px] hatch-vermilion"
-                style={{ width: `${Math.min(100, Math.max(8, kpis.opportunityScore))}%` }}
-              />
-            </div>
-            <div className="text-xs text-[#52524C]">
-              Perkiraan penjualan seluruh toko/bln ({kpis.opportunityLabel})
-              {compareKpis ? ` · B: ~${formatShortRp(compareKpis.marketSizeEst30d)}` : ''}
-            </div>
-          </div>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Total Produk Dianalisa</span>
-          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
-            {kpis.totalAnalyzed}
-          </div>
-          <span className="text-xs text-[#52524C]">
-            {kpis.excludedCount > 0 ? `${kpis.excludedCount} outlier dikecualikan` : 'Semua listing aktif'}
-            {compareKpis ? ` • B: ${compareKpis.totalAnalyzed}` : ''}
-          </span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Rentang Harga Aktif</span>
-          <div className="text-lg sm:text-xl leading-snug display-num text-[#1A1918]">
-            {formatShortRp(kpis.minPrice)} - {formatShortRp(kpis.maxPrice)}
-          </div>
-          <span className="text-xs text-[#52524C]">
-            Minimum hingga tertinggi
-            {compareKpis ? ` • B: ${formatShortRp(compareKpis.minPrice)}-${formatShortRp(compareKpis.maxPrice)}` : ''}
-          </span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Median Harga Pasar</span>
-          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#D44318]">
-            {formatRp(kpis.medianPrice)}
-          </div>
-          <span className="text-xs text-[#52524C]">
-            Titik tengah kompetisi harga
-            {compareKpis ? ` • B: ${formatRp(compareKpis.medianPrice)}` : ''}
-          </span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Punya Penjualan 30 Hari</span>
-          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
-            {kpis.activeSales30dPct}%
-          </div>
-          <span className="text-xs text-[#52524C]">
-            ~{kpis.monthlySoldTotal.toLocaleString('id-ID')} pcs terjual/bln
-          </span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Rating Rata-rata</span>
-          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
-            {kpis.avgRating ? `${kpis.avgRating} / 5` : '-'}
-          </div>
-          <span className="text-xs text-[#52524C]">Kualitas ulasan rata-rata</span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Rentang Umur Listing</span>
-          <div className="text-xl sm:text-2xl leading-none display-num text-[#1A1918]">
-            {kpis.ageRangeLabel}
-          </div>
-          <span className="text-xs text-[#52524C]">Pemain terbaru hingga terlama</span>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-1.5">
-          <span className="text-xs font-medium text-[#52524C]">Toko Berbeda</span>
-          <div className="text-2xl sm:text-[30px] leading-none display-num text-[#1A1918]">
-            {kpis.uniqueShopCount}
-          </div>
-          <span className="text-xs text-[#52524C]">Penjual unik teridentifikasi</span>
-        </div>
-      </section>
-
       {/* 2 Chart Cards with 45deg Hatched Signature */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <div className="ledger-card p-6 space-y-4">
@@ -861,6 +778,7 @@ export function MarketResearchWorkspace() {
                     | undefined;
                   if (!payload) return;
                   setBucketFilter({ type: 'age', label: payload.label, min: payload.min, max: payload.max });
+                  setActiveTab('products');
                 }}
               >
                 <defs>
@@ -976,6 +894,7 @@ export function MarketResearchWorkspace() {
                     | undefined;
                   if (!payload) return;
                   setBucketFilter({ type: 'price', label: payload.label, min: payload.min, max: payload.max });
+                  setActiveTab('products');
                 }}
               >
                 <defs>
@@ -1048,9 +967,42 @@ export function MarketResearchWorkspace() {
           </div>
         </div>
       </section>
+        </div>
+      )}
 
-      {/* AI Market Strategist + Arbitrage 4 Marketplace */}
-      <section className="ledger-card p-6 space-y-5">
+      {activeTab === 'ai_compare' && (
+        <div className="space-y-6">
+          <section className="ledger-card p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-[#1A1918]">Bandingkan Dengan Kata Kunci Lain (VS)</h2>
+                <p className="text-xs text-[#52524C]">
+                  Pilih kata kunci ke-2 untuk melihat duel head-to-head peluang pasar, omzet rata-rata, dan monopoli.
+                </p>
+              </div>
+              <select
+                id="select-keyword-compare"
+                aria-label="Bandingkan Dengan Keyword Ke-2 (Opsional)"
+                value={compareId}
+                onChange={(e) => setCompareId(e.target.value)}
+                className="field-input max-w-sm"
+              >
+                <option value="">-- Tidak dibandingkan --</option>
+                {sessions
+                  .filter((s) => s.id !== activeSession?.id)
+                  .map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.keyword} ({s.marketplace.toUpperCase()} · {s.items.length} produk)
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </section>
+
+          {keywordVsData && <EntityComparisonVsPanel data={keywordVsData} />}
+
+          {/* AI Market Strategist + Arbitrage 4 Marketplace */}
+          <section className="ledger-card p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-bold text-[#1A1918] flex items-center gap-2">
@@ -1175,8 +1127,11 @@ export function MarketResearchWorkspace() {
           </div>
         )}
       </section>
+        </div>
+      )}
 
-      {/* 200+ Products Table */}
+      {activeTab === 'products' && (
+      /* 200+ Products Table */
       <section className="ledger-card p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
@@ -1365,7 +1320,19 @@ export function MarketResearchWorkspace() {
           itemLabel="produk"
         />
       </section>
-        </>
+      )}
+
+      {activeTab === 'trends' && (
+        <HistoricalTrendDiffPanel
+          mode="keyword"
+          title={`${activeSession.keyword} (${activeSession.marketplace.toUpperCase()})`}
+          snapshots={
+            keywordHistory[activeSession.id] ||
+            keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
+            []
+          }
+          onCaptureSnapshot={() => captureKeywordSnapshot(activeSession, { forceSnapshot: true })}
+        />
       )}
 
       <TitleGeneratorModal

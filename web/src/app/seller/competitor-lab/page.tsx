@@ -66,6 +66,7 @@ export default function CompetitorLabPage() {
   const [advisorLoading, setAdvisorLoading] = useState(false);
   const [advisorResult, setAdvisorResult] = useState<MarginAdvisorResult | null>(null);
   const [advisorError, setAdvisorError] = useState<string | null>(null);
+  const [activeLabTab, setActiveLabTab] = useState<'calculator' | 'reviews'>('calculator');
 
   const [simInput, setSimInput] = useState<MarginSimulationInput>({
     marketplace: 'shopee',
@@ -323,7 +324,42 @@ export default function CompetitorLabPage() {
         </button>
       </section>
 
+      {/* Focused 2-Tab Switcher (Anti-Fatigue) */}
+      <div
+        role="tablist"
+        aria-label="Bagian Kalkulator HPP & Ulasan"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-white border border-[#E7E6E1]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLabTab === 'calculator'}
+          onClick={() => setActiveLabTab('calculator')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeLabTab === 'calculator'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Kalkulator HPP &amp; Harga AI
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLabTab === 'reviews'}
+          onClick={() => setActiveLabTab('reviews')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeLabTab === 'reviews'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Pusat Ulasan &amp; SEO
+        </button>
+      </div>
+
       {/* Panel 1: Simulator Margin Bersih & Peringatan Harga AI */}
+      {activeLabTab === 'calculator' ? (
       <section className="ledger-card p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E6E6E0]">
           <div>
@@ -622,8 +658,8 @@ export default function CompetitorLabPage() {
           </div>
         )}
       </section>
-
-      {/* Panel 2: Pusat Ulasan Nyata & Strategi Listing (Database + AI) */}
+      ) : (
+      /* Panel 2: Pusat Ulasan Nyata & Strategi Listing (Database + AI) */
       <ReviewAuditStudio
         entityType="product"
         entityKey={matchedReviewRecord?.entityKey}
@@ -635,6 +671,7 @@ export default function CompetitorLabPage() {
         marketMedianPrice={marketMedianPrice}
         seedReviews={seedProductReviews}
       />
+      )}
     </div>
   );
 }

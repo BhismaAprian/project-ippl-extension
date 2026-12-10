@@ -698,15 +698,10 @@ export default function RisetProdukPage() {
                             size="md"
                           />
                           <div className="min-w-0 flex-1 space-y-1.5">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <MarketplaceBadge marketplace={item.marketplace} />
-                                <span className={`px-2 py-0.5 rounded-[8px] border text-[11px] font-semibold tabular-nums ${verdictBadgeCls}`}>
-                                  {evalRes.verdict} · {evalRes.score}
-                                </span>
-                              </div>
-                              <span className="text-[11px] font-semibold text-[#52524C] tabular-nums">
-                                Margin {evalRes.unitEconomics.netMarginPct}%
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <MarketplaceBadge marketplace={item.marketplace} />
+                              <span className={`px-2 py-0.5 rounded-[8px] border text-[11px] font-semibold tabular-nums ${verdictBadgeCls}`}>
+                                {evalRes.verdict} · {evalRes.score}
                               </span>
                             </div>
 
@@ -719,26 +714,17 @@ export default function RisetProdukPage() {
                               <span>{item.title}</span>
                               <ExternalLink className="w-3 h-3 shrink-0 mt-1" aria-hidden="true" />
                             </a>
-
-                            <div className="text-[11px] text-[#52524C] truncate">
-                              {item.shopName || 'Toko Marketplace'}
-                              {item.sourceKeyword ? ` · Keyword: ${item.sourceKeyword}` : ''}
-                            </div>
                           </div>
                         </div>
 
-                        {/* Middle Metrics & Segmented Meter */}
+                        {/* Middle Metrics & Segmented Meter (Calm 2-Metric Resting Row) */}
                         <div className="ledger-subcard px-3.5 py-2.5 space-y-2">
-                          <div className="grid grid-cols-3 gap-2 text-xs tabular-nums">
+                          <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
                             <div>
                               <span className="block text-[10px] text-[#787871]">Harga Jual</span>
                               <strong className="text-[#161615]">{formatRp(item.price)}</strong>
                             </div>
-                            <div>
-                              <span className="block text-[10px] text-[#787871]">Terjual / Bln</span>
-                              <strong className="text-[#161615]">{item.monthlySoldEst || 0} pcs</strong>
-                            </div>
-                            <div>
+                            <div className="text-right">
                               <span className="block text-[10px] text-[#787871]">Omzet / Bln</span>
                               <strong className="text-[#E8531D]">~{formatShortRp(item.monthlyRevenueEst || 0)}</strong>
                             </div>
@@ -801,6 +787,12 @@ export default function RisetProdukPage() {
                         {/* Collapsible Technical Detail & Editing Drawer */}
                         {isExpanded && (
                           <div className="ledger-subcard p-3.5 space-y-3 text-xs border-[#161615]/20">
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7E6E1] text-[11px] text-[#52524C]">
+                              <span>{item.shopName || 'Toko Marketplace'}{item.sourceKeyword ? ` · Keyword: ${item.sourceKeyword}` : ''}</span>
+                              <span className="font-semibold text-[#161615] tabular-nums">
+                                {item.monthlySoldEst || 0} pcs/bln · Margin {evalRes.unitEconomics.netMarginPct}%
+                              </span>
+                            </div>
                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 items-end tabular-nums">
                               <div>
                                 <label htmlFor={`hpp-${item.id}`} className="block text-[10px] text-[#52524C] mb-1">
