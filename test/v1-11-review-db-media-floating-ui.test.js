@@ -79,7 +79,7 @@ test('v1.11.0 T15.5: Extension TikTok Shop / Shop|Tokopedia classification, UMD-
     assert.equal(classifier.classifyPageType('https://www.tiktok.com/@user/video/999').pageType, 'OTHER');
 
     const manifest = JSON.parse(readRel('extension/manifest.json'));
-    assert.equal(manifest.version, '1.11.0');
+    assert.match(manifest.version, /^1\.(11|12)\.\d+$/);
     assert.ok(manifest.host_permissions.includes('https://shop.tiktok.com/*'));
     assert.ok(manifest.host_permissions.includes('https://shop-id.tokopedia.com/*'));
 
@@ -114,8 +114,9 @@ test('v1.11.0 T15.6-T15.8: 4-MP thumbnails, Floating Shell, /tren-historis, Revi
     assert.ok(shell.includes('floating-shell-panel'));
     assert.ok(shell.includes('/tren-historis'));
 
+    const manifest = JSON.parse(readRel('extension/manifest.json'));
     const zipScript = readRel('scripts/build-cws-zip.js');
-    assert.ok(zipScript.includes("RELEASE_VERSION = '1.11.0'"));
+    assert.ok(zipScript.includes(`RELEASE_VERSION = '${manifest.version}'`));
 
     const uiFiles = [
         'web/src/components/AppShell.tsx',

@@ -278,7 +278,7 @@ test('v1.10.0 T14.8: Governance, SPEC invariants & zero UI em-dashes', () => {
 
     const manifest = JSON.parse(readRel('extension/manifest.json'));
     const zipScript = readRel('scripts/build-cws-zip.js');
-    assert.match(manifest.version, /^1\.(10|11)\.\d+$/);
+    assert.match(manifest.version, /^1\.(10|11|12)\.\d+$/);
     assert.ok(zipScript.includes(`RELEASE_VERSION = '${manifest.version}'`));
 
     const uiFiles = [

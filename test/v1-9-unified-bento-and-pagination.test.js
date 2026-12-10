@@ -180,7 +180,7 @@ test('v1.9.0 Governance, UMD-Lite, CSP & Version Sync Invariants', () => {
 
     const manifest = JSON.parse(readRel('extension/manifest.json'));
     const zipScript = readRel('scripts/build-cws-zip.js');
-    assert.match(manifest.version, /^1\.(9|10|11)\.\d+$/);
+    assert.match(manifest.version, /^1\.(9|10|11|12)\.\d+$/);
     assert.ok(zipScript.includes(`RELEASE_VERSION = '${manifest.version}'`));
 
     const srpOverlay = readRel('extension/content/srp-inpage-overlay.js');
