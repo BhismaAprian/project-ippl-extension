@@ -5,23 +5,26 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  ArrowUpRight,
+  Check,
   FolderKanban,
-  KeyRound,
-  Microscope,
-  Search,
-  ShoppingCart,
-  Sparkles,
-  Store
+  Search
 } from 'lucide-react';
-import { computeDashboardKpis, formatRp, formatShortRp } from '@/lib/market-analytics';
+import {
+  computeDashboardKpis,
+  evaluateSellerProductVerdict,
+  formatRp,
+  formatShortRp
+} from '@/lib/market-analytics';
 import { useUserRole } from '@/components/RoleContext';
 import { useWorkspace } from '@/components/WorkspaceContext';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { ProductThumbnail } from '@/components/ProductThumbnail';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import {
-  MarketplaceSemiDonut,
-  SmoothTrendLineCard,
-  StripedProgressList,
+  AnalyticsPillBarChart,
+  MarketplaceSegmentedRing,
+  SegmentedCapsuleMeter,
   type MarketplaceSliceItem
 } from '@/components/BentoCharts';
 
@@ -42,7 +45,8 @@ export default function CommandCenterDashboardPage() {
 
   const [sessionSearch, setSessionSearch] = useState('');
   const [sessionPage, setSessionPage] = useState(1);
-  const [sessionPageSize, setSessionPageSize] = useState(10);
+  const [sessionPageSize, setSessionPageSize] = useState(8);
+  const [activeHomeTab, setActiveHomeTab] = useState<'overview' | 'sessions'>('overview');
 
   const activeKpis = useMemo(
     () => computeDashboardKpis(activeSession?.items || [], activeSession?.excludedIds || []),
@@ -86,14 +90,14 @@ export default function CommandCenterDashboardPage() {
 
     for (const s of sessions) {
       const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
-      const mp = s.marketplace === 'tokopedia' || s.marketplace === 'lazada' || s.marketplace === 'blibli'
-        ? s.marketplace
-        : 'shopee';
+      const mp =
+        s.marketplace === 'tokopedia' || s.marketplace === 'lazada' || s.marketplace === 'blibli'
+          ? s.marketplace
+          : 'shopee';
       counts[mp] += sk.totalAnalyzed || s.items?.length || 0;
       revs[mp] += sk.marketSizeEst30d || 0;
     }
 
-    const totalRev = Object.values(revs).reduce((a, b) => a + b, 0);
     const items: MarketplaceSliceItem[] = [
       { key: 'shopee', label: 'Shopee', count: counts.shopee, revenueIdr: revs.shopee },
       { key: 'tokopedia', label: 'Tokopedia', count: counts.tokopedia, revenueIdr: revs.tokopedia },
@@ -101,45 +105,90 @@ export default function CommandCenterDashboardPage() {
       { key: 'blibli', label: 'Blibli', count: counts.blibli, revenueIdr: revs.blibli }
     ];
 
-    const bars = [
-      {
-        key: 'shopee',
-        label: 'Shopee',
-        pct: totalRev > 0 ? Math.round((revs.shopee / totalRev) * 100) : 0,
-        valueText: formatShortRp(revs.shopee),
-        variant: 'vermilion' as const
-      },
-      {
-        key: 'tokopedia',
-        label: 'Tokopedia',
-        pct: totalRev > 0 ? Math.round((revs.tokopedia / totalRev) * 100) : 0,
-        valueText: formatShortRp(revs.tokopedia),
-        variant: 'carbon' as const
-      },
-      {
-        key: 'lazada',
-        label: 'Lazada & Blibli',
-        pct: totalRev > 0 ? Math.round(((revs.lazada + revs.blibli) / totalRev) * 100) : 0,
-        valueText: formatShortRp(revs.lazada + revs.blibli),
-        variant: 'muted' as const
+    const totalRev = Object.values(revs).reduce((a, b) => a + b, 0);
+    return { items, totalRev };
+  }, [sessions]);
+
+  const pillBars = useMemo(() => {
+    return sessions.slice(0, 6).map((s) => {
+      const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
+      return {
+        key: s.id,
+        label: s.keyword,
+        value: sk.marketSizeEst30d,
+        formatted: formatShortRp(sk.marketSizeEst30d)
+      };
+    });
+  }, [sessions]);
+
+  const projectSummaries = useMemo(() => {
+    return projects.slice(0, 3).map((proj) => {
+      const list = proj.products || [];
+      const prices = list.map((p) => Number(p.price) || 0).filter((p) => p > 0);
+      const minP = prices.length > 0 ? Math.min(...prices) : null;
+      const officialCount = list.filter((p) => p.isOfficial).length;
+      const officialShare = list.length > 0 ? (officialCount / list.length) * 100 : 0;
+
+      let goCount = 0;
+      let estRev = 0;
+      for (const item of list) {
+        const res = evaluateSellerProductVerdict(item, {
+          marketOfficialSharePct: officialShare,
+          marketMinPrice: minP
+        });
+        if (res.verdict === 'GO') goCount += 1;
+        estRev += Number(item.monthlyRevenueEst) || 0;
       }
-    ];
 
-    return { items, bars, totalRev };
-  }, [sessions]);
+      const goPct = list.length > 0 ? Math.round((goCount / list.length) * 100) : 0;
+      const cover = list.find((p) => p.storedImageUrl || p.imageUrl) || list[0] || null;
+      return {
+        project: proj,
+        count: list.length,
+        goPct,
+        estRev,
+        cover
+      };
+    });
+  }, [projects]);
 
-  const trendPoints = useMemo(() => {
-    return sessions
-      .slice()
-      .reverse()
-      .map((s) => {
-        const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
-        return {
-          label: s.keyword.slice(0, 12),
-          value: sk.marketSizeEst30d
-        };
-      });
-  }, [sessions]);
+  const readinessTasks = useMemo(
+    () => [
+      {
+        label: 'Hubungkan ekstensi Chrome',
+        meta: extensionStatus.connected ? `Aktif v${extensionStatus.version || '1.12'}` : 'Buka halaman toko/pencarian',
+        done: extensionStatus.connected,
+        href: '/settings/api'
+      },
+      {
+        label: 'Panen sesi riset kata kunci',
+        meta: `${sessions.length} sesi tersimpan`,
+        done: sessions.length > 0,
+        href: '/riset-pasar'
+      },
+      {
+        label: 'Simpan kandidat ke folder produk',
+        meta: `${totalSavedProducts} SKU tersimpan`,
+        done: totalSavedProducts > 0,
+        href: '/riset-produk'
+      },
+      {
+        label: 'Analisa katalog toko kompetitor',
+        meta: `${shops.length} toko dianalisa`,
+        done: shops.length > 0,
+        href: '/riset-toko'
+      },
+      {
+        label: 'Cek kelayakan produk pembeli',
+        meta: pdpAudit?.product ? pdpAudit.product.title.slice(0, 28) : 'Belum ada audit PDP',
+        done: Boolean(pdpAudit?.product),
+        href: '/assistant'
+      }
+    ],
+    [extensionStatus.connected, extensionStatus.version, sessions.length, totalSavedProducts, shops.length, pdpAudit?.product]
+  );
+
+  const completedTasks = readinessTasks.filter((t) => t.done).length;
 
   const filteredSessions = useMemo(() => {
     const q = sessionSearch.trim().toLowerCase();
@@ -156,187 +205,231 @@ export default function CommandCenterDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Executive Header */}
-      <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold uppercase tracking-[0.06em] text-[#D44318]">
-            Ringkasan {role === 'seller' ? 'Penjual' : 'Pembeli'}
-          </p>
-          <h1 className="text-2xl sm:text-[30px] font-bold text-[#1A1918] tracking-tight">
-            Pusat Pantau Riset &amp; Keputusan Belanja
+      {/* Compact Header Strip (No Eyebrow Above H1) */}
+      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <h1 className="text-[28px] sm:text-[34px] font-medium text-[#161615] tracking-[-0.03em] leading-tight">
+            Ringkasan
           </h1>
-          <p className="text-sm text-[#52524C] max-w-2xl">
-            Lihat ukuran pasar, bandingkan peluang produk, dan cek kelayakan harga dalam tampilan yang mudah dibaca.
+          <p className="text-sm text-[#52524C]">
+            Halo {authUser?.fullName || (role === 'seller' ? 'Penjual' : 'Pembeli')}, pantau hasil riset pasar, folder produk, dan toko pesaing dari sini.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Link href="/riset-pasar" className="btn-primary text-xs min-h-[40px]">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Tampilan Ringkasan"
+            className="inline-flex items-center p-1 rounded-full bg-white border border-[#E7E6E1]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeHomeTab === 'overview'}
+              onClick={() => setActiveHomeTab('overview')}
+              className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                activeHomeTab === 'overview'
+                  ? 'bg-[#161615] text-white'
+                  : 'text-[#52524C] hover:text-[#161615]'
+              }`}
+            >
+              Ringkasan Visual
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeHomeTab === 'sessions'}
+              onClick={() => setActiveHomeTab('sessions')}
+              className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                activeHomeTab === 'sessions'
+                  ? 'bg-[#161615] text-white'
+                  : 'text-[#52524C] hover:text-[#161615]'
+              }`}
+            >
+              Daftar Sesi ({sessions.length})
+            </button>
+          </div>
+          <Link href="/riset-pasar" className="btn-primary text-xs min-h-[42px]">
             <span>Buka Riset Pasar</span>
             <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Link>
-          <Link href="/assistant" className="btn-secondary text-xs min-h-[40px]">
-            <ShoppingCart className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Cek Produk Pembeli</span>
-          </Link>
         </div>
       </section>
 
-      {/* New Cloud Account Empty Guidance */}
-      {authUser && sessions.length === 0 && projects.length === 0 && shops.length === 0 && (
-        <section className="ledger-card p-6 space-y-3" aria-label="Panduan Mulai Cepat Akun Baru">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-[#1A1918]">
-                Akun Google Anda Terhubung. Siap Menerima Panen Data Nyata
-              </h2>
-              <p className="text-xs text-[#52524C] mt-0.5">
-                Data contoh disembunyikan agar akun Anda bersih. Mulai cari produk dari ekstensi untuk mengisi laporan ini.
-              </p>
-            </div>
-            <Link href="/riset-produk" className="btn-primary text-xs min-h-[38px] shrink-0">
-              Buat Folder Riset Pertama
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs text-[#52524C]">
-            <div className="ledger-subcard p-3.5">
-              <strong className="text-[#1A1918] block mb-1">1. Riset Pasar (SRP)</strong>
-              Cari kata kunci di 4 marketplace lalu klik tombol + Muat lebih banyak.
-            </div>
-            <div className="ledger-subcard p-3.5">
-              <strong className="text-[#1A1918] block mb-1">2. Riset Produk &amp; Toko</strong>
-              Klik + Riset Produk atau Analisa Toko Ini untuk menyimpan data ke cloud.
-            </div>
-            <div className="ledger-subcard p-3.5">
-              <strong className="text-[#1A1918] block mb-1">3. Cek Produk Pembeli</strong>
-              Buka Side Panel di halaman produk untuk cek skor kelayakan dan perbandingan harga.
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Tier 1 Bento Row: Semi-Donut + Market Size & Striped Progress + Trend Chart */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-4 ledger-card p-6">
-          <MarketplaceSemiDonut
-            items={mpBreakdown.items}
-            totalLabel="Produk Tersimpan"
-            subtitle="Sebaran produk hasil riset di 4 marketplace"
-          />
-        </div>
-
-        <div className="lg:col-span-8 ledger-card p-6 flex flex-col justify-between gap-5">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 pb-4 border-b border-[#E6E6E0]">
-            <div className="space-y-1">
-              <span className="text-xs font-semibold text-[#52524C]">
-                Estimasi Omzet Pasar (30 Hari) · {activeSession?.keyword || 'Semua Sesi'}
-              </span>
-              <div className="text-[32px] leading-none display-num text-[#1A1918]">
-                ~{formatShortRp(activeSession ? activeKpis.marketSizeEst30d : mpBreakdown.totalRev)}
+      {activeHomeTab === 'overview' ? (
+        <>
+          {/* Main Asymmetric 12-Col Workspace (Focused 1-Viewport View) */}
+          <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+            <div className="lg:col-span-8 grid grid-cols-1 md:grid-cols-12 gap-5">
+              <div className="md:col-span-7">
+                <AnalyticsPillBarChart
+                  title="Statistik Omzet Pasar"
+                  subtitle="Estimasi penjualan bulanan dari sesi kata kunci tersimpan"
+                  highlightValue={
+                    activeSession
+                      ? `${activeKpis.opportunityScore}/100`
+                      : `${sessions.length} Sesi`
+                  }
+                  highlightCaption={
+                    activeSession
+                      ? `Skor peluang "${activeSession.keyword}" dengan harga median ${formatRp(activeKpis.medianPrice)}`
+                      : 'Buka pencarian Shopee, Tokopedia, Lazada, atau Blibli lalu klik panen di ekstensi.'
+                  }
+                  bars={pillBars}
+                  actionSlot={
+                    <Link
+                      href="/riset-pasar"
+                      className="px-3 py-1.5 rounded-full border border-[#E7E6E1] bg-[#F7F7F5] hover:border-[#161615] text-[11px] font-semibold text-[#161615] shrink-0"
+                    >
+                      Detail
+                    </Link>
+                  }
+                  emptyMessage="Belum ada sesi kata kunci. Kumpulkan data lewat pencarian marketplace di Chrome Extension."
+                />
               </div>
-              <p className="text-xs text-[#52524C]">
-                Perkiraan total penjualan seluruh toko dalam sebulan (Median {formatRp(activeKpis.medianPrice)})
-              </p>
+
+              <div className="md:col-span-5">
+                <MarketplaceSegmentedRing
+                  items={mpBreakdown.items}
+                  title="Sebaran Marketplace"
+                  subtitle="Proporsi produk riset antar kanal"
+                  totalLabel="Produk"
+                  headerAction={
+                    <Link
+                      href="/riset-pasar"
+                      aria-label="Buka rincian sebaran pasar"
+                      className="w-9 h-9 rounded-full border border-[#E7E6E1] bg-white hover:border-[#161615] inline-flex items-center justify-center text-[#161615] shrink-0"
+                    >
+                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                  }
+                />
+              </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="px-2.5 py-1 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-xs font-semibold text-[#1A1918] tabular-nums">
-                Skor Peluang {activeKpis.opportunityScore}/100
-              </span>
-              <Link href="/riset-pasar" className="btn-secondary text-xs min-h-[36px] px-3 py-1.5">
-                Rincian
+
+            {/* Right 4 Cols: Standalone Carbon Readiness Checklist (Calm Anchor) */}
+            <div className="lg:col-span-4 carbon-focus-card p-5 sm:p-6 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">Kesiapan Data Riset</h2>
+                  <p className="text-[11px] text-white/65 mt-0.5">Progres sumber data aktif</p>
+                </div>
+                <span className="text-xs font-semibold text-white/85 tabular-nums px-2.5 py-1 rounded-full bg-white/10">
+                  {completedTasks}/{readinessTasks.length}
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {readinessTasks.map((task) => (
+                  <Link
+                    key={task.label}
+                    href={task.href}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[14px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-white truncate">{task.label}</div>
+                      <div className="text-[11px] text-white/65 truncate">{task.meta}</div>
+                    </div>
+                    <span
+                      aria-hidden="true"
+                      className={`w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0 ${
+                        task.done
+                          ? 'bg-[#E8531D] text-white'
+                          : 'border border-white/25 bg-transparent'
+                      }`}
+                    >
+                      {task.done && <Check className="w-3 h-3" />}
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Row 2: Folder Riset Produk (Compact 3-Col Row) */}
+          <section className="ledger-card p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-[#161615] tracking-tight">
+                  Folder Riset Produk
+                </h2>
+                <p className="text-xs text-[#52524C] mt-0.5 tabular-nums">
+                  {projects.length} folder · {totalSavedProducts} produk kandidat tersimpan
+                </p>
+              </div>
+              <Link
+                href="/riset-produk"
+                className="btn-secondary text-xs min-h-[38px] px-3.5 py-1.5"
+              >
+                <FolderKanban className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Kelola Semua</span>
               </Link>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
-            <div className="md:col-span-5">
-              <StripedProgressList entries={mpBreakdown.bars} />
-            </div>
-            <div className="md:col-span-7">
-              <SmoothTrendLineCard
-                points={trendPoints}
-                title="Perkembangan Omzet Kata Kunci"
-                subtitle="Perbandingan estimasi omzet antar sesi riset"
-                valueFormatter={(v) => formatShortRp(v)}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
+            {projectSummaries.length === 0 ? (
+              <div className="ledger-subcard p-6 text-center space-y-2">
+                <p className="text-xs text-[#52524C]">
+                  Belum ada folder riset produk. Simpan produk pesaing lewat tombol + Riset Produk untuk membandingkan margin dan keluhan.
+                </p>
+                <Link href="/riset-produk" className="btn-primary text-xs min-h-[38px]">
+                  + Buat Folder Pertama
+                </Link>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {projectSummaries.map((entry) => {
+                  const tone =
+                    entry.goPct >= 60 ? 'vermilion' : entry.goPct >= 30 ? 'amber' : 'carbon';
+                  return (
+                    <Link
+                      key={entry.project.id}
+                      href="/riset-produk"
+                      className="ledger-subcard p-4 hover:border-[#161615] transition-colors flex flex-col justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <ProductThumbnail
+                          storedImageUrl={entry.cover?.storedImageUrl}
+                          imageUrl={entry.cover?.imageUrl}
+                          title={entry.project.name}
+                          marketplace={entry.cover?.marketplace || 'shopee'}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-semibold text-[#161615] truncate">
+                            {entry.project.name}
+                          </div>
+                          <div className="text-[11px] text-[#52524C] tabular-nums">
+                            {entry.count} produk · ~{formatShortRp(entry.estRev)}/bln
+                          </div>
+                        </div>
+                      </div>
 
-      {/* Tier 2 Bento Row: 3 Clean Summary Cards (Zero Full-Orange Block) */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="ledger-card ledger-highlight-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#52524C]">Folder Riset Produk</span>
-            <FolderKanban className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="text-[28px] leading-none display-num text-[#1A1918]">
-              {totalSavedProducts} Produk
-            </div>
-            <p className="text-xs text-[#52524C] mt-1.5">
-              Tersimpan rapi dalam {projects.length} folder validasi ide jualan.
-            </p>
-          </div>
-          <Link href="/riset-produk" className="text-xs font-semibold text-[#1A1918] hover:text-[#D44318]">
-            Kelola folder riset &rarr;
-          </Link>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#52524C]">Riset Toko Kompetitor</span>
-            <Store className="w-4 h-4 text-[#1A1918]" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="text-[28px] leading-none display-num text-[#1A1918]">
-              {shops.length} Toko
-            </div>
-            <p className="text-xs text-[#52524C] mt-1.5">
-              Lihat stok habis dan produk andalan dari toko kompetitor.
-            </p>
-          </div>
-          <Link href="/riset-toko" className="text-xs font-semibold text-[#1A1918] hover:text-[#D44318]">
-            Buka analisis toko &rarr;
-          </Link>
-        </div>
-
-        <div className="ledger-card p-5 flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#52524C]">Status Ekstensi &amp; Alat Cepat</span>
-            <Sparkles className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-          </div>
-          <div>
-            <div className="text-lg font-bold text-[#1A1918]">
-              {extensionStatus.connected ? `Terhubung (v${extensionStatus.version || '1.9'})` : 'Mode Lokal Siap'}
-            </div>
-            <p className="text-xs text-[#52524C] mt-1">
-              {pdpAudit?.product
-                ? `Audit terakhir: ${pdpAudit.product.title.slice(0, 42)}...`
-                : 'Buka halaman produk di browser untuk menarik skor kelayakan.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-3 text-xs font-semibold">
-            <Link href="/seller/competitor-lab" className="text-[#1A1918] hover:text-[#D44318] inline-flex items-center gap-1">
-              <Microscope className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Hitung Margin</span>
-            </Link>
-            <Link href="/settings/api" className="text-[#52524C] hover:text-[#1A1918] inline-flex items-center gap-1">
-              <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Pengaturan API</span>
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Tier 3 Bento Row: Paginated Research Sessions Table */}
-      <section className="ledger-card p-6 space-y-4">
+                      <div className="space-y-1">
+                        <div className="text-[11px] text-[#52524C]">Rasio Layak Jual (GO)</div>
+                        <SegmentedCapsuleMeter
+                          percent={entry.goPct}
+                          segments={12}
+                          tone={tone}
+                          rightLabel={`${entry.goPct}%`}
+                        />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </>
+      ) : (
+        /* Dedicated Sessions Table Tab */
+        <section className="ledger-card p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#1A1918]">Daftar Sesi Riset Pasar Tersimpan</h2>
+            <h2 className="text-base font-semibold text-[#161615] tracking-tight">
+              Daftar Sesi Riset Pasar ({filteredSessions.length})
+            </h2>
             <p className="text-xs text-[#52524C] mt-0.5">
-              Klik salah satu kata kunci untuk membuka grafik sebaran harga dan tabel produk lengkapnya.
+              Klik kata kunci untuk membuka grafik pita harga dan tabel produk lengkapnya.
             </p>
           </div>
 
@@ -352,7 +445,7 @@ export default function CommandCenterDashboardPage() {
                 className="field-input min-h-[38px] pl-9 pr-3 py-1.5 text-xs w-48"
               />
             </div>
-            <Link href="/riset-pasar" className="btn-secondary text-xs min-h-[38px] px-3 py-1.5">
+            <Link href="/riset-pasar" className="btn-secondary text-xs min-h-[38px] px-3.5 py-1.5">
               Kelola Riset Pasar
             </Link>
           </div>
@@ -363,16 +456,16 @@ export default function CommandCenterDashboardPage() {
             <p>
               Belum ada sesi Riset Pasar yang cocok. Buka pencarian Shopee, Tokopedia, Lazada, atau Blibli untuk memanen data pertama.
             </p>
-            <Link href="/riset-pasar" className="inline-block font-semibold text-[#1A1918] underline">
+            <Link href="/riset-pasar" className="inline-block font-semibold text-[#161615] underline">
               Buka halaman Riset Pasar
             </Link>
           </div>
         ) : (
           <>
-            <div className="overflow-x-auto border border-[#E6E6E0] rounded-[12px]">
+            <div className="overflow-x-auto border border-[#E7E6E1] rounded-[16px]">
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
-                  <tr className="bg-[#F9F9F7] border-b border-[#E6E6E0] text-[#52524C]">
+                  <tr className="bg-[#F7F7F5] border-b border-[#E7E6E1] text-[#52524C]">
                     <th className="p-3 font-semibold">Kata Kunci</th>
                     <th className="p-3 font-semibold">Marketplace</th>
                     <th className="p-3 font-semibold text-right">Produk</th>
@@ -381,19 +474,19 @@ export default function CommandCenterDashboardPage() {
                     <th className="p-3 font-semibold text-right">Skor Peluang</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E6E6E0]">
+                <tbody className="divide-y divide-[#E7E6E1]">
                   {pagedSessions.map((s) => {
                     const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
                     return (
                       <tr
                         key={s.id}
-                        className="bg-white hover:bg-[#F9F9F7] transition-colors cursor-pointer"
+                        className="bg-white hover:bg-[#F7F7F5] transition-colors cursor-pointer"
                         onClick={() => {
                           setActiveSessionId(s.id);
                           router.push('/riset-pasar');
                         }}
                       >
-                        <td className="p-3 font-semibold text-[#1A1918]">
+                        <td className="p-3 font-semibold text-[#161615]">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -412,14 +505,14 @@ export default function CommandCenterDashboardPage() {
                         <td className="p-3 text-right tabular-nums text-[#52524C]">
                           {sk.totalAnalyzed}
                         </td>
-                        <td className="p-3 text-right tabular-nums text-[#1A1918]">
+                        <td className="p-3 text-right tabular-nums text-[#161615]">
                           {formatRp(sk.medianPrice)}
                         </td>
-                        <td className="p-3 text-right font-semibold tabular-nums text-[#1A1918]">
+                        <td className="p-3 text-right font-semibold tabular-nums text-[#161615]">
                           ~{formatShortRp(sk.marketSizeEst30d)}
                         </td>
                         <td className="p-3 text-right tabular-nums">
-                          <span className="inline-flex px-2 py-0.5 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] font-semibold text-[#1A1918]">
+                          <span className="inline-flex px-2 py-0.5 rounded-[8px] bg-[#F7F7F5] border border-[#E7E6E1] font-semibold text-[#161615]">
                             {sk.opportunityScore}/100
                           </span>
                         </td>
@@ -443,7 +536,8 @@ export default function CommandCenterDashboardPage() {
             />
           </>
         )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type {
   ShopHistorySnapshot,
   WebKeywordSession,
   WebSellerProjectProduct,
+  WebShopResearchSnapshot,
   WebSrpItem
 } from '@/lib/extension-bridge';
 
@@ -1538,5 +1539,591 @@ export function analyzeStoreParetoAndHealth(shop: {
     outOfStockRatePct,
     top3Titles: revenues.slice(0, 3).map((r) => r.title),
     recommendedActions
+  };
+}
+
+export type PriceWarningStatus = 'OVERPRICED' | 'UNDERPRICED' | 'COMPETITIVE' | 'NO_MARKET_DATA';
+
+export interface PricePositionEvaluation {
+  priceStatus: PriceWarningStatus;
+  diffPct: number;
+  warningLabel: string;
+  tone: 'danger' | 'warning' | 'healthy' | 'neutral';
+  optimalPriceRange: { min: number; max: number };
+}
+
+export function evaluatePricePosition(
+  sellingPrice: number,
+  marketMedianPrice: number | null,
+  marketMinPrice?: number | null,
+  marketMaxPrice?: number | null
+): PricePositionEvaluation {
+  const sell = Math.max(100, Math.round(Number(sellingPrice) || 0));
+  const median = marketMedianPrice && Number(marketMedianPrice) > 0 ? Math.round(Number(marketMedianPrice)) : 0;
+
+  if (!median) {
+    return {
+      priceStatus: 'NO_MARKET_DATA',
+      diffPct: 0,
+      warningLabel: 'BELUM ADA DATA HARGA PASAR PEMBANDING',
+      tone: 'neutral',
+      optimalPriceRange: {
+        min: Math.round(sell * 0.9),
+        max: Math.round(sell * 1.05)
+      }
+    };
+  }
+
+  const diffPct = Math.round(((sell - median) / median) * 100);
+  const optimalMin =
+    marketMinPrice && marketMinPrice > 0
+      ? Math.max(Math.round(marketMinPrice), Math.round(median * 0.88))
+      : Math.round(median * 0.9);
+  const optimalMax =
+    marketMaxPrice && marketMaxPrice > median
+      ? Math.min(Math.round(marketMaxPrice), Math.round(median * 1.1))
+      : Math.round(median * 1.1);
+
+  if (diffPct > 15) {
+    return {
+      priceStatus: 'OVERPRICED',
+      diffPct,
+      warningLabel: `PERINGATAN: HARGA OVERPRICED (+${diffPct}% di atas pasar)`,
+      tone: 'danger',
+      optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+    };
+  }
+
+  if (diffPct < -15) {
+    return {
+      priceStatus: 'UNDERPRICED',
+      diffPct,
+      warningLabel: `PERINGATAN: HARGA TERLALU RENDAH (${diffPct}% di bawah pasar)`,
+      tone: 'warning',
+      optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+    };
+  }
+
+  return {
+    priceStatus: 'COMPETITIVE',
+    diffPct,
+    warningLabel: 'HARGA KOMPETITIF & MARGIN SEHAT',
+    tone: 'healthy',
+    optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+  };
+}
+
+const RELEVANT_STOPWORDS = new Set([
+  'dan', 'atau', 'yang', 'untuk', 'dengan', 'dari', 'di', 'ke', 'murah', 'promo',
+  'terlaris', 'original', 'ori', 'new', 'baru', 'premium', 'official', 'store',
+  'shop', 'sale', 'gratis', 'ongkir', 'cod', 'bisa', 'bayar', 'tempat', 'pcs', 'set'
+]);
+
+function extractProductTokens(text: string): string[] {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !RELEVANT_STOPWORDS.has(w));
+}
+
+/**
+ * Mencari median harga pasar yang benar-benar relevan dengan produk user,
+ * mencegah median kategori lain (mis. kursi Rp 1,7 jt) masuk ke produk hijab Rp 24 rb.
+ */
+export function findRelevantMarketMedian(
+  productTitle: string,
+  sellingPrice: number | null,
+  sessions: Array<{
+    keyword?: string;
+    items?: Array<{ title?: string; price?: number }>;
+  }>,
+  shops: Array<{
+    shopName?: string;
+    topProducts?: Array<{ title?: string; price?: number }>;
+  }> = []
+): { medianPrice: number | null; matchedSource: string | null; sampleCount: number } {
+  const tokens = extractProductTokens(productTitle);
+  if (tokens.length === 0) {
+    return { medianPrice: null, matchedSource: null, sampleCount: 0 };
+  }
+
+  const candidates: Array<{ score: number; label: string; prices: number[] }> = [];
+
+  for (const s of sessions || []) {
+    const kwTokens = new Set(extractProductTokens(s.keyword || ''));
+    let kwOverlap = 0;
+    for (const t of tokens) {
+      if (kwTokens.has(t)) kwOverlap += 1;
+    }
+
+    const matchingItems = (s.items || []).filter((it) => {
+      const p = Number(it.price) || 0;
+      if (p < 1000) return false;
+      const itemTokens = extractProductTokens(it.title || '');
+      const overlap = tokens.filter((t) => itemTokens.includes(t)).length;
+      return kwOverlap > 0 || overlap >= Math.min(2, tokens.length);
+    });
+
+    if (matchingItems.length === 0) continue;
+    const prices = matchingItems
+      .map((it) => Math.round(Number(it.price) || 0))
+      .filter((p) => {
+        if (p < 1000) return false;
+        if (sellingPrice && sellingPrice >= 1000) {
+          return p >= sellingPrice * 0.25 && p <= sellingPrice * 4;
+        }
+        return true;
+      });
+    if (prices.length === 0) continue;
+    candidates.push({
+      score: kwOverlap * 10 + prices.length,
+      label: `Riset Pasar "${s.keyword || 'keyword'}"`,
+      prices
+    });
+  }
+
+  for (const sh of shops || []) {
+    const matchingShopProds = (sh.topProducts || []).filter((p) => {
+      const itemTokens = extractProductTokens(p.title || '');
+      return tokens.filter((t) => itemTokens.includes(t)).length >= Math.min(2, tokens.length);
+    });
+    const prices = matchingShopProds
+      .map((p) => Math.round(Number(p.price) || 0))
+      .filter((p) => {
+        if (p < 1000) return false;
+        if (sellingPrice && sellingPrice >= 1000) {
+          return p >= sellingPrice * 0.25 && p <= sellingPrice * 4;
+        }
+        return true;
+      });
+    if (prices.length > 0) {
+      candidates.push({
+        score: prices.length + 2,
+        label: `Katalog Toko "${sh.shopName || 'kompetitor'}"`,
+        prices
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { medianPrice: null, matchedSource: null, sampleCount: 0 };
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  const sortedPrices = [...best.prices].sort((a, b) => a - b);
+  const mid = Math.floor(sortedPrices.length / 2);
+  const medianPrice =
+    sortedPrices.length % 2 === 1
+      ? sortedPrices[mid]
+      : Math.round((sortedPrices[mid - 1] + sortedPrices[mid]) / 2);
+
+  return {
+    medianPrice,
+    matchedSource: best.label,
+    sampleCount: sortedPrices.length
+  };
+}
+
+export interface LaypersonMarketSubCard {
+  id: 'market_size' | 'concentration' | 'new_listing' | 'price_spread';
+  label: string;
+  sublabel: string;
+  benchmarkHint: string;
+  valueText: string;
+  score: number;
+  barPct: number;
+  status: 'green' | 'yellow' | 'red';
+}
+
+export interface LaypersonMarketReport {
+  score: number;
+  zoneKey: 'berat' | 'strategi' | 'layak' | 'besar';
+  statusText: string;
+  verdictSummary: string;
+  subCards: LaypersonMarketSubCard[];
+}
+
+export function computeLaypersonMarketOpportunity(
+  items: WebSrpItem[],
+  excludedIds: string[] = []
+): LaypersonMarketReport {
+  const active = getActiveItems(items, excludedIds);
+  if (active.length === 0) {
+    return {
+      score: 0,
+      zoneKey: 'berat',
+      statusText: 'Menunggu Data',
+      verdictSummary: 'Belum ada produk aktif pada sesi ini.',
+      subCards: []
+    };
+  }
+
+  let marketSizeEst30d = 0;
+  let newListingRev = 0;
+  let newListingCount = 0;
+  const shopRev = new Map<string, number>();
+
+  for (const it of active) {
+    const rev = computeRevenue30d(it);
+    const age = estimateAgeMonths(it);
+    marketSizeEst30d += rev;
+    const shopKey = (it.shopName || '').trim().toLowerCase() || it.url;
+    shopRev.set(shopKey, (shopRev.get(shopKey) || 0) + rev);
+    if (age < 6 || (Number(it.soldCount) || 0) <= 50) {
+      newListingCount += 1;
+      newListingRev += rev;
+    }
+  }
+
+  const top3Rev = Array.from(shopRev.values())
+    .sort((a, b) => b - a)
+    .slice(0, 3)
+    .reduce((a, b) => a + b, 0);
+  const top3SharePct = marketSizeEst30d > 0 ? Math.min(100, Math.round((top3Rev / marketSizeEst30d) * 100)) : 50;
+  const newListingPct =
+    marketSizeEst30d > 0
+      ? Math.round((newListingRev / marketSizeEst30d) * 100)
+      : Math.round((newListingCount / active.length) * 100);
+
+  const prices = active
+    .map((it) => Number(it.price) || 0)
+    .filter((p) => p >= 1000)
+    .sort((a, b) => a - b);
+  const p25 = prices.length > 0 ? prices[Math.floor(prices.length * 0.25)] : 0;
+  const p50 = prices.length > 0 ? prices[Math.floor(prices.length * 0.5)] : 0;
+  const p75 = prices.length > 0 ? prices[Math.min(prices.length - 1, Math.floor(prices.length * 0.75))] : 0;
+  const spreadRatio = p50 > 0 ? (p75 - p25) / p50 : 0;
+  const spreadPctOfMedian = p50 > 0 ? Math.round(spreadRatio * 100) : 0;
+
+  const marketSizeScore = Math.min(100, Math.round((marketSizeEst30d / 250_000_000) * 100));
+  const concentrationScore = Math.max(0, 100 - top3SharePct);
+  const newListingScore = Math.min(100, Math.round(newListingPct * 1.4));
+  const priceSpreadScore = Math.min(100, Math.round(spreadRatio * 85));
+
+  const score = Math.round((marketSizeScore + concentrationScore + newListingScore + priceSpreadScore) / 4);
+  const zoneKey: LaypersonMarketReport['zoneKey'] =
+    score >= 75 ? 'besar' : score >= 55 ? 'layak' : score >= 35 ? 'strategi' : 'berat';
+  const statusText =
+    zoneKey === 'besar'
+      ? 'Peluang besar'
+      : zoneKey === 'layak'
+        ? 'Layak dicoba'
+        : zoneKey === 'strategi'
+          ? 'Perlu strategi'
+          : 'Persaingan berat';
+
+  const verdictSummary = `${marketSizeEst30d >= 160_000_000 ? 'Pasarnya besar' : 'Ukuran pasar masih terbatas'}, ${
+    top3SharePct <= 50 ? 'tidak dimonopoli' : 'dikuasai toko besar'
+  }, ${
+    newListingPct >= 18 ? 'dan toko baru masih bisa tembus.' : 'sehingga toko baru butuh diferensiasi.'
+  }`;
+
+  const bandShort =
+    p25 > 0 && p75 > 0
+      ? p75 >= 1_000_000
+        ? `${formatShortRp(p25)} - ${formatShortRp(p75)}`
+        : `Rp ${Math.round(p25 / 1000)}-${Math.round(p75 / 1000)} rb`
+      : '-';
+
+  return {
+    score,
+    zoneKey,
+    statusText,
+    verdictSummary,
+    subCards: [
+      {
+        id: 'market_size',
+        label: 'Besar Pasar',
+        sublabel: 'omzet pasar 30 hari terakhir',
+        benchmarkHint: 'Makin besar makin baik · Bagus jika >= Rp 160 juta',
+        valueText: formatShortRp(marketSizeEst30d),
+        score: marketSizeScore,
+        barPct: Math.max(8, marketSizeScore),
+        status: marketSizeEst30d >= 160_000_000 ? 'green' : marketSizeScore >= 40 ? 'yellow' : 'red'
+      },
+      {
+        id: 'concentration',
+        label: 'Tingkat Monopoli',
+        sublabel: 'omzet dipegang 3 toko teratas',
+        benchmarkHint: 'Makin kecil makin baik · Bagus jika <= 50%',
+        valueText: `${top3SharePct}%`,
+        score: concentrationScore,
+        barPct: Math.max(8, top3SharePct),
+        status: top3SharePct <= 50 ? 'green' : top3SharePct <= 70 ? 'yellow' : 'red'
+      },
+      {
+        id: 'new_listing',
+        label: 'Peluang Toko Baru',
+        sublabel: 'omzet dipegang listing di bawah 6 bulan',
+        benchmarkHint: 'Makin besar makin baik · Bagus jika >= 18%',
+        valueText: `${newListingPct}%`,
+        score: newListingScore,
+        barPct: Math.max(8, Math.min(100, Math.round((newListingPct / 40) * 100))),
+        status: newListingPct >= 18 ? 'green' : newListingPct >= 10 ? 'yellow' : 'red'
+      },
+      {
+        id: 'price_spread',
+        label: 'Sebaran Harga Laku',
+        sublabel: `rentang harga paling banyak laku (${spreadPctOfMedian}% tengah)`,
+        benchmarkHint: 'Makin lebar makin baik · Bagus jika >= 68% harga tengah',
+        valueText: bandShort,
+        score: priceSpreadScore,
+        barPct: Math.max(8, priceSpreadScore),
+        status: spreadPctOfMedian >= 68 ? 'green' : spreadPctOfMedian >= 40 ? 'yellow' : 'red'
+      }
+    ]
+  };
+}
+
+export interface HeadToHeadEntitySummary {
+  id: string;
+  name: string;
+  marketplace: string;
+  imageUrl?: string | null;
+  storedImageUrl?: string | null;
+  revenue30d: number;
+  revenueLabel: string;
+  subtitle?: string;
+}
+
+export interface HeadToHeadRow {
+  id: string;
+  label: string;
+  description: string;
+  valueA: string;
+  valueB: string;
+  winner: 'A' | 'B' | 'tie';
+}
+
+export interface EntityComparisonVsData {
+  mode: 'store' | 'keyword';
+  entityA: HeadToHeadEntitySummary;
+  entityB: HeadToHeadEntitySummary;
+  revenueWinner: 'A' | 'B' | 'tie';
+  rows: HeadToHeadRow[];
+}
+
+function compareHigher(a: number, b: number): 'A' | 'B' | 'tie' {
+  if (Math.abs(a - b) < 0.001) return 'tie';
+  return a > b ? 'A' : 'B';
+}
+
+function compareLower(a: number, b: number): 'A' | 'B' | 'tie' {
+  if (Math.abs(a - b) < 0.001) return 'tie';
+  return a < b ? 'A' : 'B';
+}
+
+export function buildStoreHeadToHeadComparison(
+  shopA: WebShopResearchSnapshot,
+  shopB: WebShopResearchSnapshot,
+  reviewCountMap: Record<string, number> = {}
+): EntityComparisonVsData {
+  const sumA = computeShopPerformanceSummary(shopA);
+  const sumB = computeShopPerformanceSummary(shopB);
+  const parA = analyzeStoreParetoAndHealth(shopA);
+  const parB = analyzeStoreParetoAndHealth(shopB);
+
+  const revA = Number(shopA.estMonthlyRevenueIdr) || 0;
+  const revB = Number(shopB.estMonthlyRevenueIdr) || 0;
+  const prodCountA = Number(shopA.reportedTotalProducts || shopA.totalActiveProducts || shopA.topProducts?.length || 0);
+  const prodCountB = Number(shopB.reportedTotalProducts || shopB.totalActiveProducts || shopB.topProducts?.length || 0);
+  const soldA = Number(shopA.estMonthlySold) || 0;
+  const soldB = Number(shopB.estMonthlySold) || 0;
+
+  const pricesA = (shopA.topProducts || []).map((p) => Number(p.price) || 0).filter((p) => p > 0);
+  const pricesB = (shopB.topProducts || []).map((p) => Number(p.price) || 0).filter((p) => p > 0);
+  const minA = pricesA.length ? Math.min(...pricesA) : 0;
+  const maxA = pricesA.length ? Math.max(...pricesA) : 0;
+  const minB = pricesB.length ? Math.min(...pricesB) : 0;
+  const maxB = pricesB.length ? Math.max(...pricesB) : 0;
+
+  const ratingA = Number(shopA.rating) || 0;
+  const ratingB = Number(shopB.rating) || 0;
+  const revSamplesA = reviewCountMap[shopA.id] ?? (shopA.lowStarComplaints?.length || 0);
+  const revSamplesB = reviewCountMap[shopB.id] ?? (shopB.lowStarComplaints?.length || 0);
+
+  const healthLabel = (score: number) => (score >= 75 ? 'Sehat' : score >= 55 ? 'Cukup' : 'Rentan');
+
+  return {
+    mode: 'store',
+    entityA: {
+      id: shopA.id,
+      name: shopA.shopName,
+      marketplace: shopA.marketplace,
+      storedImageUrl: shopA.storedImageUrl || shopA.topProducts?.[0]?.storedImageUrl || null,
+      imageUrl: shopA.topProducts?.[0]?.imageUrl || null,
+      revenue30d: revA,
+      revenueLabel: formatShortRp(revA),
+      subtitle: shopA.location || shopA.badge || 'Etalase Toko'
+    },
+    entityB: {
+      id: shopB.id,
+      name: shopB.shopName,
+      marketplace: shopB.marketplace,
+      storedImageUrl: shopB.storedImageUrl || shopB.topProducts?.[0]?.storedImageUrl || null,
+      imageUrl: shopB.topProducts?.[0]?.imageUrl || null,
+      revenue30d: revB,
+      revenueLabel: formatShortRp(revB),
+      subtitle: shopB.location || shopB.badge || 'Etalase Toko'
+    },
+    revenueWinner: compareHigher(revA, revB),
+    rows: [
+      {
+        id: 'health',
+        label: 'Skor Kesehatan Katalog',
+        description: 'Besar omzet, sebaran SKU, rating, dan ketersediaan stok',
+        valueA: `${parA.healthScore}/100 · ${healthLabel(parA.healthScore)}`,
+        valueB: `${parB.healthScore}/100 · ${healthLabel(parB.healthScore)}`,
+        winner: compareHigher(parA.healthScore, parB.healthScore)
+      },
+      {
+        id: 'avg_rev_per_prod',
+        label: 'Rata-rata Omzet / Produk',
+        description: 'Perbandingan paling adil, tak terpengaruh jumlah produk',
+        valueA: formatShortRp(sumA.avgMonthlyRevenuePerProduct),
+        valueB: formatShortRp(sumB.avgMonthlyRevenuePerProduct),
+        winner: compareHigher(sumA.avgMonthlyRevenuePerProduct, sumB.avgMonthlyRevenuePerProduct)
+      },
+      {
+        id: 'total_products',
+        label: 'Total Produk Aktif',
+        description: 'Jumlah variasi/SKU yang dijual di etalase',
+        valueA: `${prodCountA.toLocaleString('id-ID')} SKU`,
+        valueB: `${prodCountB.toLocaleString('id-ID')} SKU`,
+        winner: compareHigher(prodCountA, prodCountB)
+      },
+      {
+        id: 'monthly_sold',
+        label: 'Estimasi Terjual / Bulan',
+        description: 'Volume unit terjual dalam 30 hari terakhir',
+        valueA: `${soldA.toLocaleString('id-ID')} pcs`,
+        valueB: `${soldB.toLocaleString('id-ID')} pcs`,
+        winner: compareHigher(soldA, soldB)
+      },
+      {
+        id: 'price_position',
+        label: 'Harga Rata-rata & Rentang Harga',
+        description: 'Posisi segmen harga murah hingga premium',
+        valueA: `${formatShortRp(sumA.avgPrice)} (${minA > 0 ? `${formatShortRp(minA)} - ${formatShortRp(maxA)}` : '-'})`,
+        valueB: `${formatShortRp(sumB.avgPrice)} (${minB > 0 ? `${formatShortRp(minB)} - ${formatShortRp(maxB)}` : '-'})`,
+        winner: 'tie'
+      },
+      {
+        id: 'pareto_top3',
+        label: 'Ketergantungan Top-3 Produk',
+        description: 'Makin kecil makin aman dari risiko ketergantungan 1 produk',
+        valueA: `${parA.paretoTop3Pct}%`,
+        valueB: `${parB.paretoTop3Pct}%`,
+        winner: compareLower(parA.paretoTop3Pct, parB.paretoTop3Pct)
+      },
+      {
+        id: 'rating_reviews',
+        label: 'Rating Toko & Ulasan Tersimpan',
+        description: 'Skor kepuasan pembeli & jumlah sampel ulasan',
+        valueA: `${ratingA > 0 ? ratingA.toFixed(1) : '-'} (${revSamplesA} ulasan)`,
+        valueB: `${ratingB > 0 ? ratingB.toFixed(1) : '-'} (${revSamplesB} ulasan)`,
+        winner: compareHigher(ratingA || revSamplesA * 0.01, ratingB || revSamplesB * 0.01)
+      }
+    ]
+  };
+}
+
+export function buildKeywordHeadToHeadComparison(
+  sessionA: WebKeywordSession,
+  sessionB: WebKeywordSession
+): EntityComparisonVsData {
+  const kpiA = computeDashboardKpis(sessionA.items || [], sessionA.excludedIds || []);
+  const kpiB = computeDashboardKpis(sessionB.items || [], sessionB.excludedIds || []);
+  const layA = computeLaypersonMarketOpportunity(sessionA.items || [], sessionA.excludedIds || []);
+  const layB = computeLaypersonMarketOpportunity(sessionB.items || [], sessionB.excludedIds || []);
+
+  const top3CardA = layA.subCards.find((c) => c.id === 'concentration');
+  const top3CardB = layB.subCards.find((c) => c.id === 'concentration');
+  const monoA = parseInt(top3CardA?.valueText || '50', 10) || 50;
+  const monoB = parseInt(top3CardB?.valueText || '50', 10) || 50;
+
+  return {
+    mode: 'keyword',
+    entityA: {
+      id: sessionA.id,
+      name: sessionA.keyword,
+      marketplace: sessionA.marketplace,
+      storedImageUrl: sessionA.items?.[0]?.storedImageUrl || null,
+      imageUrl: sessionA.items?.[0]?.imageUrl || null,
+      revenue30d: kpiA.marketSizeEst30d,
+      revenueLabel: formatShortRp(kpiA.marketSizeEst30d),
+      subtitle: `${kpiA.totalAnalyzed} produk dianalisis`
+    },
+    entityB: {
+      id: sessionB.id,
+      name: sessionB.keyword,
+      marketplace: sessionB.marketplace,
+      storedImageUrl: sessionB.items?.[0]?.storedImageUrl || null,
+      imageUrl: sessionB.items?.[0]?.imageUrl || null,
+      revenue30d: kpiB.marketSizeEst30d,
+      revenueLabel: formatShortRp(kpiB.marketSizeEst30d),
+      subtitle: `${kpiB.totalAnalyzed} produk dianalisis`
+    },
+    revenueWinner: compareHigher(kpiA.marketSizeEst30d, kpiB.marketSizeEst30d),
+    rows: [
+      {
+        id: 'opp_score',
+        label: 'Skor Peluang Pasar',
+        description: 'Gabungan besar pasar, monopoli, peluang toko baru, dan rentang harga',
+        valueA: `${layA.score}/100 · ${layA.statusText}`,
+        valueB: `${layB.score}/100 · ${layB.statusText}`,
+        winner: compareHigher(layA.score, layB.score)
+      },
+      {
+        id: 'avg_rev',
+        label: 'Rata-rata Omzet / Produk',
+        description: 'Perbandingan paling adil, tak terpengaruh jumlah produk',
+        valueA: formatShortRp(kpiA.avgRevenueEst30d),
+        valueB: formatShortRp(kpiB.avgRevenueEst30d),
+        winner: compareHigher(kpiA.avgRevenueEst30d, kpiB.avgRevenueEst30d)
+      },
+      {
+        id: 'total_analyzed',
+        label: 'Total Produk Dianalisis',
+        description: 'Jumlah listing organik aktif dalam sampel pasar',
+        valueA: `${kpiA.totalAnalyzed} SKU`,
+        valueB: `${kpiB.totalAnalyzed} SKU`,
+        winner: compareHigher(kpiA.totalAnalyzed, kpiB.totalAnalyzed)
+      },
+      {
+        id: 'monthly_sold',
+        label: 'Estimasi Terjual / Bulan',
+        description: 'Volume unit terjual seluruh pasar dalam 30 hari',
+        valueA: `${kpiA.monthlySoldTotal.toLocaleString('id-ID')} pcs`,
+        valueB: `${kpiB.monthlySoldTotal.toLocaleString('id-ID')} pcs`,
+        winner: compareHigher(kpiA.monthlySoldTotal, kpiB.monthlySoldTotal)
+      },
+      {
+        id: 'median_price',
+        label: 'Median & Rentang Harga',
+        description: 'Titik tengah harga dan rentang termurah hingga termahal',
+        valueA: `${formatShortRp(kpiA.medianPrice)} (${formatShortRp(kpiA.minPrice)} - ${formatShortRp(kpiA.maxPrice)})`,
+        valueB: `${formatShortRp(kpiB.medianPrice)} (${formatShortRp(kpiB.minPrice)} - ${formatShortRp(kpiB.maxPrice)})`,
+        winner: 'tie'
+      },
+      {
+        id: 'monopoly_top3',
+        label: 'Tingkat Monopoli Top-3 Toko',
+        description: 'Makin kecil makin terbuka untuk penjual baru masuk',
+        valueA: `${monoA}%`,
+        valueB: `${monoB}%`,
+        winner: compareLower(monoA, monoB)
+      },
+      {
+        id: 'avg_rating',
+        label: 'Rating Rata-rata Pasar',
+        description: 'Kepuasan pembeli rata-rata pada kategori kata kunci ini',
+        valueA: kpiA.avgRating ? `${kpiA.avgRating} / 5` : '-',
+        valueB: kpiB.avgRating ? `${kpiB.avgRating} / 5` : '-',
+        winner: compareHigher(kpiA.avgRating || 0, kpiB.avgRating || 0)
+      }
+    ]
   };
 }

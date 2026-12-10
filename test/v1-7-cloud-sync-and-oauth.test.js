@@ -19,6 +19,12 @@ function transpileTsModule(relPath, mocks = {}) {
     const fn = new Function('require', 'module', 'exports', js);
     fn((id) => {
         if (id in mocks) return mocks[id];
+        if (id.startsWith('@/')) {
+            const candidate = path.join('web/src', `${id.slice(2)}.ts`);
+            if (fs.existsSync(path.join(ROOT, candidate))) {
+                return transpileTsModule(candidate, mocks);
+            }
+        }
         return require(id);
     }, mod, mod.exports);
     return mod.exports;

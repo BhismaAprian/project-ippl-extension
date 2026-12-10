@@ -84,6 +84,40 @@ export function HistoricalTrendDiffPanel({
     setPrevIdx(sorted.length > 1 ? 1 : 0);
   }, [sorted.length, title]);
 
+  const hasEnoughSnapshots = sorted.length >= 2;
+  const safeCurrIdx = hasEnoughSnapshots ? Math.min(currIdx, sorted.length - 1) : 0;
+  const safePrevIdx = hasEnoughSnapshots ? Math.min(prevIdx, sorted.length - 1) : 0;
+  const currSnap = hasEnoughSnapshots ? sorted[safeCurrIdx] : null;
+  const prevSnap = hasEnoughSnapshots ? sorted[safePrevIdx] : null;
+
+  const keywordDiff =
+    hasEnoughSnapshots && currSnap && prevSnap && mode === 'keyword'
+      ? computeKeywordSnapshotDiff(
+          currSnap as KeywordHistorySnapshot,
+          prevSnap as KeywordHistorySnapshot
+        )
+      : null;
+  const shopDiff =
+    hasEnoughSnapshots && currSnap && prevSnap && mode === 'shop'
+      ? computeShopSnapshotDiff(
+          currSnap as ShopHistorySnapshot,
+          prevSnap as ShopHistorySnapshot
+        )
+      : null;
+
+  const series = useMemo(
+    () => (hasEnoughSnapshots ? buildHistoricalTrendSeries(sorted) : []),
+    [hasEnoughSnapshots, sorted]
+  );
+  const rows: SnapshotDiffRow[] = useMemo(
+    () => keywordDiff?.rows || shopDiff?.rows || [],
+    [keywordDiff, shopDiff]
+  );
+  const { pageItems: pagedRows, safePage: safeDiffPage } = useMemo(
+    () => paginateItems(rows, diffPage, diffPageSize),
+    [rows, diffPage, diffPageSize]
+  );
+
   // Empty state bersih sesuai DESIGN.md ketika snapshot < 2 (tanpa merender Recharts)
   if (sorted.length < 2) {
     return (
@@ -120,32 +154,6 @@ export function HistoricalTrendDiffPanel({
     );
   }
 
-  const safeCurrIdx = Math.min(currIdx, sorted.length - 1);
-  const safePrevIdx = Math.min(prevIdx, sorted.length - 1);
-  const currSnap = sorted[safeCurrIdx];
-  const prevSnap = sorted[safePrevIdx];
-
-  const keywordDiff =
-    mode === 'keyword'
-      ? computeKeywordSnapshotDiff(
-          currSnap as KeywordHistorySnapshot,
-          prevSnap as KeywordHistorySnapshot
-        )
-      : null;
-  const shopDiff =
-    mode === 'shop'
-      ? computeShopSnapshotDiff(
-          currSnap as ShopHistorySnapshot,
-          prevSnap as ShopHistorySnapshot
-        )
-      : null;
-
-  const series = buildHistoricalTrendSeries(sorted);
-  const rows: SnapshotDiffRow[] = keywordDiff?.rows || shopDiff?.rows || [];
-  const { pageItems: pagedRows, safePage: safeDiffPage } = useMemo(
-    () => paginateItems(rows, diffPage, diffPageSize),
-    [rows, diffPage, diffPageSize]
-  );
   const risingStarsCount = keywordDiff?.risingStarsCount ?? shopDiff?.risingStarsCount ?? 0;
 
   const priceDeltaIdr = keywordDiff
@@ -283,8 +291,8 @@ export function HistoricalTrendDiffPanel({
           <strong className="text-[#1A1918]">Grafik Pergerakan Omzet Bulanan vs Harga</strong>
           <span>{series.length} titik waktu</span>
         </div>
-        <div className="w-full h-[260px]">
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="w-full h-[260px] min-w-0">
+          <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
             <ComposedChart data={series} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
               <CartesianGrid stroke="#E6E6E0" strokeDasharray="3 3" vertical={false} />
               <XAxis dataKey="dateLabel" tick={{ fill: '#52524C', fontSize: 11 }} />

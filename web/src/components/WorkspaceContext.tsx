@@ -64,9 +64,20 @@ import {
   pullAndMergeCloudWorkspace,
   upsertHistorySnapshotToCloud,
   upsertKeywordSessionToCloud,
+  upsertReviewIntelligenceToCloud,
   upsertSellerProjectToCloud,
   upsertShopSnapshotToCloud
 } from '@/lib/cloud-sync';
+import {
+  computeRatingDistribution,
+  computeSentimentScore,
+  loadLocalReviewIntelligence,
+  makeReviewEntityKey,
+  mergeReviewIntelligenceRecords,
+  normalizeReviewItems,
+  saveLocalReviewIntelligence,
+  type ReviewIntelligenceRecord
+} from '@/lib/review-intelligence-store';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 
 export interface WorkspaceAuthUser {
@@ -86,6 +97,24 @@ export interface RoasModalTarget {
   marketMedianPrice?: number | null;
   projectId?: string;
   productUrl?: string;
+}
+
+export interface ProjectPickerTarget {
+  product: Partial<WebSellerProjectProduct> & {
+    url: string;
+    title: string;
+    price: number;
+    reviews?: Array<{
+      author?: string | null;
+      rating?: number;
+      starRating?: number;
+      variant?: string | null;
+      comment?: string;
+      text?: string;
+      createdAt?: string | null;
+    }>;
+  };
+  onSaved?: (projectId: string, projectName: string) => void;
 }
 
 interface ExtensionStatus {
@@ -126,9 +155,22 @@ interface WorkspaceContextValue {
   activeShopId: string;
   activeShop: WebShopResearchSnapshot | null;
   setActiveShopId: (id: string) => void;
+  updateShopComplaints: (
+    shopId: string,
+    complaints: WebShopResearchSnapshot['lowStarComplaints']
+  ) => void;
   deleteShop: (shopId: string) => void;
   keywordHistory: Record<string, KeywordHistorySnapshot[]>;
   shopHistory: Record<string, ShopHistorySnapshot[]>;
+  reviewIntelligenceMap: Record<string, ReviewIntelligenceRecord>;
+  saveReviewIntelligence: (
+    partial: Partial<ReviewIntelligenceRecord> & {
+      entityType: 'product' | 'shop';
+      entityKey: string;
+      entityTitle: string;
+    }
+  ) => ReviewIntelligenceRecord;
+  mirrorImageToStorage: (imageUrl: string | null | undefined, scope?: 'product' | 'shop') => Promise<string | null>;
   captureKeywordSnapshot: (session: WebKeywordSession, options?: { forceSnapshot?: boolean; capturedAt?: string }) => void;
   captureShopSnapshot: (shop: WebShopResearchSnapshot, options?: { forceSnapshot?: boolean; capturedAt?: string }) => void;
   pdpAudit: WebPdpAuditSnapshot | null;
@@ -146,6 +188,9 @@ interface WorkspaceContextValue {
   roasTarget: RoasModalTarget | null;
   openRoasModal: (target: RoasModalTarget) => void;
   closeRoasModal: () => void;
+  projectPickerTarget: ProjectPickerTarget | null;
+  openProjectPickerModal: (target: ProjectPickerTarget) => void;
+  closeProjectPickerModal: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -168,6 +213,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [activeShopId, setActiveShopId] = useState('');
   const [keywordHistory, setKeywordHistory] = useState<Record<string, KeywordHistorySnapshot[]>>({});
   const [shopHistory, setShopHistory] = useState<Record<string, ShopHistorySnapshot[]>>({});
+  const [reviewIntelligenceMap, setReviewIntelligenceMap] = useState<Record<string, ReviewIntelligenceRecord>>({});
   const [pdpAudit, setPdpAudit] = useState<WebPdpAuditSnapshot | null>(null);
 
   const [extensionStatus, setExtensionStatus] = useState<ExtensionStatus>({ connected: false });
@@ -215,7 +261,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       projects: loadLocalSellerProjects(),
       shops: loadLocalShopSnapshots(),
       keywordHistory: loadKeywordHistoryLocal(),
-      shopHistory: loadShopHistoryLocal()
+      shopHistory: loadShopHistoryLocal(),
+      reviewIntelligence: loadLocalReviewIntelligence()
     };
     const res = await pullAndMergeCloudWorkspace(supabase, uid, localState);
     if (!res.ok) {
@@ -252,6 +299,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     saveShopHistoryLocal(res.shopHistory);
     setShopHistory(res.shopHistory);
 
+    saveLocalReviewIntelligence(res.reviewIntelligence);
+    setReviewIntelligenceMap(res.reviewIntelligence);
+
     if (res.pdpAudit) {
       saveLocalPdpAudit(res.pdpAudit);
       setPdpAudit(res.pdpAudit);
@@ -267,6 +317,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     pageType: 'dashboard'
   });
   const [roasTarget, setRoasTarget] = useState<RoasModalTarget | null>(null);
+  const [projectPickerTarget, setProjectPickerTarget] = useState<ProjectPickerTarget | null>(null);
 
   useEffect(() => {
     const localSessions = loadLocalKeywordSessions();
@@ -277,6 +328,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setShops(localShops);
     setKeywordHistory(loadKeywordHistoryLocal());
     setShopHistory(loadShopHistoryLocal());
+    setReviewIntelligenceMap(loadLocalReviewIntelligence());
     setPdpAudit(loadLocalPdpAudit());
 
     let urlSessionId = '';
@@ -605,6 +657,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, [activeSessionId]);
 
+  const updateShopComplaints = useCallback(
+    (shopId: string, complaints: WebShopResearchSnapshot['lowStarComplaints']) => {
+      const now = new Date().toISOString();
+      let updatedShop: WebShopResearchSnapshot | null = null;
+      setShops((prev) => {
+        const next = prev.map((sh) => {
+          if (sh.id !== shopId) return sh;
+          updatedShop = {
+            ...sh,
+            updatedAt: now,
+            lowStarComplaints: complaints.slice(0, 30)
+          };
+          return updatedShop;
+        });
+        saveLocalShopSnapshots(next);
+        return next;
+      });
+      if (updatedShop && !isSampleShopSnapshot(updatedShop)) {
+        const targetShop = updatedShop;
+        scheduleCloudUpsert(`shop:${shopId}`, async (uid) => {
+          const supabase = createSupabaseBrowserClient();
+          return upsertShopSnapshotToCloud(supabase, uid, targetShop);
+        });
+      }
+    },
+    [scheduleCloudUpsert]
+  );
+
   const deleteShop = useCallback((shopId: string) => {
     setShops((prev) => {
       const next = prev.filter((s) => s.id !== shopId);
@@ -706,10 +786,95 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [projects, activeProjectId, persistProjects]
   );
 
+  const mirrorImageToStorage = useCallback(
+    async (imageUrl: string | null | undefined, scope: 'product' | 'shop' = 'product'): Promise<string | null> => {
+      const clean = String(imageUrl || '').trim();
+      if (!clean || !clean.startsWith('http')) return null;
+      if (clean.includes('/storage/v1/object/public/product-images/')) return clean;
+      try {
+        const res = await fetch('/api/media/persist-image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageUrl: clean, scope })
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as { ok?: boolean; storedImageUrl?: string | null };
+        return json.ok && json.storedImageUrl ? json.storedImageUrl : null;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const saveReviewIntelligence = useCallback(
+    (
+      partial: Partial<ReviewIntelligenceRecord> & {
+        entityType: 'product' | 'shop';
+        entityKey: string;
+        entityTitle: string;
+      }
+    ): ReviewIntelligenceRecord => {
+      const normalizedReviews = normalizeReviewItems(
+        (partial.reviews || []) as unknown as Array<Record<string, unknown>>
+      );
+      const dist =
+        normalizedReviews.length > 0
+          ? computeRatingDistribution(normalizedReviews)
+          : partial.ratingDistribution || { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+      const sentiment =
+        partial.aiSummary?.sentimentScore ?? computeSentimentScore(normalizedReviews, dist);
+      const incoming: ReviewIntelligenceRecord = {
+        entityType: partial.entityType,
+        entityKey: partial.entityKey,
+        entityTitle: partial.entityTitle,
+        marketplace: (partial.marketplace || 'shopee').toLowerCase(),
+        sourceUrl: partial.sourceUrl ?? null,
+        storedImageUrl: partial.storedImageUrl ?? null,
+        reviews: normalizedReviews,
+        ratingDistribution: dist,
+        totalReviewsCaptured: Math.max(normalizedReviews.length, Number(partial.totalReviewsCaptured) || 0),
+        aiSummary: partial.aiSummary ? { ...partial.aiSummary, sentimentScore: sentiment } : undefined,
+        evidenceSources: partial.evidenceSources || [],
+        updatedAt: partial.updatedAt || new Date().toISOString(),
+        source: partial.source || 'local'
+      };
+
+      let mergedResult = incoming;
+      setReviewIntelligenceMap((prev) => {
+        mergedResult = mergeReviewIntelligenceRecords(prev[incoming.entityKey], incoming);
+        const nextMap = { ...prev, [incoming.entityKey]: mergedResult };
+        saveLocalReviewIntelligence(nextMap);
+        return nextMap;
+      });
+
+      scheduleCloudUpsert(`rev:${incoming.entityKey}`, async (uid) => {
+        const supabase = createSupabaseBrowserClient();
+        return upsertReviewIntelligenceToCloud(supabase, uid, mergedResult);
+      });
+
+      return mergedResult;
+    },
+    [scheduleCloudUpsert]
+  );
+
   const addProductToProject = useCallback(
     (
       projectId: string,
-      raw: Partial<WebSellerProjectProduct> & { url: string; title: string; price: number }
+      raw: Partial<WebSellerProjectProduct> & {
+        url: string;
+        title: string;
+        price: number;
+        reviews?: Array<{
+          author?: string | null;
+          rating?: number;
+          starRating?: number;
+          variant?: string | null;
+          comment?: string;
+          text?: string;
+          createdAt?: string | null;
+        }>;
+      }
     ) => {
       const cleanUrl = raw.url.split('?')[0];
       const now = new Date().toISOString();
@@ -729,6 +894,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         shopName: raw.shopName ?? null,
         location: raw.location ?? null,
         imageUrl: raw.imageUrl ?? null,
+        storedImageUrl: raw.storedImageUrl ?? null,
         sourceKeyword: raw.sourceKeyword || activeSession?.keyword || '',
         cogsEstimate: raw.cogsEstimate ?? null,
         notes: raw.notes || '',
@@ -743,6 +909,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const created: WebSellerProject = {
           id: resolvedProjectId,
           name: 'Riset Utama',
+          storedImageUrl: normalized.storedImageUrl || normalized.imageUrl || null,
           createdAt: now,
           updatedAt: now,
           products: [normalized],
@@ -756,6 +923,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           const filtered = p.products.filter((item) => item.url !== cleanUrl);
           return {
             ...p,
+            storedImageUrl: p.storedImageUrl || normalized.storedImageUrl || normalized.imageUrl || null,
             updatedAt: now,
             source: p.source === 'sample' ? 'local' : p.source,
             products: [normalized, ...filtered]
@@ -763,8 +931,82 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         });
       }
       persistProjects(next, resolvedProjectId, resolvedProjectId);
+
+      // Persist foto produk ke Supabase Storage non-blocking lalu patch storedImageUrl
+      if (normalized.imageUrl && !normalized.storedImageUrl) {
+        void mirrorImageToStorage(normalized.imageUrl, 'product').then((storedUrl) => {
+          if (!storedUrl) return;
+          setProjects((prevProjects) => {
+            const patched = prevProjects.map((p) => {
+              if (p.id !== resolvedProjectId) return p;
+              return {
+                ...p,
+                storedImageUrl: p.storedImageUrl || storedUrl,
+                updatedAt: new Date().toISOString(),
+                products: p.products.map((item) =>
+                  item.id === normalized.id ? { ...item, storedImageUrl: storedUrl } : item
+                )
+              };
+            });
+            saveLocalSellerProjects(patched);
+            const changedProj = patched.find((p) => p.id === resolvedProjectId);
+            if (changedProj && !isSampleSellerProject(changedProj)) {
+              scheduleCloudUpsert(`proj:${changedProj.id}`, async (uid) => {
+                const supabase = createSupabaseBrowserClient();
+                return upsertSellerProjectToCloud(supabase, uid, changedProj);
+              });
+            }
+            return patched;
+          });
+        });
+      }
+
+      // Auto-simpan ulasan produk & pemicu AI summary ke review_intelligence secara non-blocking
+      const entityKey = makeReviewEntityKey('product', cleanUrl || raw.title, normalized.marketplace);
+      const rawReviewSeeds = [
+        ...(Array.isArray(raw.reviews) ? raw.reviews : []),
+        ...(Array.isArray(raw.lowStarReviews) ? raw.lowStarReviews : [])
+      ];
+      if (rawReviewSeeds.length > 0 || cleanUrl || raw.title) {
+        if (rawReviewSeeds.length > 0) {
+          saveReviewIntelligence({
+            entityType: 'product',
+            entityKey,
+            entityTitle: raw.title,
+            marketplace: normalized.marketplace,
+            sourceUrl: cleanUrl,
+            storedImageUrl: normalized.storedImageUrl || normalized.imageUrl,
+            reviews: normalizeReviewItems(rawReviewSeeds as Array<Record<string, unknown>>)
+          });
+        }
+        void fetch('/api/ai/review-auditor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            productTitle: raw.title,
+            entityType: 'product',
+            entityKey,
+            sourceUrl: cleanUrl,
+            storedImageUrl: normalized.storedImageUrl || normalized.imageUrl,
+            marketplace: normalized.marketplace,
+            price: normalized.price,
+            autoFetchReviews: rawReviewSeeds.length === 0,
+            persistToDb: true,
+            reviews: rawReviewSeeds
+          })
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((aud: { reviewRecord?: ReviewIntelligenceRecord } | null) => {
+            if (aud?.reviewRecord) {
+              saveReviewIntelligence(aud.reviewRecord);
+            }
+          })
+          .catch(() => {
+            // Non-blocking
+          });
+      }
     },
-    [projects, activeSession?.keyword, persistProjects]
+    [projects, activeSession?.keyword, persistProjects, mirrorImageToStorage, scheduleCloudUpsert, saveReviewIntelligence]
   );
 
   const updateProductInProject = useCallback(
@@ -820,6 +1062,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const closeRoasModal = useCallback(() => {
     setRoasTarget(null);
+  }, []);
+
+  const openProjectPickerModal = useCallback((target: ProjectPickerTarget) => {
+    setProjectPickerTarget(target);
+  }, []);
+
+  const closeProjectPickerModal = useCallback(() => {
+    setProjectPickerTarget(null);
   }, []);
 
   const captureKeywordSnapshot = useCallback(
@@ -884,9 +1134,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     activeShopId: activeShop?.id || '',
     activeShop,
     setActiveShopId,
+    updateShopComplaints,
     deleteShop,
     keywordHistory,
     shopHistory,
+    reviewIntelligenceMap,
+    saveReviewIntelligence,
+    mirrorImageToStorage,
     captureKeywordSnapshot,
     captureShopSnapshot,
     pdpAudit,
@@ -903,7 +1157,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setActivePageContext,
     roasTarget,
     openRoasModal,
-    closeRoasModal
+    closeRoasModal,
+    projectPickerTarget,
+    openProjectPickerModal,
+    closeProjectPickerModal
   };
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

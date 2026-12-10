@@ -16,6 +16,7 @@
     const AUTH_SESSION_KEY = 'si_supabase_auth_session_v1';
     const LEGACY_SESSION_KEY = 'supabaseSession';
     const SYNC_QUEUE_KEY = 'si_cloud_sync_queue_v1';
+    const REVIEW_INTEL_STORAGE_KEY = 'si_review_intelligence_v1';
     const MAX_QUEUE_ITEMS = 100;
     const TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
 
@@ -375,6 +376,7 @@
             product_title: String(prod.title || 'Produk Marketplace').slice(0, 220),
             price: Math.max(0, Math.round(Number(prod.price) || 0)),
             original_price: Number(prod.originalPrice) > 0 ? Math.round(Number(prod.originalPrice)) : null,
+            stored_image_url: prod.storedImageUrl || prod.imageUrl || null,
             deal_verdict: normalizedVerdict,
             deal_score: typeof audit.deal?.score === 'number' ? Math.max(0, Math.min(100, Math.round(audit.deal.score))) : null,
             product_json: prod,
@@ -384,6 +386,104 @@
             alternatives_json: Array.isArray(audit.alternatives) ? audit.alternatives.slice(0, 8) : [],
             updated_at: audit.updatedAt || new Date().toISOString()
         };
+    }
+
+    function computeRatingDistSimple(reviews) {
+        const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+        for (const r of Array.isArray(reviews) ? reviews : []) {
+            const num = Math.round(Number(r?.rating ?? r?.starRating ?? 5) || 5);
+            const key = String(Math.max(1, Math.min(5, num)));
+            dist[key] = (dist[key] || 0) + 1;
+        }
+        return dist;
+    }
+
+    function toReviewIntelligenceRow(userId, rec) {
+        const reviews = Array.isArray(rec?.reviews)
+            ? rec.reviews
+                .map((r) => ({
+                    author: r?.author || null,
+                    rating: Math.max(1, Math.min(5, Math.round(Number(r?.rating ?? r?.starRating ?? 5) || 5))),
+                    variant: r?.variant || null,
+                    comment: String(r?.comment || r?.text || r?.issue || '').trim().slice(0, 500),
+                    createdAt: r?.createdAt || null,
+                    source: r?.source || 'extension',
+                    sourceUrl: r?.sourceUrl || null
+                }))
+                .filter((r) => r.comment.length >= 3)
+                .slice(0, 60)
+            : [];
+        const dist = reviews.length > 0
+            ? computeRatingDistSimple(reviews)
+            : (rec?.ratingDistribution || { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 });
+        return {
+            user_id: userId,
+            entity_type: rec?.entityType === 'shop' ? 'shop' : 'product',
+            entity_key: String(rec?.entityKey || '').slice(0, 180),
+            entity_title: String(rec?.entityTitle || 'Produk Marketplace').slice(0, 200),
+            marketplace: String(rec?.marketplace || 'shopee').toLowerCase(),
+            source_url: rec?.sourceUrl || null,
+            stored_image_url: rec?.storedImageUrl || null,
+            reviews_json: reviews,
+            rating_distribution_json: dist,
+            total_reviews_captured: Math.max(reviews.length, Number(rec?.totalReviewsCaptured) || 0),
+            ai_summary_json: rec?.aiSummary || {},
+            evidence_sources_json: Array.isArray(rec?.evidenceSources) ? rec.evidenceSources.slice(0, 12) : [],
+            updated_at: rec?.updatedAt || new Date().toISOString()
+        };
+    }
+
+    async function upsertReviewIntelligence(record, deps = {}) {
+        if (!record || !record.entityKey) return { ok: false, skipped: true };
+        const session = await ensureValidSession(deps);
+        if (!session) return { ok: false, needsAuth: true };
+        const row = toReviewIntelligenceRow(session.userId, record);
+        const res = await restRequest(
+            'POST',
+            'review_intelligence?on_conflict=user_id,entity_type,entity_key',
+            { body: [row], prefer: 'resolution=merge-duplicates,return=representation', session },
+            deps
+        );
+        if (!res.ok && res.status !== 401 && deps.queueOnFail !== false) {
+            await enqueueSyncOp(
+                { opType: 'review_intelligence', opKey: `rev:${record.entityKey}`, payload: record },
+                deps
+            );
+        }
+        return res;
+    }
+
+    async function pullReviewIntelligence(deps = {}) {
+        const session = await ensureValidSession(deps);
+        if (!session) return { ok: false, needsAuth: true, records: {} };
+        const res = await restRequest(
+            'GET',
+            `review_intelligence?user_id=eq.${encodeURIComponent(session.userId)}&order=updated_at.desc&limit=50`,
+            { session },
+            deps
+        );
+        if (!res.ok) return { ok: false, records: {}, error: res.error };
+        const records = {};
+        for (const row of Array.isArray(res.data) ? res.data : []) {
+            if (!row?.entity_key) continue;
+            records[row.entity_key] = {
+                id: row.id,
+                entityType: row.entity_type === 'shop' ? 'shop' : 'product',
+                entityKey: row.entity_key,
+                entityTitle: row.entity_title,
+                marketplace: row.marketplace,
+                sourceUrl: row.source_url || null,
+                storedImageUrl: row.stored_image_url || null,
+                reviews: Array.isArray(row.reviews_json) ? row.reviews_json : [],
+                ratingDistribution: row.rating_distribution_json || { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 },
+                totalReviewsCaptured: Number(row.total_reviews_captured) || 0,
+                aiSummary: row.ai_summary_json || undefined,
+                evidenceSources: Array.isArray(row.evidence_sources_json) ? row.evidence_sources_json : [],
+                updatedAt: row.updated_at,
+                source: 'cloud'
+            };
+        }
+        return { ok: true, records };
     }
 
     async function upsertKeywordSession(sessionObj, deps = {}) {
@@ -693,6 +793,8 @@
                 res = await upsertHistorySnapshot(item.payload?.kind, item.payload?.entityKey, item.payload?.snapshot, innerDeps);
             } else if (item.opType === 'pdp_audit') {
                 res = await upsertPdpAudit(item.payload, innerDeps);
+            } else if (item.opType === 'review_intelligence') {
+                res = await upsertReviewIntelligence(item.payload, innerDeps);
             }
             if (res.ok || res.skipped) {
                 processed += 1;
@@ -738,7 +840,8 @@
             'si_shop_research_v1',
             'si_keyword_history_v1',
             'si_shop_history_v1',
-            'si_latest_pdp_audit_v1'
+            'si_latest_pdp_audit_v1',
+            REVIEW_INTEL_STORAGE_KEY
         ]);
 
         // Unggah data nyata lokal ke cloud terlebih dahulu agar panen sebelum login tidak hilang (Guardrail #1)
@@ -779,15 +882,22 @@
         if (localRaw?.si_latest_pdp_audit_v1) {
             await upsertPdpAudit(localRaw.si_latest_pdp_audit_v1, { ...deps, session });
         }
+        const revMap = localRaw?.[REVIEW_INTEL_STORAGE_KEY] || {};
+        for (const rec of Object.values(revMap)) {
+            if (rec && rec.entityKey) {
+                await upsertReviewIntelligence(rec, { ...deps, session });
+            }
+        }
 
         // Tarik data terbaru dari cloud dan sinkronkan balik ke L1 chrome.storage.local
-        const [cKw, cProj, cShop, cKwHist, cShopHist, cPdp] = await Promise.all([
+        const [cKw, cProj, cShop, cKwHist, cShopHist, cPdp, cRev] = await Promise.all([
             pullKeywordSessions({ ...deps, session }),
             pullSellerProjects({ ...deps, session }),
             pullShopSnapshots({ ...deps, session }),
             pullHistorySnapshots('keyword', { ...deps, session }),
             pullHistorySnapshots('shop', { ...deps, session }),
-            pullLatestPdpAudit({ ...deps, session })
+            pullLatestPdpAudit({ ...deps, session }),
+            pullReviewIntelligence({ ...deps, session })
         ]);
 
         const updates = {};
@@ -819,6 +929,9 @@
         if (cPdp.ok && cPdp.audit) {
             updates.si_latest_pdp_audit_v1 = cPdp.audit;
         }
+        if (cRev?.ok) {
+            updates[REVIEW_INTEL_STORAGE_KEY] = { ...revMap, ...(cRev.records || {}) };
+        }
 
         if (Object.keys(updates).length > 0) {
             await storage.set(updates);
@@ -842,6 +955,7 @@
         AUTH_SESSION_KEY,
         LEGACY_SESSION_KEY,
         SYNC_QUEUE_KEY,
+        REVIEW_INTEL_STORAGE_KEY,
         isSampleRecord,
         isTokenExpiring,
         getAuthSession,
@@ -862,6 +976,8 @@
         pullHistorySnapshots,
         upsertPdpAudit,
         pullLatestPdpAudit,
+        upsertReviewIntelligence,
+        pullReviewIntelligence,
         syncAllExtensionData
     };
 

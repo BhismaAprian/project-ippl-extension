@@ -78,8 +78,12 @@ export async function POST(request: Request) {
 
     const exaQuery = shopSlug && shopSlug !== shopName ? `${shopName} ${shopSlug}` : shopName;
     const exa = missingDomains.length > 0
-      ? await searchExaCrossMarket(exaQuery, missingDomains, 2)
-      : { ok: false, status: 'LOCAL_ONLY', latencyMs: 0, results: [] };
+      ? await searchExaCrossMarket(exaQuery, missingDomains, 3, {
+          mode: 'deep-lite',
+          referencePrice: sourceAvgPrice || null,
+          kind: 'store'
+        })
+      : { ok: false, status: 'LOCAL_ONLY', exaMode: 'none' as const, groundingCount: 0, notices: [], latencyMs: 0, results: [] };
 
     const exaByMkt = new Map<string, typeof exa.results>();
     for (const item of exa.results) {

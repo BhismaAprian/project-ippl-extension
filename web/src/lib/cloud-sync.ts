@@ -6,6 +6,16 @@ import type {
   WebSellerProject,
   WebShopResearchSnapshot
 } from '@/lib/extension-bridge';
+import {
+  computeRatingDistribution,
+  loadLocalReviewIntelligence,
+  mergeReviewIntelligenceRecords,
+  normalizeReviewItems,
+  type RatingDistribution,
+  type ReviewAiSummary,
+  type ReviewIntelligenceEvidenceSource,
+  type ReviewIntelligenceRecord
+} from '@/lib/review-intelligence-store';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export function isSampleKeywordSession(s?: { id?: string; source?: string } | null): boolean {
@@ -166,7 +176,7 @@ export async function pullLatestPdpAuditFromCloud(
   try {
     const { data, error } = await supabase
       .from('pdp_audit_snapshots')
-      .select('canonical_url, marketplace, product_title, price, original_price, product_json, deal_json, review_summary_json, warranty_json, alternatives_json, updated_at')
+      .select('canonical_url, marketplace, product_title, price, original_price, stored_image_url, product_json, deal_json, review_summary_json, warranty_json, alternatives_json, updated_at')
       .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .limit(1);
@@ -184,6 +194,9 @@ export async function pullLatestPdpAuditFromCloud(
           typeof row.original_price === 'number'
             ? row.original_price
             : (prodObj.originalPrice as number | null) ?? null,
+        storedImageUrl: row.stored_image_url
+          ? String(row.stored_image_url)
+          : (prodObj.storedImageUrl as string | null) ?? null,
         url: String(row.canonical_url || prodObj.url || '')
       },
       deal: (row.deal_json as WebPdpAuditSnapshot['deal']) || null,
@@ -200,12 +213,17 @@ export async function pullLatestPdpAuditFromCloud(
 }
 
 function toKeywordRow(userId: string, session: WebKeywordSession) {
+  const firstImg =
+    session.items?.find((it) => it.storedImageUrl || it.imageUrl)?.storedImageUrl ||
+    session.items?.find((it) => it.imageUrl)?.imageUrl ||
+    null;
   return {
     user_id: userId,
     session_key: session.id,
     keyword: session.keyword,
     marketplace: session.marketplace || 'shopee',
     source_url: session.url || null,
+    stored_image_url: firstImg,
     opportunity_score: Math.round(Number(session.opportunityScore?.score) || 0),
     summary_json: {
       categoryLabel: session.opportunityScore?.categoryLabel || ''
@@ -218,22 +236,34 @@ function toKeywordRow(userId: string, session: WebKeywordSession) {
 }
 
 function toSellerProjectRow(userId: string, project: WebSellerProject) {
+  const coverImg =
+    project.storedImageUrl ||
+    project.products?.find((p) => p.storedImageUrl || p.imageUrl)?.storedImageUrl ||
+    project.products?.find((p) => p.imageUrl)?.imageUrl ||
+    null;
   return {
     user_id: userId,
     project_id: project.id,
     name: project.name,
+    stored_image_url: coverImg,
     products_json: Array.isArray(project.products) ? project.products.slice(0, 250) : [],
     updated_at: project.updatedAt || new Date().toISOString()
   };
 }
 
 function toShopRow(userId: string, shop: WebShopResearchSnapshot) {
+  const shopImg =
+    shop.storedImageUrl ||
+    shop.topProducts?.find((p) => p.storedImageUrl || p.imageUrl)?.storedImageUrl ||
+    shop.topProducts?.find((p) => p.imageUrl)?.imageUrl ||
+    null;
   return {
     user_id: userId,
     shop_id: shop.id,
     shop_slug: shop.shopSlug,
     shop_name: shop.shopName,
     marketplace: shop.marketplace || 'shopee',
+    stored_image_url: shopImg,
     reported_total_products: shop.reportedTotalProducts ?? null,
     out_of_stock_count: Number(shop.outOfStockCount) || 0,
     pareto_top3_pct: typeof shop.paretoTop3Pct === 'number' ? shop.paretoTop3Pct : null,
@@ -385,6 +415,88 @@ export async function upsertHistorySnapshotToCloud(
   }
 }
 
+export async function upsertReviewIntelligenceToCloud(
+  supabase: SupabaseClient | null,
+  userId: string,
+  record: ReviewIntelligenceRecord
+): Promise<boolean> {
+  if (!supabase || !userId || !record?.entityKey) return false;
+  try {
+    const reviews = normalizeReviewItems(record.reviews as unknown as Array<Record<string, unknown>>);
+    const dist =
+      reviews.length > 0 ? computeRatingDistribution(reviews) : record.ratingDistribution;
+    const { error } = await supabase.from('review_intelligence').upsert(
+      {
+        user_id: userId,
+        entity_type: record.entityType === 'shop' ? 'shop' : 'product',
+        entity_key: record.entityKey,
+        entity_title: record.entityTitle,
+        marketplace: record.marketplace || 'shopee',
+        source_url: record.sourceUrl || null,
+        stored_image_url: record.storedImageUrl || null,
+        reviews_json: reviews,
+        rating_distribution_json: dist,
+        total_reviews_captured: Math.max(reviews.length, record.totalReviewsCaptured || 0),
+        ai_summary_json: record.aiSummary || {},
+        evidence_sources_json: record.evidenceSources || [],
+        updated_at: record.updatedAt || new Date().toISOString()
+      },
+      { onConflict: 'user_id,entity_type,entity_key' }
+    );
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullReviewIntelligenceFromCloud(
+  supabase: SupabaseClient | null,
+  userId: string
+): Promise<Record<string, ReviewIntelligenceRecord>> {
+  if (!supabase || !userId) return {};
+  try {
+    const { data, error } = await supabase
+      .from('review_intelligence')
+      .select(
+        'id, entity_type, entity_key, entity_title, marketplace, source_url, stored_image_url, reviews_json, rating_distribution_json, total_reviews_captured, ai_summary_json, evidence_sources_json, updated_at'
+      )
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(50);
+    if (error || !Array.isArray(data)) return {};
+    const out: Record<string, ReviewIntelligenceRecord> = {};
+    for (const row of data as Array<Record<string, unknown>>) {
+      const key = String(row.entity_key || '');
+      if (!key) continue;
+      const reviews = normalizeReviewItems(
+        Array.isArray(row.reviews_json) ? (row.reviews_json as Array<Record<string, unknown>>) : []
+      );
+      const rawDist = row.rating_distribution_json as RatingDistribution | undefined;
+      out[key] = {
+        id: row.id ? String(row.id) : undefined,
+        entityType: row.entity_type === 'shop' ? 'shop' : 'product',
+        entityKey: key,
+        entityTitle: String(row.entity_title || ''),
+        marketplace: String(row.marketplace || 'shopee'),
+        sourceUrl: row.source_url ? String(row.source_url) : null,
+        storedImageUrl: row.stored_image_url ? String(row.stored_image_url) : null,
+        reviews,
+        ratingDistribution: rawDist && typeof rawDist === 'object' ? rawDist : computeRatingDistribution(reviews),
+        totalReviewsCaptured: Number(row.total_reviews_captured) || reviews.length,
+        aiSummary: (row.ai_summary_json as ReviewAiSummary) || undefined,
+        evidenceSources: Array.isArray(row.evidence_sources_json)
+          ? (row.evidence_sources_json as ReviewIntelligenceEvidenceSource[])
+          : [],
+        updatedAt: String(row.updated_at || new Date().toISOString()),
+        source: 'cloud'
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export async function deleteKeywordSessionFromCloud(
   supabase: SupabaseClient | null,
   userId: string,
@@ -448,6 +560,7 @@ export async function pullAndMergeCloudWorkspace(
     shops: WebShopResearchSnapshot[];
     keywordHistory: Record<string, KeywordHistorySnapshot[]>;
     shopHistory: Record<string, ShopHistorySnapshot[]>;
+    reviewIntelligence?: Record<string, ReviewIntelligenceRecord>;
   }
 ): Promise<{
   ok: boolean;
@@ -456,6 +569,7 @@ export async function pullAndMergeCloudWorkspace(
   shops: WebShopResearchSnapshot[];
   keywordHistory: Record<string, KeywordHistorySnapshot[]>;
   shopHistory: Record<string, ShopHistorySnapshot[]>;
+  reviewIntelligence: Record<string, ReviewIntelligenceRecord>;
   pdpAudit?: WebPdpAuditSnapshot | null;
   uploadedCounts: {
     sessions: number;
@@ -466,6 +580,7 @@ export async function pullAndMergeCloudWorkspace(
   };
 }> {
   const realLocal = filterSyncableWorkspaceState(localState);
+  const localReviewMap = localState.reviewIntelligence || loadLocalReviewIntelligence();
 
   if (!supabase || !userId) {
     return {
@@ -475,28 +590,29 @@ export async function pullAndMergeCloudWorkspace(
       shops: realLocal.shops,
       keywordHistory: realLocal.keywordHistory,
       shopHistory: realLocal.shopHistory,
+      reviewIntelligence: localReviewMap,
       pdpAudit: null,
       uploadedCounts: { sessions: 0, projects: 0, shops: 0, keywordHistory: 0, shopHistory: 0 }
     };
   }
 
   try {
-    const [kwRes, projRes, shopRes, histRes, cloudPdpAudit] = await Promise.all([
+    const [kwRes, projRes, shopRes, histRes, cloudPdpAudit, cloudReviewMap] = await Promise.all([
       supabase
         .from('keyword_sessions')
-        .select('session_key, keyword, marketplace, source_url, opportunity_score, summary_json, items_json, excluded_ids, ai_strategy_json, updated_at')
+        .select('session_key, keyword, marketplace, source_url, stored_image_url, opportunity_score, summary_json, items_json, excluded_ids, ai_strategy_json, updated_at')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(40),
       supabase
         .from('seller_projects')
-        .select('project_id, name, products_json, created_at, updated_at')
+        .select('project_id, name, stored_image_url, products_json, created_at, updated_at')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(30),
       supabase
         .from('shop_research_snapshots')
-        .select('shop_id, shop_slug, shop_name, marketplace, reported_total_products, out_of_stock_count, pareto_top3_pct, health_score, health_status, summary_json, top_products_json, updated_at')
+        .select('shop_id, shop_slug, shop_name, marketplace, stored_image_url, reported_total_products, out_of_stock_count, pareto_top3_pct, health_score, health_status, summary_json, top_products_json, updated_at')
         .eq('user_id', userId)
         .order('updated_at', { ascending: false })
         .limit(30),
@@ -506,7 +622,8 @@ export async function pullAndMergeCloudWorkspace(
         .eq('user_id', userId)
         .order('captured_at', { ascending: false })
         .limit(200),
-      pullLatestPdpAuditFromCloud(supabase, userId)
+      pullLatestPdpAuditFromCloud(supabase, userId),
+      pullReviewIntelligenceFromCloud(supabase, userId)
     ]);
 
     if (kwRes.error || projRes.error || shopRes.error || histRes.error) {
@@ -517,6 +634,7 @@ export async function pullAndMergeCloudWorkspace(
         shops: realLocal.shops,
         keywordHistory: realLocal.keywordHistory,
         shopHistory: realLocal.shopHistory,
+        reviewIntelligence: localReviewMap,
         uploadedCounts: { sessions: 0, projects: 0, shops: 0, keywordHistory: 0, shopHistory: 0 }
       };
     }
@@ -542,6 +660,7 @@ export async function pullAndMergeCloudWorkspace(
     const cloudProjects: WebSellerProject[] = ((projRes.data || []) as Array<Record<string, unknown>>).map((row) => ({
       id: String(row.project_id),
       name: String(row.name || 'Project'),
+      storedImageUrl: row.stored_image_url ? String(row.stored_image_url) : null,
       createdAt: String(row.created_at || row.updated_at || new Date().toISOString()),
       updatedAt: String(row.updated_at || new Date().toISOString()),
       products: Array.isArray(row.products_json) ? row.products_json : [],
@@ -556,6 +675,7 @@ export async function pullAndMergeCloudWorkspace(
         shopSlug: String(row.shop_slug || ''),
         shopName: String(row.shop_name || ''),
         shopUrl: String(s.shopUrl || ''),
+        storedImageUrl: row.stored_image_url ? String(row.stored_image_url) : null,
         location: (s.location as string | null) ?? null,
         badge: (s.badge as string | null) ?? null,
         rating: typeof s.rating === 'number' ? s.rating : null,
@@ -661,6 +781,29 @@ export async function pullAndMergeCloudWorkspace(
         .upsert(histUploads, { onConflict: 'user_id,history_kind,entity_key,snapshot_id' });
     }
 
+    const mergedReviews: Record<string, ReviewIntelligenceRecord> = { ...cloudReviewMap };
+    const reviewsToUpload: ReviewIntelligenceRecord[] = [];
+    for (const [k, localRec] of Object.entries(localReviewMap)) {
+      const cloudRec = cloudReviewMap[k];
+      if (!cloudRec) {
+        mergedReviews[k] = localRec;
+        if ((localRec.reviews?.length || 0) > 0 || localRec.aiSummary?.executiveSummary) {
+          reviewsToUpload.push(localRec);
+        }
+      } else {
+        const merged = mergeReviewIntelligenceRecords(cloudRec, localRec);
+        mergedReviews[k] = merged;
+        const localMs = Date.parse(localRec.updatedAt || '') || 0;
+        const cloudMs = Date.parse(cloudRec.updatedAt || '') || 0;
+        if (localMs > cloudMs) {
+          reviewsToUpload.push(merged);
+        }
+      }
+    }
+    for (const rec of reviewsToUpload.slice(0, 15)) {
+      await upsertReviewIntelligenceToCloud(supabase, userId, rec);
+    }
+
     return {
       ok: true,
       sessions: mergedSessionsRes.merged,
@@ -668,6 +811,7 @@ export async function pullAndMergeCloudWorkspace(
       shops: mergedShopsRes.merged,
       keywordHistory: mergedKwHistRes.merged,
       shopHistory: mergedShopHistRes.merged,
+      reviewIntelligence: mergedReviews,
       pdpAudit: cloudPdpAudit,
       uploadedCounts: {
         sessions: mergedSessionsRes.toUpload.length,
@@ -685,6 +829,7 @@ export async function pullAndMergeCloudWorkspace(
       shops: realLocal.shops,
       keywordHistory: realLocal.keywordHistory,
       shopHistory: realLocal.shopHistory,
+      reviewIntelligence: localReviewMap,
       pdpAudit: null,
       uploadedCounts: { sessions: 0, projects: 0, shops: 0, keywordHistory: 0, shopHistory: 0 }
     };

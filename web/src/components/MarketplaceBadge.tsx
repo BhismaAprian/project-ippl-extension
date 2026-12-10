@@ -1,25 +1,34 @@
 import React from 'react';
+import { MARKETPLACE_BRANDS, normalizeMarketplaceKey } from '@/lib/marketplace-brand';
 
-const MARKETPLACE_STYLES: Record<string, { label: string; bg: string; text: string }> = {
-  shopee: { label: 'Shopee', bg: 'bg-[#EE4D2D]', text: 'text-white' },
-  tokopedia: { label: 'Tokopedia', bg: 'bg-[#00AA5B]', text: 'text-white' },
-  lazada: { label: 'Lazada', bg: 'bg-[#0F146D]', text: 'text-white' },
-  blibli: { label: 'Blibli', bg: 'bg-[#0086CA]', text: 'text-white' }
-};
-
-export function MarketplaceBadge({ marketplace }: { marketplace: string }) {
-  const key = (marketplace || 'tokopedia').toLowerCase();
-  const cfg = MARKETPLACE_STYLES[key] || {
-    label: marketplace || 'Marketplace',
-    bg: 'bg-slate-700',
-    text: 'text-white'
-  };
+export function MarketplaceBadge({
+  marketplace,
+  variant = 'solid'
+}: {
+  marketplace: string;
+  variant?: 'solid' | 'soft';
+}) {
+  const key = normalizeMarketplaceKey(marketplace);
+  const brand = MARKETPLACE_BRANDS[key];
 
   return (
     <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-[8px] text-[11px] font-semibold tracking-wide ${cfg.bg} ${cfg.text}`}
+      className="inline-flex items-center px-2.5 py-0.5 rounded-[8px] text-[11px] font-semibold tracking-wide border"
+      style={
+        variant === 'soft'
+          ? {
+              backgroundColor: brand.softBg,
+              color: brand.softText,
+              borderColor: brand.border
+            }
+          : {
+              backgroundColor: brand.solidBg,
+              color: brand.solidText,
+              borderColor: brand.solidBg
+            }
+      }
     >
-      {cfg.label}
+      {brand.label}
     </span>
   );
 }

@@ -3,19 +3,19 @@
 @tailwind utilities;
 
 :root {
-  --bg-canvas: #F4F4F2;
+  --bg-canvas: #F3F3F1;
   --bg-surface: #FFFFFF;
-  --bg-subcard: #F9F9F7;
-  --border-hairline: #E6E6E0;
-  --ink-primary: #1A1918;
+  --bg-subcard: #F7F7F5;
+  --border-hairline: #E7E6E1;
+  --ink-primary: #161615;
   --ink-secondary: #52524C;
-  --accent-vermilion: #D44318;
-  --accent-vermilion-deep: #C73B12;
-  --accent-vermilion-light: #E85324;
+  --accent-vermilion: #E8531D;
+  --accent-vermilion-deep: #D44318;
+  --accent-vermilion-light: #F26B3A;
   --hatch-track: #EAEAE4;
-  --bg-cream: #F4F4F2;
-  --bg-recessed: #F9F9F7;
-  --fg-slate: #1A1918;
+  --bg-cream: #F3F3F1;
+  --bg-recessed: #F7F7F5;
+  --fg-slate: #161615;
 }
 
 @layer base {
@@ -23,7 +23,7 @@
   body {
     background-color: var(--bg-canvas);
     color: var(--ink-primary);
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    font-family: 'DM Sans', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
   }
 
@@ -32,8 +32,8 @@
   h3,
   h4,
   .font-heading {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    letter-spacing: -0.02em;
+    font-family: 'DM Sans', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.03em;
   }
 
   a[href],
@@ -53,7 +53,7 @@
   }
 
   :where(a, button, input, select, textarea, summary):focus-visible {
-    outline: 2px solid #D44318;
+    outline: 2px solid #E8531D;
     outline-offset: 2px;
   }
 }
@@ -71,20 +71,31 @@
 
 @layer components {
   .ledger-card {
-    @apply bg-white border border-[#E6E6E0] rounded-[18px];
+    @apply bg-white border border-[#E7E6E1] rounded-[24px];
   }
 
   .ledger-subcard {
-    @apply bg-[#F9F9F7] border border-[#E6E6E0] rounded-[12px];
+    @apply bg-[#F7F7F5] border border-[#E7E6E1] rounded-[16px];
   }
 
-  .ledger-focus-card,
   .ledger-highlight-card {
     background: #FFFFFF;
-    color: #1A1918;
-    border-radius: 18px;
-    border: 1px solid #E6E6E0;
-    border-left: 3px solid #D44318;
+    color: #161615;
+    border-radius: 24px;
+    border: 1px solid #E7E6E1;
+  }
+
+  .carbon-focus-card {
+    background: #161615;
+    color: #FFFFFF;
+    border-radius: 22px;
+    border: 1px solid #161615;
+  }
+
+  .floating-shell-panel {
+    background: #FFFFFF;
+    border: 1px solid #E7E6E1;
+    box-shadow: 0 6px 24px rgba(22, 22, 21, 0.06);
   }
 
   .hatch-carbon {
@@ -142,18 +153,18 @@
   }
 
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm rounded-full px-5 py-2.5 bg-[#1A1918] text-white transition-colors hover:bg-[#32302E] disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm rounded-full px-5 py-2.5 bg-[#161615] text-white transition-colors hover:bg-[#2F2F2C] disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm border border-[#E6E6E0] rounded-full px-4 py-2 bg-white text-[#1A1918] transition-colors hover:bg-[#F9F9F7] disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm border border-[#E7E6E1] rounded-full px-4 py-2 bg-white text-[#161615] transition-colors hover:bg-[#F7F7F5] disabled:opacity-50;
   }
 
   .btn-accent {
-    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm rounded-full px-5 py-2.5 bg-[#D44318] text-white transition-colors hover:bg-[#C73B12] disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 min-h-[42px] font-semibold text-sm rounded-full px-5 py-2.5 bg-[#E8531D] text-white transition-colors hover:bg-[#D44318] disabled:opacity-50;
   }
 
   .field-input {
-    @apply w-full min-h-[42px] bg-white border border-[#E6E6E0] rounded-[12px] px-3.5 py-2 text-sm font-medium text-[#1A1918] placeholder:text-[#787871] focus:border-[#1A1918] focus:outline-none;
+    @apply w-full min-h-[42px] bg-white border border-[#E7E6E1] rounded-[14px] px-3.5 py-2 text-sm font-medium text-[#161615] placeholder:text-[#787871] focus:border-[#161615] focus:outline-none;
   }
 }

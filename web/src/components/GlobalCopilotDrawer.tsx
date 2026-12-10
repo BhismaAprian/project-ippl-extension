@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { Bot, Send, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bot, RotateCcw, Send, X } from 'lucide-react';
+import { resolveCopilotMemoryKey } from '@/lib/copilot-context-builder';
 import { useUserRole } from '@/components/RoleContext';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
@@ -10,6 +11,8 @@ interface DrawerMessage {
   content: string;
   provider?: string;
 }
+
+const COPILOT_MEMORY_STORAGE_KEY = 'si_copilot_memory_v1';
 
 const CONTEXT_CHIPS: Record<string, string[]> = {
   project: [
@@ -23,9 +26,14 @@ const CONTEXT_CHIPS: Record<string, string[]> = {
     'Apa tanda konsentrasi toko top di keyword ini?'
   ],
   shop: [
-    'Analisis strategi produk unggulan dan distribusi harga toko kompetitor ini',
-    'Kelemahan apa yang paling sering muncul di ulasan toko ini?',
-    'Celah kategori mana yang bisa saya rebut dari toko ini?'
+    'Apa 3 produk terlaris toko ini dan produk mana yang sedang habis stok?',
+    'Seberapa rentan toko ini berdasarkan skor Pareto 80/20?',
+    'Celah harga atau katalog apa yang bisa saya masuki di 4 marketplace?'
+  ],
+  competitor_lab: [
+    'Apakah harga jual saya sudah kompetitif dibanding pasar dan aman untuk iklan?',
+    'Paket bundling apa yang cocok agar profit bersih naik tanpa terlihat mahal?',
+    'Keluhan varian apa yang paling mendesak diperbaiki?'
   ],
   pdp_buyer: [
     'Apakah produk ini layak dibeli sekarang atau lebih baik cek alternatif lain?',
@@ -39,6 +47,42 @@ const CONTEXT_CHIPS: Record<string, string[]> = {
   ]
 };
 
+function createGreetingMessage(chipLabel: string): DrawerMessage {
+  return {
+    role: 'assistant',
+    content: `Asisten AI terhubung penuh dengan konteks "${chipLabel}". Ajukan pertanyaan atau lanjutkan diskusi tentang toko, keyword, maupun produk ini.`
+  };
+}
+
+function readAllMemoryMap(): Record<string, DrawerMessage[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.sessionStorage.getItem(COPILOT_MEMORY_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, DrawerMessage[]>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMemoryThread(memoryKey: string, list: DrawerMessage[]) {
+  if (typeof window === 'undefined' || !memoryKey) return;
+  try {
+    const map = readAllMemoryMap();
+    map[memoryKey] = list.slice(-24);
+    const keys = Object.keys(map);
+    if (keys.length > 20) {
+      for (const oldKey of keys.slice(0, keys.length - 20)) {
+        delete map[oldKey];
+      }
+    }
+    window.sessionStorage.setItem(COPILOT_MEMORY_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Abaikan quota sessionStorage
+  }
+}
+
 export function GlobalCopilotDrawer() {
   const { role } = useUserRole();
   const {
@@ -49,12 +93,13 @@ export function GlobalCopilotDrawer() {
     activePageContext
   } = useWorkspace();
 
+  const memoryMeta = useMemo(
+    () => resolveCopilotMemoryKey(activePageContext),
+    [activePageContext]
+  );
+
   const [messages, setMessages] = useState<DrawerMessage[]>([
-    {
-      role: 'assistant',
-      content:
-        'Asisten AI kontekstual siap membaca data riset yang sedang tampil di halaman ini. Pilih pertanyaan cepat atau ketik pertanyaan spesifik.'
-    }
+    createGreetingMessage('Ringkasan Command Center')
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -62,9 +107,34 @@ export function GlobalCopilotDrawer() {
 
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusRef = useRef<HTMLElement | null>(null);
+  const loadedKeyRef = useRef<string>('');
 
   const pageType = String(activePageContext?.pageType || (role === 'buyer' ? 'pdp_buyer' : 'dashboard'));
   const chips = CONTEXT_CHIPS[pageType] || CONTEXT_CHIPS.dashboard;
+
+  useEffect(() => {
+    if (loadedKeyRef.current === memoryMeta.memoryKey) return;
+    loadedKeyRef.current = memoryMeta.memoryKey;
+    const savedMap = readAllMemoryMap();
+    const savedThread = savedMap[memoryMeta.memoryKey];
+    if (Array.isArray(savedThread) && savedThread.length > 0) {
+      setMessages(savedThread);
+    } else {
+      setMessages([createGreetingMessage(memoryMeta.chipLabel)]);
+    }
+    setErrorMsg('');
+  }, [memoryMeta.memoryKey, memoryMeta.chipLabel]);
+
+  function updateAndPersistMessages(nextList: DrawerMessage[]) {
+    setMessages(nextList);
+    saveMemoryThread(memoryMeta.memoryKey, nextList);
+  }
+
+  function handleResetConversation() {
+    const fresh = [createGreetingMessage(memoryMeta.chipLabel)];
+    updateAndPersistMessages(fresh);
+    setErrorMsg('');
+  }
 
   async function askQuestion(rawText: string) {
     const clean = rawText.trim();
@@ -72,7 +142,7 @@ export function GlobalCopilotDrawer() {
     setErrorMsg('');
 
     const nextHistory: DrawerMessage[] = [...messages, { role: 'user', content: clean }];
-    setMessages(nextHistory);
+    updateAndPersistMessages(nextHistory);
     setInput('');
     setLoading(true);
 
@@ -82,13 +152,13 @@ export function GlobalCopilotDrawer() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           persona: role,
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+          messages: nextHistory.slice(-12).map((m) => ({ role: m.role, content: m.content })),
           activeContext: activePageContext
         })
       });
       const data = await res.json();
       if (res.ok && data?.ok && data?.answer) {
-        setMessages([
+        updateAndPersistMessages([
           ...nextHistory,
           { role: 'assistant', content: String(data.answer), provider: String(data.provider || 'local') }
         ]);
@@ -132,13 +202,6 @@ export function GlobalCopilotDrawer() {
 
   if (!copilotOpen) return null;
 
-  const contextLabel =
-    String(activePageContext?.projectName || '') ||
-    String(activePageContext?.keyword || '') ||
-    String(activePageContext?.shopName || '') ||
-    String(activePageContext?.productTitle || '') ||
-    'Ringkasan Command Center';
-
   return (
     <div
       className="fixed inset-0 z-50 flex justify-end bg-black/35"
@@ -152,27 +215,56 @@ export function GlobalCopilotDrawer() {
         aria-labelledby="si-copilot-drawer-title"
         className="w-full max-w-md h-full bg-white border-l border-[#E6E6E0] shadow-[-10px_0_32px_rgba(26,25,24,0.12)] flex flex-col"
       >
-        <div className="px-5 py-4 border-b border-[#E6E6E0] bg-[#F9F9F7] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-full bg-[#1A1918] text-white flex items-center justify-center shrink-0">
-              <Bot className="w-4 h-4" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h2 id="si-copilot-drawer-title" className="text-sm font-bold text-[#1A1918]">
-                Copilot {role === 'seller' ? 'Penjual' : 'Pembeli'}
-              </h2>
-              <p className="text-xs text-[#52524C] truncate">Konteks: {contextLabel}</p>
+        <div className="px-5 py-4 border-b border-[#E6E6E0] bg-[#F9F9F7] space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-9 h-9 rounded-full bg-[#1A1918] text-white flex items-center justify-center shrink-0">
+                <Bot className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <h2 id="si-copilot-drawer-title" className="text-sm font-bold text-[#1A1918]">
+                  Copilot {role === 'seller' ? 'Penjual' : 'Pembeli'}
+                </h2>
+                <p className="text-[11px] text-[#52524C]">
+                  Memori percakapan tersimpan per entitas aktif
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleResetConversation}
+                aria-label="Reset percakapan entitas ini"
+                title="Mulai ulang chat untuk konteks ini"
+                className="min-h-[38px] px-2.5 inline-flex items-center gap-1 rounded-full border border-[#E6E6E0] bg-white text-[11px] font-semibold text-[#52524C] hover:text-[#1A1918]"
+              >
+                <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Reset Chat</span>
+              </button>
+              <button
+                ref={closeBtnRef}
+                type="button"
+                onClick={() => setCopilotOpen(false)}
+                aria-label="Tutup panel Tanya AI"
+                className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full border border-[#E6E6E0] bg-white text-[#1A1918] hover:bg-[#F4F4F2]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={() => setCopilotOpen(false)}
-            aria-label="Tutup panel Tanya AI"
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-full border border-[#E6E6E0] bg-white text-[#1A1918] hover:bg-[#F4F4F2]"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
+
+          {/* Active Context Indicator Chip */}
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-[10px] bg-white border border-[#E6E6E0] text-[11px]">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2 h-2 rounded-full bg-[#00AA5B] shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <div className="font-bold text-[#1A1918] truncate">
+                  Konteks Aktif: {memoryMeta.chipLabel}
+                </div>
+                <div className="text-[10px] text-[#52524C] truncate">{memoryMeta.detailText}</div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div className="px-5 py-3 border-b border-[#E6E6E0] space-y-2 bg-white">
@@ -197,7 +289,7 @@ export function GlobalCopilotDrawer() {
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3 bg-[#F4F4F2]">
           {messages.map((m, idx) => (
             <div
-              key={`${m.role}-${idx}`}
+              key={`${memoryMeta.memoryKey}-${m.role}-${idx}`}
               className={`rounded-[14px] px-4 py-3 text-sm leading-relaxed border ${
                 m.role === 'user'
                   ? 'ml-8 bg-[#1A1918] text-white border-[#1A1918]'

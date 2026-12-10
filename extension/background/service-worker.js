@@ -609,8 +609,8 @@ function getSupabaseCloudClient() {
     return null;
 }
 
-const BACKEND_SYNC_BASE = 'http://localhost:3001/api';
 const WEB_DASHBOARD_BASE = 'http://localhost:3001';
+const WEB_APP_BASE_STORAGE_KEY = 'si_web_app_base_url_v1';
 const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
 const CLOUD_SYNC_ALARM_NAME = 'si-cloud-sync-retry';
 const KEYWORD_RESEARCH_STORAGE_KEY = 'si_keyword_research_v1';
@@ -620,6 +620,7 @@ const LATEST_PDP_AUDIT_STORAGE_KEY = 'si_latest_pdp_audit_v1';
 const SELLER_PROJECTS_STORAGE_KEY = 'si_seller_projects_v1';
 const SHOP_RESEARCH_STORAGE_KEY = 'si_shop_research_v1';
 const SHOP_HISTORY_STORAGE_KEY = 'si_shop_history_v1';
+const REVIEW_INTEL_STORAGE_KEY = 'si_review_intelligence_v1';
 const PENDING_PDP_ACTION_STORAGE_KEY = 'si_pending_pdp_action_v1';
 const HISTORY_MAX_SNAPSHOTS_PER_KEY = 20;
 const HISTORY_MAX_TOP_ITEMS = 30;
@@ -915,7 +916,34 @@ function extractPassivePriceFromHtml(html) {
 }
 
 function isLocalBackendUrl(url) {
-    return /^http:\/\/(localhost|127\.0\.0\.1):(?:3000|3001)(\/|$)/i.test(String(url || ''));
+    return /^http:\/\/(localhost|127\.0\.0\.1):3001(\/|$)/i.test(String(url || ''));
+}
+
+async function resolveWebDashboardBase(deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    if (storage?.get) {
+        try {
+            const data = await storage.get([WEB_APP_BASE_STORAGE_KEY]);
+            const saved = String(data?.[WEB_APP_BASE_STORAGE_KEY] || '').trim().replace(/\/+$/, '');
+            if (saved && /^https?:\/\//i.test(saved) && !/:3000(\/|$)/.test(saved)) {
+                return saved;
+            }
+        } catch (_) { }
+    }
+    return WEB_DASHBOARD_BASE;
+}
+
+async function saveWebDashboardBase(rawOrigin, deps = {}) {
+    const clean = String(rawOrigin || '').trim().replace(/\/+$/, '');
+    if (!clean || !/^https?:\/\//i.test(clean) || /:3000(\/|$)/.test(clean)) return false;
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    if (!storage?.set) return false;
+    try {
+        await storage.set({ [WEB_APP_BASE_STORAGE_KEY]: clean });
+        return true;
+    } catch (_) {
+        return false;
+    }
 }
 
 async function getStoredSupabaseSession(deps = {}) {
@@ -1072,7 +1100,8 @@ async function handleReadyForCheckoutBundle(bundle, deps = {}) {
 async function pollPendingCheckoutBundles(deps = {}) {
     const session = deps.session !== undefined ? deps.session : await getStoredSupabaseSession({ storage: deps.storage });
     const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
-    const baseUrl = deps.backendBaseUrl || BACKEND_SYNC_BASE;
+    const storedWebBase = await resolveWebDashboardBase(deps);
+    const baseUrl = String(deps.backendBaseUrl || `${storedWebBase}/api`).replace(/\/+$/, '');
     const token = session?.accessToken || (isLocalBackendUrl(baseUrl) ? DEV_LOCAL_BYPASS_TOKEN : null);
 
     if (!token || !fetchFn) {
@@ -1560,15 +1589,93 @@ async function getShopResearchForWeb(deps = {}) {
     }
 }
 
+async function upsertReviewIntelligenceForExtension(record = {}, deps = {}) {
+    if (!record || !record.entityKey) {
+        return { ok: false, error: 'ENTITY_KEY_REQUIRED' };
+    }
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const normalized = {
+        entityType: record.entityType === 'shop' ? 'shop' : 'product',
+        entityKey: String(record.entityKey).slice(0, 180),
+        entityTitle: String(record.entityTitle || 'Produk Marketplace').slice(0, 200),
+        marketplace: String(record.marketplace || 'shopee').toLowerCase(),
+        sourceUrl: record.sourceUrl || null,
+        storedImageUrl: record.storedImageUrl || null,
+        reviews: Array.isArray(record.reviews) ? record.reviews.slice(0, 60) : [],
+        totalReviewsCaptured: Number(record.totalReviewsCaptured) || (Array.isArray(record.reviews) ? record.reviews.length : 0),
+        aiSummary: record.aiSummary || undefined,
+        evidenceSources: Array.isArray(record.evidenceSources) ? record.evidenceSources : [],
+        updatedAt: record.updatedAt || new Date().toISOString()
+    };
+
+    if (storage?.get && storage?.set) {
+        try {
+            const raw = await storage.get([REVIEW_INTEL_STORAGE_KEY]);
+            const map = (raw?.[REVIEW_INTEL_STORAGE_KEY] && typeof raw[REVIEW_INTEL_STORAGE_KEY] === 'object')
+                ? { ...raw[REVIEW_INTEL_STORAGE_KEY] }
+                : {};
+            const existing = map[normalized.entityKey];
+            const mergedReviews = [
+                ...normalized.reviews,
+                ...(Array.isArray(existing?.reviews) ? existing.reviews : [])
+            ].slice(0, 60);
+            const merged = {
+                ...existing,
+                ...normalized,
+                reviews: mergedReviews,
+                totalReviewsCaptured: Math.max(mergedReviews.length, normalized.totalReviewsCaptured, existing?.totalReviewsCaptured || 0)
+            };
+            map[normalized.entityKey] = merged;
+            await storage.set({ [REVIEW_INTEL_STORAGE_KEY]: map });
+            const cloud = getSupabaseCloudClient();
+            if (cloud && typeof cloud.upsertReviewIntelligence === 'function') {
+                void cloud.upsertReviewIntelligence(merged, { storage, fetchFn: deps.fetchFn });
+            }
+            return { ok: true, record: merged };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'STORAGE_WRITE_FAILED' };
+        }
+    }
+    return { ok: true, record: normalized };
+}
+
+async function getReviewIntelligenceForWeb(deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    let localMap = {};
+    if (storage?.get) {
+        try {
+            const raw = await storage.get([REVIEW_INTEL_STORAGE_KEY]);
+            if (raw?.[REVIEW_INTEL_STORAGE_KEY] && typeof raw[REVIEW_INTEL_STORAGE_KEY] === 'object') {
+                localMap = { ...raw[REVIEW_INTEL_STORAGE_KEY] };
+            }
+        } catch (_) { }
+    }
+    const cloud = getSupabaseCloudClient();
+    if (cloud && typeof cloud.pullReviewIntelligence === 'function') {
+        try {
+            const cloudRes = await cloud.pullReviewIntelligence({ storage, fetchFn: deps.fetchFn });
+            if (cloudRes?.ok && cloudRes.records) {
+                localMap = { ...localMap, ...cloudRes.records };
+                if (storage?.set) {
+                    await storage.set({ [REVIEW_INTEL_STORAGE_KEY]: localMap }).catch(() => {});
+                }
+            }
+        } catch (_) { }
+    }
+    return { success: true, records: localMap };
+}
+
 async function openDashboardWithSession(payload = {}, deps = {}) {
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : null);
     const runtimeId = deps.runtimeId || (typeof chrome !== 'undefined' ? chrome.runtime?.id : '') || '';
-    const baseUrl = String(payload.baseUrl || WEB_DASHBOARD_BASE).replace(/\/+$/, '');
+    const storedWebBase = await resolveWebDashboardBase(deps);
+    const baseUrl = String(payload.baseUrl || storedWebBase || WEB_DASHBOARD_BASE).replace(/\/+$/, '');
     const routeMap = {
         'market-research': '/seller/market-research',
         'riset-pasar': '/riset-pasar',
         'riset-produk': '/riset-produk',
         'riset-toko': '/riset-toko',
+        'tren-historis': '/tren-historis',
         'insight-ai': '/insight-ai',
         'settings-api': '/settings/api',
         'competitor-lab': '/seller/competitor-lab',
@@ -1596,9 +1703,10 @@ async function openDashboardWithSession(payload = {}, deps = {}) {
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessageExternal?.addListener) {
     chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
         if (request?.action === 'PING_EXTENSION') {
+            if (sender?.origin) saveWebDashboardBase(sender.origin).catch(() => {});
             sendResponse({
                 success: true,
-                version: chrome.runtime.getManifest?.().version || '1.3.0',
+                version: chrome.runtime.getManifest?.().version || '1.12.0',
                 extensionId: chrome.runtime?.id || ''
             });
             return false;
@@ -1610,6 +1718,8 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessageExternal?.addListe
             return true;
         }
         if (request?.action === 'SYNC_AUTH_SESSION' && request?.session?.accessToken) {
+            const originCandidate = request.webOrigin || sender?.origin || '';
+            if (originCandidate) saveWebDashboardBase(originCandidate).catch(() => {});
             saveSupabaseSession(request.session)
                 .then((ok) => sendResponse({ success: ok }))
                 .catch((err) => sendResponse({ success: false, error: err.message }));
@@ -1673,6 +1783,18 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessageExternal?.addListe
             upsertShopHistoryFromWeb(request)
                 .then(sendResponse)
                 .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
+            return true;
+        }
+        if (request?.action === 'GET_REVIEW_INTELLIGENCE') {
+            getReviewIntelligenceForWeb()
+                .then(sendResponse)
+                .catch((err) => sendResponse({ success: false, records: {}, error: err.message }));
+            return true;
+        }
+        if (request?.action === 'UPSERT_REVIEW_INTELLIGENCE' && request?.record) {
+            upsertReviewIntelligenceForExtension(request.record)
+                .then(sendResponse)
+                .catch((err) => sendResponse({ ok: false, error: err.message }));
             return true;
         }
         if (request?.action === 'PREPARE_ASSISTIVE_CART' && request?.bundle) {
@@ -2041,6 +2163,20 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
+        if (request.action === 'UPSERT_REVIEW_INTELLIGENCE' && request.record) {
+            upsertReviewIntelligenceForExtension(request.record)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'GET_REVIEW_INTELLIGENCE') {
+            getReviewIntelligenceForWeb()
+                .then(sendResponse)
+                .catch(err => sendResponse({ success: false, records: {}, error: err.message }));
+            return true;
+        }
+
         if (request.action === 'TRIGGER_PDP_DEEP_COMPARE') {
             (async () => {
                 try {
@@ -2113,6 +2249,8 @@ if (typeof module !== 'undefined' && module.exports) {
         upsertKeywordHistoryFromWeb,
         getShopHistoryForWeb,
         upsertShopHistoryFromWeb,
+        upsertReviewIntelligenceForExtension,
+        getReviewIntelligenceForWeb,
         openDashboardWithSession
     };
 }

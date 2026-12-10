@@ -5,6 +5,7 @@ import { computeCrossMarketArbitrageSummary, formatRp } from '@/lib/market-analy
 interface ArbitrageRequest {
   query?: string;
   mode?: 'seller' | 'buyer';
+  deep?: boolean;
   referencePrice?: number | null;
   targetCogs?: number | null;
   marketplace?: string;
@@ -33,7 +34,12 @@ export async function POST(request: Request) {
     const exa = await searchExaCrossMarket(
       query,
       ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
-      3
+      4,
+      {
+        mode: body?.deep ? 'deep' : 'deep-lite',
+        referencePrice,
+        kind: 'product'
+      }
     );
 
     const matches = [...exa.results].sort((a, b) => {
@@ -45,29 +51,11 @@ export async function POST(request: Request) {
     const pricedMatches = matches.filter((m) => typeof m.price === 'number' && (m.price as number) > 0);
     const arbitrage = computeCrossMarketArbitrageSummary(pricedMatches);
     const cheapestMatch = pricedMatches[0] || matches[0] || null;
-
-    const byMarketplace = new Map<
-      string,
-      { marketplace: string; count: number; minPrice: number | null; topUrl: string | null }
-    >();
-    for (const mkt of ['Shopee', 'Tokopedia', 'Lazada', 'Blibli']) {
-      byMarketplace.set(mkt, { marketplace: mkt, count: 0, minPrice: null, topUrl: null });
-    }
-    for (const item of matches) {
-      const slot = byMarketplace.get(item.marketplace) || {
-        marketplace: item.marketplace,
-        count: 0,
-        minPrice: null,
-        topUrl: null
-      };
-      slot.count += 1;
-      if (!slot.topUrl) slot.topUrl = item.url;
-      if (item.price && (slot.minPrice === null || item.price < slot.minPrice)) {
-        slot.minPrice = item.price;
-        slot.topUrl = item.url;
-      }
-      byMarketplace.set(item.marketplace, slot);
-    }
+    const marketplaceSummary = exa.marketplaceSummary;
+    const noticesNote =
+      exa.notices && exa.notices.length > 0
+        ? `\nCatatan Pencarian Exa: ${exa.notices.map((n) => n.message || n.code).filter(Boolean).join('; ')}`
+        : '';
 
     const prompt = `Ringkas peluang harga lintas 4 marketplace Indonesia (Bahasa Indonesia baku, faktual, tanpa kata promosi subjektif).
 Mode pengguna: ${mode === 'buyer' ? 'PEMBELI (mencari harga termurah & nilai terbaik)' : 'PENJUAL (mencari selisih harga / arbitrage antar platform)'}
@@ -75,7 +63,7 @@ Produk dicari: "${query}"
 Harga Referensi Saat Ini: ${referencePrice ? formatRp(referencePrice) : 'tidak ada'}
 Target HPP Penjual: ${targetCogs ? formatRp(targetCogs) : 'tidak diisi'}
 Ringkasan Numerik: Termurah ${arbitrage.lowestPrice ? formatRp(arbitrage.lowestPrice) : '-'}, Median ${arbitrage.medianPrice ? formatRp(arbitrage.medianPrice) : '-'}, Termahal ${arbitrage.highestPrice ? formatRp(arbitrage.highestPrice) : '-'}, Spread ${arbitrage.spreadPct}%
-Daftar Temuan Exa: ${JSON.stringify(matches.slice(0, 8))}
+Daftar Temuan Exa (${exa.exaMode}): ${JSON.stringify(matches.slice(0, 8))}${noticesNote}
 
 Kembalikan HANYA JSON valid:
 {
@@ -112,7 +100,7 @@ Kembalikan HANYA JSON valid:
       fallbackAction =
         'Tambahkan EXA_API_KEY di berkas web/.env.local lalu uji koneksi melalui menu Kelola API (/settings/api).';
     } else if (pricedMatches.length === 0 && matches.length > 0) {
-      fallbackSummary = `Ditemukan ${matches.length} listing di ${Array.from(byMarketplace.values()).filter((x) => x.count > 0).map((x) => x.marketplace).join(', ')}, namun nominal harga tidak tercantum di cuplikan indeks.`;
+      fallbackSummary = `Ditemukan ${matches.length} listing di ${marketplaceSummary.filter((x) => x.count > 0).map((x) => x.marketplace).join(', ')}, namun nominal harga tidak tercantum di cuplikan indeks.`;
       fallbackAction =
         'Buka tautan produk termirip untuk memverifikasi harga varian aktif dan ongkos kirim.';
     } else if (pricedMatches.length > 0) {
@@ -133,14 +121,16 @@ Kembalikan HANYA JSON valid:
     return NextResponse.json({
       ok: true,
       provider,
+      exaMode: exa.exaMode,
       exaStatus: exa.status,
       exaLatencyMs: exa.latencyMs,
+      groundingCount: exa.groundingCount,
       query,
       mode,
       arbitrage,
       savingsAmount,
       cheapestMatch,
-      marketplaceSummary: Array.from(byMarketplace.values()),
+      marketplaceSummary,
       matches,
       summaryNote: aiResult?.summaryNote?.trim() || fallbackSummary,
       recommendedAction: aiResult?.recommendedAction?.trim() || fallbackAction

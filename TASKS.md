@@ -229,6 +229,50 @@ Setiap task dilengkapi kolom **Proof Command**, yaitu instruksi eksekusi termina
 
 ---
 
+## 6I. Phase 13 (F13 / `v1.10.0`): UX Clarity, Exa Deep Search 4-MP (`Exa.txt`), Context-Aware Copilot, Brand Coloring & Real Complaint Map (`CR-20261210-v1-10-0`)
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T14.1** | F13 | FR-50, ADR-31 | Pembuatan CR `CR-20261210-v1-10-0`, pembaruan dokumen tata kelola (`SPEC.md` tetap 14 heading `## `, `DESIGN.md`, `ARCHITECTURE.md`, `TASKS.md`), perbaikan React Error #310 (`HistoricalTrendDiffPanel.tsx`), dan `minWidth={0}` Recharts. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T14.2** | F13 | FR-50 | Perombakan sidebar `AppShell.tsx` (`264px` *collapsible*, 0 pemotongan `...`, 1 baris deskripsi awam tiap menu) dan strip *Panduan Alur Kerja 3 Langkah* pada `page.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T14.3** | F13 | FR-50 | Pembuatan modal wajib `<AddToProjectModal />`, eliminasi seluruh *silent save* `+ Riset Produk` lintas halaman, dan perapian tombol header/kartu SKU pada `/riset-produk`. | **DONE** | `npm --prefix web run build` |
+| **T14.4** | F13 | FR-50, ADR-31, NFR-06, NFR-11 | Pembuatan `web/src/lib/marketplace-brand.ts`, `web/src/lib/exa-marketplace-search.ts` (`Exa.txt`), `<MarketplaceSearchProgress />`, `<FourMarketResultsGrid />`, dan integrasi di seluruh 5 permukaan cek 4 marketplace. | **DONE** | `npm --prefix web run build` |
+| **T14.5** | F13 | FR-50 | Kalkulator HPP cerdas: `findRelevantMarketMedian()` anti-lintas-kategori, tombol 1-klik cek harga 4 marketplace, endpoint `POST /api/ai/margin-advisor` (`OVERPRICED`/`UNDERPRICED`/`COMPETITIVE`), dan badge peringatan di `competitor-lab` + `ProfitRoasModal`. | **DONE** | `npm --prefix web run build` |
+| **T14.6** | F13 | FR-50, ADR-31 | Pembuatan `web/src/lib/copilot-context-builder.ts` (Top 15 SKU, OOS, Pareto, mirroring, HPP), memori percakapan persisten per entitas (`si_copilot_memory_v1`) + chip konteks aktif di `GlobalCopilotDrawer.tsx`, dan perluasan `/api/ai/copilot-chat`. | **DONE** | `npm --prefix web run build` |
+| **T14.7** | F13 | FR-50 | Penyelarasan warna brand resmi 4 marketplace (`#EE4D2D`, `#00AA5B`, `#0F146D`, `#0086CA`) di Web & `sidepanel.css`, penghapusan `DEFAULT_SAMPLE_REVIEWS` / keluhan hijab dummy, ekstraksi/penggabungan keluhan nyata di `shop-research-bar.js`, serta pemindaian keluhan nyata via Exa di `review-auditor` & `/riset-toko`. | **DONE** | `node --test test/v1-6-harvest-and-store-intel.test.js && npm --prefix web run build` |
+| **T14.8** | F13 | FR-50, NFR-04 | Pembuatan `test/v1-10-ux-exa-deep-and-copilot.test.js`, sinkronisasi versi `1.10.0`, penutupan `CR-20261210-v1-10-0` & `TASKS.md`, serta eksekusi seluruh 6 Proof Commands. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+---
+
+## 6J. Phase 14 (F14 / `v1.11.0`): Review Intelligence DB & Auto-Harvester, Production Media Storage, 4-MP Photos, Trend Tab & Floating Review Studio (`CR-20261210-v1-11-0`)
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T15.1** | F14 | FR-51, ADR-32 | Pembuatan CR `CR-20261210-v1-11-0` dan pembaruan dokumen tata kelola (`SPEC.md` tepat 14 heading `## `, `DESIGN.md`, `ARCHITECTURE.md`, `TASKS.md`). | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T15.2** | F14 | FR-51, ADR-32, NFR-11 | Pembuatan & penerapan migrasi `005_review_intelligence_and_media_persistence.sql` (`public.review_intelligence` + RLS, `stored_image_url`, bucket `product-images` + policy strict folder user) via Supabase MCP. | **DONE** | `MCP list_tables & get_advisors` |
+| **T15.3** | F14 | FR-51, ADR-32, NFR-11 | Implementasi `web/src/lib/server/media-guard.ts` (anti-SSRF + DNS/redirect check + `<= 2MB`), `POST /api/media/persist-image`, `<ProductThumbnail />`, dan propagasi `storedImageUrl`. | **DONE** | `npm --prefix web run build` |
+| **T15.4** | F14 | FR-51, NFR-15 | Pipeline `review_intelligence`: `review-intelligence-store.ts`, `GET/POST /api/review-intelligence`, pembaruan `/api/ai/review-auditor`, `cloud-sync.ts`, `WorkspaceContext.tsx`, dan auto-summary non-blocking pada `<AddToProjectModal />`. | **DONE** | `npm --prefix web run build` |
+| **T15.5** | F14 | FR-51, ADR-02, ADR-08 | Ekstensi Auto-Harvester Shopee + TikTok Shop / Shop\|Tokopedia (`manifest.json`, `pdp-url-classifier.js`, `tokopedia-adapter.js`, `pdp-action-bar.js`, `shop-research-bar.js`, `supabase-cloud-client.js`, `service-worker.js`) & brand `tiktok_shop`. | **DONE** | `node --test test/pdp-classifier.test.js && node --test test/v1-6-harvest-and-store-intel.test.js` |
+| **T15.6** | F14 | FR-51 | Ekstraksi & rendering foto produk pada analisis 4 marketplace (`exa-marketplace-search.ts`, `ai-providers.ts`, `<FourMarketResultsGrid />`, `assistant`, `insight-ai`, `riset-toko`, `riset-produk`, `MarketResearchWorkspace`). | **DONE** | `npm --prefix web run build` |
+| **T15.7** | F14 | FR-51 | Floating Editorial Bento Shell (`AppShell.tsx` + `globals.css`), sub-tab anti-scroll di `/riset-pasar` & `/riset-toko`, halaman khusus `/tren-historis`, dan komponen `<ReviewAuditStudio />`. | **DONE** | `npm --prefix web run build` |
+| **T15.8** | F14 | FR-51, NFR-04 | Pengujian `test/v1-11-review-db-media-floating-ui.test.js`, sinkronisasi versi `1.11.0`, penutupan `CR-20261210-v1-11-0` & `TASKS.md`, serta eksekusi seluruh 6 Proof Commands. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+---
+
+## 6K. Phase 15 (F15 / `v1.12.0`): Tahap 1 Deployment Readiness, Layperson Shopee Chart, Title & Pricing Builder, dan Store VS (`CR-20261211-v1-12-0`)
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T16.1** | F15 | FR-52, ADR-33 | Pembuatan CR `CR-20261211-v1-12-0`, pembaruan `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, `TASKS.md`, serta penerapan migrasi `006_rls_initplan_optimization.sql` via Supabase MCP. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T16.2** | F15 | FR-52, ADR-33, NFR-11 | Konfigurasi kredensial publik Supabase di `web/.env.local`, fallback upload terautentikasi per user (`upsert: true`) di `persist-image`, konsolidasi API same-origin (`/api/gear`, `/api/tryon/*`, `client.ts`), dan origin dinamis `si_web_app_base_url_v1` di ekstensi. | **DONE** | `npm --prefix web run build` |
+| **T16.3** | F15 | FR-52, ADR-02 | Peningkatan chart & kartu diagnostik pasar ramah awam (`keyword-research-store.js`, `srp-inpage-overlay.js`, `MarketResearchWorkspace.tsx`): gauge semi-lingkaran, 4 zona, 4 kartu diagnostik berpatokan praktis, accordion, 6 KPI strip, dan label nilai di atas batang. | **DONE** | `node scripts/verify-chrome-e2e.js` |
+| **T16.4** | F15 | FR-52, NFR-06 | Pembuatan `web/src/lib/title-builder.ts`, `POST /api/ai/title-builder`, dan `<TitleGeneratorModal />` (*"Pengaturan Generate Judul"*) terintegrasi ke `/riset-produk`, `/riset-pasar`, dan `<ReviewAuditStudio />`. | **DONE** | `npm --prefix web run build` |
+| **T16.5** | F15 | FR-52 | Pembuatan `buildStoreHeadToHeadComparison()`, `buildKeywordHeadToHeadComparison()`, `<EntityComparisonVsPanel />`, serta sub-tab `Bandingkan 2 Toko (VS)` di `/riset-toko` dan duel 2 keyword di `/riset-pasar`. | **DONE** | `npm --prefix web run build` |
+| **T16.6** | F15 | FR-52 | Sinkronisasi versi `1.12.0` (`manifest.json`, `build-cws-zip.js`, test assertions) serta audit `0` em-dash (`—`) dan `0` blok full-oranye di UI. | **DONE** | `node --test test/*.test.js` |
+| **T16.7** | F15 | FR-52, NFR-04 | Pembuatan `test/v1-12-deploy-readiness-layperson-title-vs.test.js`, penyelesaian `TASKS.md`, serta eksekusi penuh 6 Proof Commands (`v1.12.0`). | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+---
+
 ## 7. Master Test Verification Summary
 
 Seluruh fungsionalitas Phase 1 hingga Phase 3 diverifikasi secara otomatis melalui rangkaian pengujian komprehensif tanpa regresi:

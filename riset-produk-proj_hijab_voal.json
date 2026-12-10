@@ -1,0 +1,97 @@
+{
+  "exportedAt": "2026-12-08T19:51:02.824Z",
+  "project": {
+    "id": "proj_hijab_voal",
+    "name": "Hijab Voal",
+    "description": ""
+  },
+  "products": [
+    {
+      "id": "https://shopee.co.id/Ciput-Rajut-Premium-Inner-Bandana-2-Warna-Daleman-jilbab-Rajut-Anti-Pusing-i.541047791.19691776352",
+      "url": "https://shopee.co.id/Ciput-Rajut-Premium-Inner-Bandana-2-Warna-Daleman-jilbab-Rajut-Anti-Pusing-i.541047791.19691776352",
+      "notes": "",
+      "price": 13100,
+      "title": "Ciput Rajut Premium Inner Bandana 2 Warna Daleman jilbab Rajut Anti Pusing",
+      "rating": null,
+      "addedAt": "2026-12-08T19:32:49.047Z",
+      "imageUrl": null,
+      "location": null,
+      "shopName": "Caoshop_",
+      "soldCount": 87,
+      "marketplace": "shopee",
+      "reviewCount": 0,
+      "cogsEstimate": null,
+      "originalPrice": null,
+      "sourceKeyword": "hijab oval",
+      "lowStarReviews": [],
+      "monthlySoldEst": 17,
+      "listingAgeMonths": 0,
+      "crossMarketSpread": {
+        "maxPrice": 16500,
+        "minPrice": 16500,
+        "checkedAt": "2026-12-08T19:45:15.568Z",
+        "spreadPct": 0,
+        "medianPrice": 16500,
+        "offersCount": 1,
+        "marketplaces": [
+          "shopee"
+        ]
+      },
+      "monthlyRevenueEst": 222700
+    },
+    {
+      "id": "https://shopee.co.id/Hijab-Voal-Motif-Ultrafine-i.101.1002",
+      "url": "https://shopee.co.id/Hijab-Voal-Motif-Ultrafine-i.101.1002",
+      "notes": "",
+      "price": 59000,
+      "title": "Hijab Voal Motif Ultrafine Segi Empat Kemasan Box",
+      "rating": 4.8,
+      "addedAt": "2026-12-07T09:22:52.452Z",
+      "imageUrl": null,
+      "location": "Jakarta Selatan",
+      "shopName": "Aira Scarf Studio",
+      "soldCount": 1450,
+      "marketplace": "shopee",
+      "reviewCount": 420,
+      "cogsEstimate": null,
+      "originalPrice": 79000,
+      "sourceKeyword": "hijab voal",
+      "lowStarReviews": [],
+      "monthlySoldEst": 360,
+      "listingAgeMonths": 4,
+      "monthlyRevenueEst": 21240000
+    },
+    {
+      "id": "https://shopee.co.id/Hijab-Voal-Laser-Cut-Premium-i.101.1001",
+      "url": "https://shopee.co.id/Hijab-Voal-Laser-Cut-Premium-i.101.1001",
+      "notes": "Margin bagus bila bundle 3 pcs dengan box kraft.",
+      "price": 29500,
+      "title": "Hijab Voal Premium Laser Cut 115x115 Anti Letoy",
+      "rating": 4.9,
+      "addedAt": "2026-12-07T09:21:53.907Z",
+      "location": "Kota Bandung",
+      "shopName": "Hijab Official Bandung",
+      "soldCount": 8400,
+      "marketplace": "shopee",
+      "reviewCount": 1840,
+      "cogsEstimate": 14500,
+      "originalPrice": 45000,
+      "sourceKeyword": "hijab voal premium",
+      "lowStarReviews": [
+        {
+          "text": "Warna Milo agak beda dari foto, lebih ke coklat tua.",
+          "variant": "Milo",
+          "starRating": 2
+        },
+        {
+          "text": "Plastik tipis saat pengiriman, ujung box penyok.",
+          "variant": "Dusty Pink",
+          "starRating": 1
+        }
+      ],
+      "monthlySoldEst": 680,
+      "listingAgeMonths": 14,
+      "monthlyRevenueEst": 20060000
+    }
+  ]
+}

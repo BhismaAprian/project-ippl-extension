@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Shopping Intelligence",
-    "version": "1.9.0",
+    "version": "1.12.0",
     "description": "Sebelum checkout, cek kelayakan, bandingkan 4 marketplace, dan lakukan riset pasar dalam satu klik.",
     "permissions": [
         "activeTab",
@@ -33,6 +33,10 @@
         "https://*.blibli.com/*",
         "https://blibli.com/*",
         "https://www.blibli.com/cari*",
+        "https://shop.tiktok.com/*",
+        "https://*.tiktok.com/shop*",
+        "https://www.tiktok.com/shop*",
+        "https://shop-id.tokopedia.com/*",
         "https://api.exa.ai/*",
         "https://api.magpieiq.com/*",
         "https://api.groq.com/*",
@@ -61,7 +65,11 @@
                 "https://*.lazada.co.id/*",
                 "https://lazada.co.id/*",
                 "https://*.blibli.com/*",
-                "https://blibli.com/*"
+                "https://blibli.com/*",
+                "https://shop.tiktok.com/*",
+                "https://*.tiktok.com/shop*",
+                "https://www.tiktok.com/shop*",
+                "https://shop-id.tokopedia.com/*"
             ],
             "js": [
                 "shared/constant.js",

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Globe, Search, Sparkles } from 'lucide-react';
+import { Globe, Plus, Search, Sparkles } from 'lucide-react';
 import {
   buildAgeRevenueBuckets,
   buildPriceRevenueBuckets,
@@ -9,32 +9,33 @@ import {
   formatRp
 } from '@/lib/market-analytics';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { ProductThumbnail } from '@/components/ProductThumbnail';
+import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
+import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 export default function InsightAiPage() {
-  const { activeSession, projects, setActivePageContext } = useWorkspace();
+  const { activeSession, projects, setActivePageContext, openProjectPickerModal } = useWorkspace();
 
-  const [arbQuery, setArbQuery] = useState('botol minum stainless 1L');
+  const [arbQuery, setArbQuery] = useState('');
   const [arbMode, setArbMode] = useState<'seller' | 'buyer'>('seller');
-  const [arbRefPrice, setArbRefPrice] = useState('85000');
+  const [arbRefPrice, setArbRefPrice] = useState('');
   const [arbLoading, setArbLoading] = useState(false);
   const [arbRes, setArbRes] = useState<{
     provider: string;
     exaStatus: string;
     summaryNote: string;
     recommendedAction: string;
-    marketplaceSummary: Array<{ marketplace: string; count: number; minPrice: number | null; topUrl: string | null }>;
-    matches: Array<{ title: string; url: string; marketplace: string; price: number | null }>;
+    marketplaceSummary: FourMarketSummaryRow[];
+    matches: Array<{ title: string; url: string; marketplace: string; price: number | null; imageUrl?: string | null }>;
   } | null>(null);
   const [arbPage, setArbPage] = useState(1);
   const [arbPageSize, setArbPageSize] = useState(10);
 
-  const [seoTitleInput, setSeoTitleInput] = useState('Hijab Voal Laser Cut 115x115');
-  const [seoPriceInput, setSeoPriceInput] = useState('35000');
-  const [seoReviewsInput, setSeoReviewsInput] = useState(
-    'Variasi: Milo | Warna agak gelap dari foto\nVariasi: Box | Kemasan penyok saat pengiriman'
-  );
+  const [seoTitleInput, setSeoTitleInput] = useState('');
+  const [seoPriceInput, setSeoPriceInput] = useState('');
+  const [seoReviewsInput, setSeoReviewsInput] = useState('');
   const [seoLoading, setSeoLoading] = useState(false);
   const [seoRes, setSeoRes] = useState<{
     provider: string;
@@ -57,6 +58,30 @@ export default function InsightAiPage() {
     () => computeDashboardKpis(activeSession?.items || [], activeSession?.excludedIds || []),
     [activeSession]
   );
+
+  useEffect(() => {
+    if (!arbQuery && activeSession?.keyword) {
+      setArbQuery(activeSession.keyword);
+      if (activeKpis.medianPrice > 0) {
+        setArbRefPrice(String(activeKpis.medianPrice));
+      }
+    }
+  }, [activeSession?.keyword, activeKpis.medianPrice, arbQuery]);
+
+  useEffect(() => {
+    const firstProd = projects[0]?.products?.[0];
+    if (firstProd && !seoTitleInput) {
+      setSeoTitleInput(firstProd.title);
+      if (firstProd.price > 0) setSeoPriceInput(String(firstProd.price));
+      if (!seoReviewsInput && Array.isArray(firstProd.lowStarReviews) && firstProd.lowStarReviews.length > 0) {
+        setSeoReviewsInput(
+          firstProd.lowStarReviews
+            .map((r) => `${r.variant ? `Variasi: ${r.variant} | ` : ''}${r.text}`)
+            .join('\n')
+        );
+      }
+    }
+  }, [projects, seoTitleInput, seoReviewsInput]);
 
   useEffect(() => {
     setActivePageContext({
@@ -114,6 +139,7 @@ export default function InsightAiPage() {
         body: JSON.stringify({
           productTitle: seoTitleInput.trim(),
           price: Number(seoPriceInput) || 0,
+          autoFetchReviews: reviews.length === 0,
           reviews
         })
       });
@@ -185,6 +211,7 @@ export default function InsightAiPage() {
               type="text"
               value={arbQuery}
               onChange={(e) => setArbQuery(e.target.value)}
+              placeholder="Contoh: botol minum stainless 1L"
               className="field-input"
             />
           </div>
@@ -197,6 +224,7 @@ export default function InsightAiPage() {
               type="number"
               value={arbRefPrice}
               onChange={(e) => setArbRefPrice(e.target.value)}
+              placeholder="Contoh: 85000"
               className="field-input tabular-nums"
             />
           </div>
@@ -222,8 +250,10 @@ export default function InsightAiPage() {
           </div>
         </form>
 
+        <MarketplaceSearchProgress active={arbLoading} query={arbQuery} />
+
         {arbRes && (
-          <div className="space-y-3 pt-3 border-t border-[#E6E6E0] text-xs">
+          <div className="space-y-4 pt-3 border-t border-[#E6E6E0] text-xs">
             <div className="ledger-subcard p-4 space-y-1.5">
               <div className="flex items-center justify-between text-[#52524C]">
                 <strong className="text-[#1A1918]">Analisis ({arbRes.provider})</strong>
@@ -232,19 +262,11 @@ export default function InsightAiPage() {
               <p className="text-[#1A1918]">{arbRes.summaryNote}</p>
               <p className="text-[#52524C]">{arbRes.recommendedAction}</p>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {arbRes.marketplaceSummary.map((row) => (
-                <div key={row.marketplace} className="ledger-subcard p-3 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <MarketplaceBadge marketplace={row.marketplace} />
-                    <span className="text-[#52524C]">{row.count}</span>
-                  </div>
-                  <div className="text-sm font-bold text-[#1A1918] tabular-nums">
-                    {row.minPrice ? formatRp(row.minPrice) : '-'}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <FourMarketResultsGrid
+              summary={arbRes.marketplaceSummary}
+              referencePrice={Number(arbRefPrice) || null}
+              searchQuery={arbQuery}
+            />
 
             {arbRes.matches && arbRes.matches.length > 0 && (() => {
               const { pageItems: pagedMatches, safePage: safeArbPage } = paginateItems(
@@ -268,19 +290,50 @@ export default function InsightAiPage() {
                         {pagedMatches.map((m, idx) => (
                           <tr key={`${m.url}-${idx}`} className="bg-white hover:bg-[#F9F9F7]">
                             <td className="p-3"><MarketplaceBadge marketplace={m.marketplace} /></td>
-                            <td className="p-3 font-medium text-[#1A1918]">{m.title}</td>
+                            <td className="p-3 font-medium text-[#1A1918]">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <ProductThumbnail
+                                  imageUrl={m.imageUrl}
+                                  title={m.title}
+                                  marketplace={m.marketplace}
+                                  size="sm"
+                                />
+                                <span className="line-clamp-2">{m.title}</span>
+                              </div>
+                            </td>
                             <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
                               {m.price ? formatRp(m.price) : '-'}
                             </td>
                             <td className="p-3 text-right whitespace-nowrap">
-                              <a
-                                href={m.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-semibold text-[#D44318] hover:underline"
-                              >
-                                Buka
-                              </a>
+                              <div className="inline-flex items-center gap-2 justify-end">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openProjectPickerModal({
+                                      product: {
+                                        url: m.url,
+                                        title: m.title,
+                                        price: m.price || 0,
+                                        marketplace: m.marketplace.toLowerCase(),
+                                        imageUrl: m.imageUrl ?? null,
+                                        sourceKeyword: arbQuery
+                                      }
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[#E6E6E0] bg-white hover:border-[#1A1918] text-[11px] font-semibold text-[#1A1918]"
+                                >
+                                  <Plus className="w-3 h-3" aria-hidden="true" />
+                                  <span>Riset Produk</span>
+                                </button>
+                                <a
+                                  href={m.url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="font-semibold text-[#D44318] hover:underline"
+                                >
+                                  Buka
+                                </a>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -330,6 +383,7 @@ export default function InsightAiPage() {
                 type="text"
                 value={seoTitleInput}
                 onChange={(e) => setSeoTitleInput(e.target.value)}
+                placeholder="Ketik nama produk referensi"
                 className="field-input"
               />
             </div>
@@ -342,18 +396,20 @@ export default function InsightAiPage() {
                 type="number"
                 value={seoPriceInput}
                 onChange={(e) => setSeoPriceInput(e.target.value)}
+                placeholder="Contoh: 45000"
                 className="field-input tabular-nums"
               />
             </div>
             <div>
               <label htmlFor="seo-rev" className="block font-semibold text-[#52524C] mb-1">
-                Daftar Keluhan Bintang 1-2 Kompetitor
+                Daftar Keluhan Bintang 1-2 Nyata (kosongkan untuk cari otomatis via Exa)
               </label>
               <textarea
                 id="seo-rev"
                 rows={4}
                 value={seoReviewsInput}
                 onChange={(e) => setSeoReviewsInput(e.target.value)}
+                placeholder="Tempel ulasan bintang 1-2 nyata atau biarkan kosong untuk pencarian bukti otomatis via Exa + AI..."
                 className="field-input py-2"
               />
             </div>

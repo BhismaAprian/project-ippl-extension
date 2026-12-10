@@ -1,56 +1,77 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Bot, Calculator, Check, Copy, FlaskConical, ShieldAlert, Sparkles } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  Calculator,
+  CheckCircle2,
+  FlaskConical,
+  Globe,
+  Search,
+  Sparkles
+} from 'lucide-react';
 import {
   calculateMarginAndRoas,
+  evaluatePricePosition,
+  findRelevantMarketMedian,
   formatRp,
   MARKETPLACE_FEE_PRESETS,
-  type MarginSimulationInput,
-  type VariantComplaintReport
+  type MarginSimulationInput
 } from '@/lib/market-analytics';
+import { MARKETPLACE_BRANDS, MARKETPLACE_BRAND_ORDER } from '@/lib/marketplace-brand';
+import { buildCompetitorLabCopilotContext } from '@/lib/copilot-context-builder';
 import {
   loadCompetitorLabTarget,
-  loadLocalKeywordSessions,
   type CompetitorLabTarget
 } from '@/lib/session-store';
+import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
+import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
+import { ReviewAuditStudio } from '@/components/ReviewAuditStudio';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
-interface ReviewAuditResult {
+interface MarginAdvisorResult {
   provider: string;
-  variantReport: VariantComplaintReport;
-  anomalyNote: string;
-  improvementOpportunities: string[];
-  suggestedSeoTitle: string;
-  sellingPoints: string[];
-  packagingAndSpecAdvice?: string[];
+  priceStatus: 'OVERPRICED' | 'UNDERPRICED' | 'COMPETITIVE' | 'NO_MARKET_DATA';
+  diffPct: number;
+  warningLabel: string;
+  tone: 'danger' | 'warning' | 'healthy' | 'neutral';
+  optimalPriceRange: { min: number; max: number };
+  maxAdSpendPerUnit: number;
+  rationale: string;
+  bundlingStrategies: string[];
 }
 
-const DEFAULT_SAMPLE_REVIEWS = [
-  'Variasi: Hitam 115cm | Bahannya agak tipis dan menerawang saat dipakai di luar ruangan, tidak sesuai foto.',
-  'Variasi: Hitam 115cm | Packing hanya plastik tipis jadi dus penyok saat sampai, pengiriman lama.',
-  'Variasi: Sage 130cm | Jahitan tepi kurang rapi dan ada benang cacat robek di pojok.',
-  'Variasi: Milo 115cm | Warna beda dari gambar katalog, salah kirim varian, penjual slow respon saat komplain.',
-  'Variasi: Milo 115cm | Bahan adem dan nyaman dipakai seharian, kualitas oke.'
-].join('\n');
-
 export default function CompetitorLabPage() {
-  const { setActivePageContext, openCopilotWithPrompt } = useWorkspace();
+  const { sessions, shops, projects, reviewIntelligenceMap, setActivePageContext, openCopilotWithPrompt } = useWorkspace();
 
   const [target, setTarget] = useState<CompetitorLabTarget | null>(null);
-  const [productTitle, setProductTitle] = useState('Hijab Voal Premium Laser Cut 115x115');
-  const [marketMedianPrice, setMarketMedianPrice] = useState<number | null>(44000);
-  const [rawReviewLines, setRawReviewLines] = useState(DEFAULT_SAMPLE_REVIEWS);
+  const [productTitle, setProductTitle] = useState('');
+  const [marketMedianPrice, setMarketMedianPrice] = useState<number | null>(null);
+  const [marketMinPrice, setMarketMinPrice] = useState<number | null>(null);
+  const [marketMaxPrice, setMarketMaxPrice] = useState<number | null>(null);
+  const [medianSourceNote, setMedianSourceNote] = useState<string>('');
+  const [seedProductReviews, setSeedProductReviews] = useState<
+    Array<{ text: string; rating?: number; starRating?: number; variant?: string | null }>
+  >([]);
 
-  const [auditResult, setAuditResult] = useState<ReviewAuditResult | null>(null);
-  const [auditing, setAuditing] = useState(false);
-  const [auditError, setAuditError] = useState<string | null>(null);
-  const [copiedSeo, setCopiedSeo] = useState(false);
+  const [searchingMarket, setSearchingMarket] = useState(false);
+  const [marketCheckResult, setMarketCheckResult] = useState<{
+    summaryNote: string;
+    recommendedAction: string;
+    marketplaceSummary: FourMarketSummaryRow[];
+  } | null>(null);
+  const [marketCheckError, setMarketCheckError] = useState<string | null>(null);
+
+  const [advisorLoading, setAdvisorLoading] = useState(false);
+  const [advisorResult, setAdvisorResult] = useState<MarginAdvisorResult | null>(null);
+  const [advisorError, setAdvisorError] = useState<string | null>(null);
+  const [activeLabTab, setActiveLabTab] = useState<'calculator' | 'reviews'>('calculator');
 
   const [simInput, setSimInput] = useState<MarginSimulationInput>({
     marketplace: 'shopee',
-    sellingPrice: 45000,
-    cogs: 22000,
+    sellingPrice: 50000,
+    cogs: 25000,
     adminFeePct: 8.0,
     promoFeePct: 4.0,
     packagingCost: 2000,
@@ -63,50 +84,120 @@ export default function CompetitorLabPage() {
     if (saved) {
       setTarget(saved);
       setProductTitle(saved.productTitle);
-      setMarketMedianPrice(saved.marketMedianPrice);
-      const refPrice = saved.price || saved.marketMedianPrice || 45000;
+      const refPrice = saved.price || saved.marketMedianPrice || 50000;
       setSimInput((prev) => ({
         ...prev,
+        marketplace:
+          saved.marketplace === 'tokopedia' ||
+          saved.marketplace === 'lazada' ||
+          saved.marketplace === 'blibli'
+            ? saved.marketplace
+            : 'shopee',
         sellingPrice: refPrice,
         cogs: Math.round(refPrice * 0.5)
       }));
+
+      // Validasi agar median dari sesi lama tidak salah kategori
+      const matched = findRelevantMarketMedian(saved.productTitle, refPrice, sessions, shops);
+      if (saved.marketMedianPrice && saved.marketMedianPrice > 0) {
+        const ratioOk =
+          refPrice <= 0 ||
+          (saved.marketMedianPrice >= refPrice * 0.25 && saved.marketMedianPrice <= refPrice * 4);
+        if (ratioOk) {
+          setMarketMedianPrice(saved.marketMedianPrice);
+          setMedianSourceNote('Dari konteks produk terpilih');
+        } else if (matched.medianPrice) {
+          setMarketMedianPrice(matched.medianPrice);
+          setMedianSourceNote(`Dicocokkan dari ${matched.matchedSource} (${matched.sampleCount} SKU)`);
+        } else {
+          setMarketMedianPrice(null);
+          setMedianSourceNote('Kategori produk berbeda dari sesi lain. Klik Cek Harga Pasar 4 Marketplace.');
+        }
+      } else if (matched.medianPrice) {
+        setMarketMedianPrice(matched.medianPrice);
+        setMedianSourceNote(`Dicocokkan dari ${matched.matchedSource} (${matched.sampleCount} SKU)`);
+      }
+
       if (Array.isArray(saved.reviews) && saved.reviews.length > 0) {
-        setRawReviewLines(
-          saved.reviews
-            .map((r) => `${r.variant ? `Variasi: ${r.variant} | ` : ''}${r.text}`)
-            .join('\n')
-        );
+        setSeedProductReviews(saved.reviews);
       }
       return;
     }
 
-    const sessions = loadLocalKeywordSessions();
-    const firstItem = sessions[0]?.items?.[0];
-    if (firstItem) {
-      setProductTitle(firstItem.title);
+    // Jika belum ada target eksplisit, gunakan produk nyata pertama dari project user (jika ada)
+    const firstProjProd = projects[0]?.products?.[0];
+    if (firstProjProd) {
+      setProductTitle(firstProjProd.title);
+      const refPrice = firstProjProd.price || 50000;
       setSimInput((prev) => ({
         ...prev,
-        sellingPrice: firstItem.price || 45000,
-        cogs: Math.round((firstItem.price || 45000) * 0.5)
+        sellingPrice: refPrice,
+        cogs: firstProjProd.cogsEstimate || Math.round(refPrice * 0.5)
       }));
+      const matched = findRelevantMarketMedian(firstProjProd.title, refPrice, sessions, shops);
+      if (matched.medianPrice) {
+        setMarketMedianPrice(matched.medianPrice);
+        setMedianSourceNote(`Dicocokkan dari ${matched.matchedSource} (${matched.sampleCount} SKU)`);
+      }
+      if (Array.isArray(firstProjProd.lowStarReviews) && firstProjProd.lowStarReviews.length > 0) {
+        setSeedProductReviews(firstProjProd.lowStarReviews);
+      }
     }
-  }, []);
+  }, [projects, sessions, shops]);
+
+  const matchedReviewRecord = useMemo(() => {
+    const cleanTargetUrl = (target?.url || '').split('?')[0].toLowerCase();
+    const cleanTitle = productTitle.trim().toLowerCase();
+    return (
+      Object.values(reviewIntelligenceMap).find((rec) => {
+        if (cleanTargetUrl && rec.sourceUrl && rec.sourceUrl.split('?')[0].toLowerCase() === cleanTargetUrl) {
+          return true;
+        }
+        return Boolean(cleanTitle && rec.entityTitle.toLowerCase() === cleanTitle);
+      }) || null
+    );
+  }, [reviewIntelligenceMap, target?.url, productTitle]);
 
   const margin = useMemo(
     () => calculateMarginAndRoas(simInput, marketMedianPrice),
     [simInput, marketMedianPrice]
   );
 
+  const priceEval = useMemo(
+    () =>
+      evaluatePricePosition(
+        simInput.sellingPrice,
+        marketMedianPrice,
+        marketMinPrice,
+        marketMaxPrice
+      ),
+    [simInput.sellingPrice, marketMedianPrice, marketMinPrice, marketMaxPrice]
+  );
+
   useEffect(() => {
-    setActivePageContext({
-      pageType: 'competitor-lab',
-      productTitle,
-      marketMedianPrice,
-      margin,
-      topWeaknesses: auditResult?.variantReport?.topWeaknesses || [],
-      suggestedSeoTitle: auditResult?.suggestedSeoTitle || null
-    });
-  }, [productTitle, marketMedianPrice, margin, auditResult, setActivePageContext]);
+    setActivePageContext(
+      buildCompetitorLabCopilotContext({
+        productTitle: productTitle || 'Produk Belum Dipilih',
+        marketplace: simInput.marketplace,
+        sellingPrice: simInput.sellingPrice,
+        marketMedianPrice,
+        margin,
+        complaintTotal: matchedReviewRecord
+          ? (matchedReviewRecord.ratingDistribution['1'] || 0) + (matchedReviewRecord.ratingDistribution['2'] || 0)
+          : seedProductReviews.length,
+        variantSummary: []
+      })
+    );
+  }, [
+    productTitle,
+    simInput.marketplace,
+    simInput.sellingPrice,
+    marketMedianPrice,
+    margin,
+    matchedReviewRecord,
+    seedProductReviews.length,
+    setActivePageContext
+  ]);
 
   function handlePresetChange(mp: MarginSimulationInput['marketplace']) {
     const preset = MARKETPLACE_FEE_PRESETS[mp];
@@ -118,69 +209,90 @@ export default function CompetitorLabPage() {
     }));
   }
 
-  async function handleRunReviewAudit() {
-    if (auditing) return;
-    setAuditing(true);
-    setAuditError(null);
-
-    const parsedReviews = rawReviewLines
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const m = line.match(/^variasi\s*:\s*([^|]+)\|\s*(.+)$/i);
-        const text = m ? m[2].trim() : line;
-        const variant = m ? m[1].trim() : null;
-        const isPositive =
-          /bagus|nyaman|adem|oke|sesuai ekspektasi/i.test(text) &&
-          !/tidak|kurang|cacat|rusak|salah|tipis|penyok/i.test(text);
-        return {
-          text,
-          variant,
-          rating: isPositive ? 5 : 2
-        };
-      });
-
+  async function handleCheck4MarketForProduct() {
+    const q = productTitle.trim();
+    if (!q || searchingMarket) return;
+    setSearchingMarket(true);
+    setMarketCheckError(null);
     try {
-      const res = await fetch('/api/ai/review-auditor', {
+      const res = await fetch('/api/ai/arbitrage-finder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          productTitle,
-          marketplace: target?.marketplace || simInput.marketplace,
-          price: simInput.sellingPrice,
-          marketMedianPrice,
-          reviews: parsedReviews
+          query: q,
+          mode: 'seller',
+          referencePrice: simInput.sellingPrice,
+          targetCogs: simInput.cogs,
+          marketplace: simInput.marketplace
         })
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Gagal menjalankan audit ulasan kompetitor.');
+        throw new Error(data.error || 'Gagal menarik harga pasar 4 marketplace.');
       }
-      setAuditResult(data as ReviewAuditResult);
+      if (data.arbitrage?.medianPrice > 0) {
+        setMarketMedianPrice(Math.round(Number(data.arbitrage.medianPrice)));
+        setMarketMinPrice(data.arbitrage.lowestPrice ? Math.round(Number(data.arbitrage.lowestPrice)) : null);
+        setMarketMaxPrice(data.arbitrage.highestPrice ? Math.round(Number(data.arbitrage.highestPrice)) : null);
+        setMedianSourceNote(`Exa Deep Search 4 Marketplace (${data.exaStatus})`);
+      } else {
+        setMedianSourceNote(`Exa: ${data.exaStatus} (belum ada harga eksplisit di indeks)`);
+      }
+      setMarketCheckResult({
+        summaryNote: data.summaryNote || '',
+        recommendedAction: data.recommendedAction || '',
+        marketplaceSummary: Array.isArray(data.marketplaceSummary) ? data.marketplaceSummary : []
+      });
     } catch (err) {
-      setAuditError((err as Error).message);
+      setMarketCheckError((err as Error).message);
     } finally {
-      setAuditing(false);
+      setSearchingMarket(false);
     }
   }
 
-  async function handleCopySeoDraft() {
-    if (!auditResult) return;
-    const text = [
-      `Judul SEO: ${auditResult.suggestedSeoTitle}`,
-      '',
-      'Poin Jualan Utama:',
-      ...auditResult.sellingPoints.map((p, idx) => `${idx + 1}. ${p}`)
-    ].join('\n');
+  async function handleRunMarginAdvisor() {
+    if (advisorLoading) return;
+    setAdvisorLoading(true);
+    setAdvisorError(null);
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedSeo(true);
-      setTimeout(() => setCopiedSeo(false), 2400);
-    } catch {
-      // Abaikan error clipboard
+      const res = await fetch('/api/ai/margin-advisor', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productTitle: productTitle.trim(),
+          marketplace: simInput.marketplace,
+          sellingPrice: simInput.sellingPrice,
+          cogs: simInput.cogs,
+          adminFeePct: simInput.adminFeePct,
+          promoFeePct: simInput.promoFeePct,
+          packagingCost: simInput.packagingCost,
+          otherCost: simInput.otherCost,
+          targetProfitMarginPct: simInput.targetProfitMarginPct,
+          marketMedianPrice,
+          marketMinPrice,
+          marketMaxPrice
+        })
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error || 'Gagal menjalankan evaluator harga AI.');
+      }
+      setAdvisorResult(data as MarginAdvisorResult);
+    } catch (err) {
+      setAdvisorError((err as Error).message);
+    } finally {
+      setAdvisorLoading(false);
     }
   }
+
+  const priceWarnBannerCls =
+    priceEval.tone === 'danger'
+      ? 'bg-[#FDECEC] text-[#B91C1C] border-red-200'
+      : priceEval.tone === 'warning'
+        ? 'bg-[#FEF3C7] text-[#92400E] border-amber-200'
+        : priceEval.tone === 'healthy'
+          ? 'bg-[#EBF7EE] text-[#166534] border-emerald-200'
+          : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0]';
 
   return (
     <div className="space-y-6">
@@ -190,11 +302,11 @@ export default function CompetitorLabPage() {
           <div className="flex items-center gap-2">
             <FlaskConical className="w-5 h-5 text-[#D44318]" aria-hidden="true" />
             <h1 className="text-2xl sm:text-[28px] font-bold text-[#1A1918] tracking-tight">
-              Bedah Kompetitor &amp; Simulator Margin / ROAS
+              Kalkulator HPP Cerdas &amp; Peta Keluhan Nyata
             </h1>
           </div>
           <p className="text-sm text-[#52524C]">
-            Petakan keluhan ulasan bintang 1-2 per varian kompetitor, uji kelayakan profit bersih, dan susun judul SEO serta 5 poin pembeda.
+            Cek posisi harga jual terhadap 4 marketplace (Overpriced vs Kompetitif), hitung untung bersih/ROAS, dan bedah keluhan nyata pembeli.
           </p>
         </div>
 
@@ -202,43 +314,157 @@ export default function CompetitorLabPage() {
           type="button"
           onClick={() =>
             openCopilotWithPrompt(
-              `Dengan harga jual ${formatRp(simInput.sellingPrice)}, HPP ${formatRp(simInput.cogs)}, dan net margin ${margin.netMarginPct}%, apakah struktur harga produk "${productTitle}" ini sehat untuk iklan?`
+              `Dengan harga jual ${formatRp(simInput.sellingPrice)}, HPP ${formatRp(simInput.cogs)}, median pasar ${marketMedianPrice ? formatRp(marketMedianPrice) : 'belum dicek'}, dan margin bersih ${margin.netMarginPct}%, apakah struktur harga produk "${productTitle || 'ini'}" sehat?`
             )
           }
-          className="btn-primary text-xs min-h-[40px] shrink-0"
+          className="btn-secondary text-xs min-h-[40px] shrink-0"
         >
           <Bot className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Evaluasi Margin (AI)</span>
+          <span>Tanya Copilot HPP</span>
         </button>
       </section>
 
-      {/* Panel 1: Simulator Margin Bersih & Break-Even ROAS */}
+      {/* Focused 2-Tab Switcher (Anti-Fatigue) */}
+      <div
+        role="tablist"
+        aria-label="Bagian Kalkulator HPP & Ulasan"
+        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-full bg-white border border-[#E7E6E1]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLabTab === 'calculator'}
+          onClick={() => setActiveLabTab('calculator')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeLabTab === 'calculator'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Kalkulator HPP &amp; Harga AI
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeLabTab === 'reviews'}
+          onClick={() => setActiveLabTab('reviews')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeLabTab === 'reviews'
+              ? 'bg-[#161615] text-white'
+              : 'text-[#52524C] hover:text-[#161615]'
+          }`}
+        >
+          Pusat Ulasan &amp; SEO
+        </button>
+      </div>
+
+      {/* Panel 1: Simulator Margin Bersih & Peringatan Harga AI */}
+      {activeLabTab === 'calculator' ? (
       <section className="ledger-card p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E6E6E0]">
-          <h2 className="text-base font-bold text-[#1A1918] flex items-center gap-2">
-            <Calculator className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-            <span>Simulator Margin Bersih &amp; Break-Even ROAS</span>
-          </h2>
+          <div>
+            <h2 className="text-base font-bold text-[#1A1918] flex items-center gap-2">
+              <Calculator className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
+              <span>Simulator HPP, Margin Bersih &amp; Peringatan Harga Pasar</span>
+            </h2>
+            <p className="text-xs text-[#52524C] mt-0.5">
+              Pilih marketplace tujuan lalu cocokkan harga jual terhadap penawaran nyata 4 marketplace.
+            </p>
+          </div>
           <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(MARKETPLACE_FEE_PRESETS) as Array<MarginSimulationInput['marketplace']>).map((mp) => (
-              <button
-                key={mp}
-                type="button"
-                onClick={() => handlePresetChange(mp)}
-                className={`px-3 py-1.5 rounded-full border text-xs font-semibold uppercase transition-colors ${
-                  simInput.marketplace === mp
-                    ? 'bg-[#1A1918] text-white border-[#1A1918]'
-                    : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0] hover:text-[#1A1918]'
-                }`}
-              >
-                {mp}
-              </button>
-            ))}
+            {MARKETPLACE_BRAND_ORDER.map((mp) => {
+              const brand = MARKETPLACE_BRANDS[mp];
+              const active = simInput.marketplace === mp;
+              return (
+                <button
+                  key={mp}
+                  type="button"
+                  onClick={() => handlePresetChange(mp)}
+                  className="px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors"
+                  style={
+                    active
+                      ? { backgroundColor: brand.solidBg, color: brand.solidText, borderColor: brand.solidBg }
+                      : { backgroundColor: brand.softBg, color: brand.softText, borderColor: brand.border }
+                  }
+                >
+                  {brand.label}
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => handlePresetChange('custom')}
+              className={`px-3 py-1.5 rounded-full border text-xs font-semibold transition-colors ${
+                simInput.marketplace === 'custom'
+                  ? 'bg-[#1A1918] text-white border-[#1A1918]'
+                  : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0]'
+              }`}
+            >
+              Custom
+            </button>
           </div>
         </div>
 
+        {/* Nama Produk + Tombol Cek 4 Marketplace + Evaluasi AI */}
+        <div className="ledger-subcard p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+          <div className="flex-1 min-w-0">
+            <label htmlFor="lab-prod-title-main" className="block text-xs font-semibold text-[#52524C] mb-1.5">
+              Nama Produk yang Dihitung
+            </label>
+            <input
+              id="lab-prod-title-main"
+              type="text"
+              value={productTitle}
+              onChange={(e) => setProductTitle(e.target.value)}
+              placeholder="Ketik nama produk, mis. Hijab Voal Segiempat 115x115"
+              className="field-input font-semibold bg-white"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleCheck4MarketForProduct}
+              disabled={!productTitle.trim() || searchingMarket}
+              className="btn-secondary text-xs min-h-[42px]"
+            >
+              <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{searchingMarket ? 'Memindai 4 MP…' : 'Cek Harga Pasar Produk Ini (4 Marketplace)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleRunMarginAdvisor}
+              disabled={advisorLoading}
+              className="btn-primary text-xs min-h-[42px]"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{advisorLoading ? 'Mengevaluasi AI…' : 'Evaluasi Harga & Margin (AI)'}</span>
+            </button>
+          </div>
+        </div>
+
+        <MarketplaceSearchProgress active={searchingMarket} query={productTitle} />
+
+        {marketCheckError && (
+          <div role="alert" className="p-3 rounded-[10px] bg-[#FDECEC] text-[#B91C1C] text-xs font-medium">
+            {marketCheckError}
+          </div>
+        )}
+
+        {marketCheckResult && (
+          <div className="space-y-3">
+            <FourMarketResultsGrid
+              summary={marketCheckResult.marketplaceSummary}
+              referencePrice={simInput.sellingPrice}
+              searchQuery={productTitle}
+            />
+            <p className="text-xs text-[#52524C]">
+              <strong className="text-[#1A1918]">Ringkasan Exa Deep Search:</strong> {marketCheckResult.summaryNote}
+            </p>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+          <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3.5 content-start">
             <div>
               <label htmlFor="sim-price" className="block text-xs font-semibold text-[#52524C] mb-1.5">
                 Harga Jual (Rp)
@@ -274,9 +500,16 @@ export default function CompetitorLabPage() {
                 type="number"
                 min={0}
                 value={marketMedianPrice ?? 0}
-                onChange={(e) => setMarketMedianPrice(Number(e.target.value) || null)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) || 0;
+                  setMarketMedianPrice(val > 0 ? val : null);
+                  setMedianSourceNote('Diisi manual oleh pengguna');
+                }}
                 className="field-input tabular-nums"
               />
+              {medianSourceNote && (
+                <p className="text-[10px] text-[#52524C] mt-1 leading-snug">{medianSourceNote}</p>
+              )}
             </div>
             <div>
               <label htmlFor="sim-admin" className="block text-xs font-semibold text-[#52524C] mb-1.5">
@@ -325,7 +558,7 @@ export default function CompetitorLabPage() {
             </div>
           </div>
 
-          {/* Clean Light Bento Simulation Result Card (Zero Full-Orange Card) */}
+          {/* Clean Light Bento Simulation Result Card + Price Warning Badge */}
           <div className="lg:col-span-5 ledger-highlight-card p-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -335,6 +568,16 @@ export default function CompetitorLabPage() {
               <span className="px-2.5 py-1 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-[#1A1918] font-bold text-xs">
                 {margin.healthStatus}
               </span>
+            </div>
+
+            {/* Lencana Peringatan Harga Tegas */}
+            <div className={`px-3.5 py-2.5 rounded-[10px] border text-xs font-bold flex items-center gap-2 ${priceWarnBannerCls}`}>
+              {priceEval.tone === 'healthy' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{priceEval.warningLabel}</span>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -383,148 +626,52 @@ export default function CompetitorLabPage() {
             </div>
           </div>
         </div>
-      </section>
 
-      {/* Panel 2: Audit Keluhan Varian Bintang 1-2 & Generator Listing SEO */}
-      <section className="ledger-card p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#E6E6E0]">
-          <h2 className="text-base font-bold text-[#1A1918] flex items-center gap-2">
-            <ShieldAlert className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
-            <span>Audit Keluhan Varian Bintang 1-2 &amp; Generator Listing SEO</span>
-          </h2>
-          <button
-            type="button"
-            onClick={handleRunReviewAudit}
-            disabled={auditing}
-            className="btn-primary text-xs min-h-[40px]"
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>{auditing ? 'Membedah Ulasan…' : 'Bedah Keluhan & Buat Draf SEO'}</span>
-          </button>
-        </div>
+        {advisorError && (
+          <div role="alert" className="p-3.5 rounded-[12px] bg-[#FDECEC] border border-red-200 text-xs text-[#B91C1C]">
+            {advisorError}
+          </div>
+        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-5 space-y-3.5">
-            <div>
-              <label htmlFor="lab-prod-title" className="block text-xs font-semibold text-[#52524C] mb-1.5">
-                Produk Kompetitor yang Dibedah
-              </label>
-              <input
-                id="lab-prod-title"
-                type="text"
-                value={productTitle}
-                onChange={(e) => setProductTitle(e.target.value)}
-                className="field-input font-semibold"
-              />
+        {advisorResult && (
+          <div className="ledger-subcard p-5 space-y-3 border border-[#E6E6E0] text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#D44318]" aria-hidden="true" />
+                <strong className="text-sm text-[#1A1918]">
+                  Rekomendasi Harga &amp; Margin AI ({advisorResult.provider})
+                </strong>
+              </div>
+              <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E6E6E0] text-[11px] font-semibold text-[#1A1918] tabular-nums">
+                Harga Optimal: {formatRp(advisorResult.optimalPriceRange.min)} - {formatRp(advisorResult.optimalPriceRange.max)}
+              </span>
             </div>
+            <p className="text-[#1A1918] leading-relaxed">{advisorResult.rationale}</p>
             <div>
-              <label htmlFor="lab-reviews-input" className="block text-xs font-semibold text-[#52524C] mb-1.5">
-                Sampel Ulasan Bintang 1-2 (format: &quot;Variasi: Nama | Ulasan&quot;)
-              </label>
-              <textarea
-                id="lab-reviews-input"
-                rows={7}
-                value={rawReviewLines}
-                onChange={(e) => setRawReviewLines(e.target.value)}
-                className="field-input py-2.5 text-xs leading-relaxed"
-              />
+              <strong className="text-[#1A1918] block mb-1">Strategi Bundling &amp; Varian Realistis:</strong>
+              <ul className="list-disc pl-4 space-y-1 text-[#52524C]">
+                {advisorResult.bundlingStrategies.map((s, i) => (
+                  <li key={i}>{s}</li>
+                ))}
+              </ul>
             </div>
           </div>
-
-          <div className="lg:col-span-7 space-y-4">
-            {auditError && (
-              <div role="alert" className="p-3.5 rounded-[12px] border border-red-200 bg-red-50 text-red-800 text-xs">
-                {auditError}
-              </div>
-            )}
-
-            {!auditResult ? (
-              <div className="ledger-subcard p-8 text-center space-y-2">
-                <p className="font-bold text-sm text-[#1A1918]">Siap Memetakan Kelemahan Kompetitor</p>
-                <p className="text-xs text-[#52524C]">
-                  Klik tombol &quot;Bedah Keluhan &amp; Buat Draf SEO&quot; untuk menghasilkan peta keluhan per varian, judul SEO, 5 USP, dan saran kemasan.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                <div className="ledger-subcard p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-bold text-sm text-[#1A1918]">
-                      Peta Keluhan per Varian ({auditResult.variantReport.lowStarTotal} Bintang 1-2)
-                    </h3>
-                    <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E6E6E0] text-[10px] font-semibold uppercase text-[#52524C]">
-                      {auditResult.provider}
-                    </span>
-                  </div>
-                  <p className="text-xs text-[#52524C]">{auditResult.anomalyNote}</p>
-
-                  <div className="space-y-2">
-                    {auditResult.variantReport.variants.map((v) => (
-                      <div key={v.variantName} className="p-3 rounded-[10px] border border-[#E6E6E0] bg-white text-xs">
-                        <div className="flex items-center justify-between gap-2 font-semibold text-[#1A1918]">
-                          <span>Varian: {v.variantName}</span>
-                          <span className="tabular-nums text-[#D44318]">
-                            {v.lowStarCount}/{v.totalCount} keluhan rendah (Rating {v.avgRating})
-                          </span>
-                        </div>
-                        {v.topPainPoints.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 mt-2">
-                            {v.topPainPoints.map((p) => (
-                              <span
-                                key={p.category}
-                                className="px-2 py-0.5 rounded-full bg-[#F9F9F7] border border-[#E6E6E0] text-[11px] text-[#1A1918]"
-                              >
-                                {p.label} ({p.count})
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="ledger-subcard p-4 space-y-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-bold text-sm text-[#1A1918]">
-                      Draf Judul SEO, 5 USP &amp; Saran Kemasan
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={handleCopySeoDraft}
-                      className="btn-secondary text-[11px] px-3 py-1 min-h-[34px]"
-                    >
-                      {copiedSeo ? <Check className="w-3 h-3" aria-hidden="true" /> : <Copy className="w-3 h-3" aria-hidden="true" />}
-                      <span>{copiedSeo ? 'Tersalin' : 'Salin Draf'}</span>
-                    </button>
-                  </div>
-                  <div className="p-3 rounded-[10px] border border-[#E6E6E0] bg-white font-bold text-sm text-[#1A1918]">
-                    {auditResult.suggestedSeoTitle}
-                  </div>
-                  <div>
-                    <strong className="block mb-1 text-[#1A1918]">5 Poin Jualan Penutup Keluhan Kompetitor:</strong>
-                    <ul className="list-decimal pl-4 space-y-1 text-[#52524C]">
-                      {auditResult.sellingPoints.map((sp, idx) => (
-                        <li key={idx}>{sp}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  {auditResult.packagingAndSpecAdvice && auditResult.packagingAndSpecAdvice.length > 0 && (
-                    <div>
-                      <strong className="block mb-1 text-[#1A1918]">Saran Kemasan &amp; Spesifikasi:</strong>
-                      <ul className="list-disc pl-4 space-y-1 text-[#52524C]">
-                        {auditResult.packagingAndSpecAdvice.map((ad, idx) => (
-                          <li key={idx}>{ad}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        )}
       </section>
+      ) : (
+      /* Panel 2: Pusat Ulasan Nyata & Strategi Listing (Database + AI) */
+      <ReviewAuditStudio
+        entityType="product"
+        entityKey={matchedReviewRecord?.entityKey}
+        entityTitle={productTitle || 'Produk Belum Dipilih'}
+        marketplace={target?.marketplace || simInput.marketplace}
+        sourceUrl={target?.url || null}
+        storedImageUrl={matchedReviewRecord?.storedImageUrl || null}
+        sellingPrice={simInput.sellingPrice}
+        marketMedianPrice={marketMedianPrice}
+        seedReviews={seedProductReviews}
+      />
+      )}
     </div>
   );
 }

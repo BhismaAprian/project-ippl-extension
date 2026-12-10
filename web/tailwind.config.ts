@@ -9,18 +9,18 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        canvas: '#F4F4F2',
-        cream: '#F4F4F2',
+        canvas: '#F3F3F1',
+        cream: '#F3F3F1',
         surface: '#FFFFFF',
-        subcard: '#F9F9F7',
-        hairline: '#E6E6E0',
-        ink: '#1A1918',
+        subcard: '#F7F7F5',
+        hairline: '#E7E6E1',
+        ink: '#161615',
         inkMuted: '#52524C',
-        slateInk: '#1A1918',
+        slateInk: '#161615',
         ledger: {
-          accent: '#D44318',
-          accentDeep: '#C73B12',
-          accentLight: '#E85324',
+          accent: '#E8531D',
+          accentDeep: '#D44318',
+          accentLight: '#F26B3A',
           track: '#EAEAE4'
         },
         brutal: {
@@ -38,13 +38,13 @@ const config: Config = {
         }
       },
       fontFamily: {
-        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        heading: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        body: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif']
+        sans: ['"DM Sans"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        heading: ['"DM Sans"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        body: ['"DM Sans"', '"Plus Jakarta Sans"', 'system-ui', 'sans-serif']
       },
       borderRadius: {
-        ledger: '18px',
-        subcard: '12px',
+        ledger: '24px',
+        subcard: '16px',
         chip: '8px'
       },
       boxShadow: {

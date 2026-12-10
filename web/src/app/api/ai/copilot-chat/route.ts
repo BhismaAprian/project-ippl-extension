@@ -39,8 +39,39 @@ function buildDeterministicCopilotAnswer(
 
     if (pageType === 'shop' && ctx.shopName) {
       evidenceUsed.push(`Snapshot Toko "${String(ctx.shopName)}"`);
+      const topList = Array.isArray(ctx.topProducts) ? (ctx.topProducts as Array<Record<string, unknown>>) : [];
+      const oosList = Array.isArray(ctx.outOfStockTop) ? (ctx.outOfStockTop as Array<Record<string, unknown>>) : [];
+      const pareto = (ctx.paretoHealth || null) as Record<string, unknown> | null;
+
+      if ((q.includes('habis') || q.includes('oos') || q.includes('stok')) && oosList.length > 0) {
+        const bestOos = oosList[0];
+        return {
+          answer: `Pada toko "${String(ctx.shopName)}", tercatat ${oosList.length} produk potensial yang sedang habis stok. Peluang terbesar: "${String(bestOos.title || '')}" dengan potensi omzet kosong ~${formatRp(Number(bestOos.estLostMonthlyRevenueIdr || 0))}/bln.`,
+          evidenceUsed: [...evidenceUsed, 'Out-of-Stock Sniper']
+        };
+      }
+
+      if ((q.includes('terlaris') || q.includes('produk') || q.includes('sku') || q.includes('pareto')) && topList.length > 0) {
+        const top1 = topList[0];
+        const paretoTxt = pareto
+          ? ` Ketergantungan Top-3 SKU sebesar ${String(pareto.paretoTop3Pct ?? '-')}% (Health Score ${String(pareto.healthScore ?? '-')}/100).`
+          : '';
+        return {
+          answer: `Produk terlaris #1 di "${String(ctx.shopName)}" adalah "${String(top1.title || '')}" (${formatRp(Number(top1.price || 0))}, estimasi omzet ~${formatRp(Number(top1.monthlyRevenueEst || 0))}/bln).${paretoTxt}`,
+          evidenceUsed: [...evidenceUsed, `${topList.length} SKU Teratas`]
+        };
+      }
+
       return {
-        answer: `Toko "${String(ctx.shopName)}" membukukan estimasi omzet ${formatRp(Number(ctx.estMonthlyRevenueIdr || 0))}/bln dari ${String(ctx.totalActiveProducts ?? '-')} produk aktif dengan kategori dominan ${String(ctx.dominantCategory || '-')}. Celah masuk terbaik ada pada perbaikan ${String(ctx.complaintCount || 0)} isu keluhan bintang 1-2 yang tercatat.`,
+        answer: `Toko "${String(ctx.shopName)}" (${String(ctx.marketplace || '').toUpperCase()}) membukukan estimasi omzet ${formatRp(Number(ctx.estMonthlyRevenueIdr || 0))}/bln dari ${String(ctx.totalActiveProducts ?? '-')} produk (${topList.length} SKU teratas dimuat) dengan kategori dominan ${String(ctx.dominantCategory || '-')}. Celah masuk terbaik: isi ${oosList.length} produk stok habis atau selesaikan ${String(ctx.complaintCount || 0)} keluhan pembeli yang tercatat.`,
+        evidenceUsed
+      };
+    }
+
+    if (pageType === 'competitor_lab' && margin) {
+      evidenceUsed.push(`Kalkulator HPP: ${String(ctx.productTitle || 'Produk Aktif')}`);
+      return {
+        answer: `Simulasi "${String(ctx.productTitle || 'produk')}" menghasilkan untung bersih ${formatRp(Number(margin.netContribution))} (${margin.netMarginPct}%) dan Break-Even ROAS ${margin.breakEvenRoas ?? '-'}x. ${String(margin.vsMedianLabel || '')}`,
         evidenceUsed
       };
     }
@@ -126,7 +157,7 @@ ATURAN KETAT:
 2. Hanya gunakan angka dan fakta yang ada pada DATASET AKTIF berikut. Jika data tidak tersedia, nyatakan secara jujur tanpa mengarang.
 3. Kembalikan HANYA JSON valid: { "answer": "string", "evidenceUsed": ["sumber data singkat"] }`;
 
-    const userPrompt = `DATASET AKTIF:\n${JSON.stringify(activeContext).slice(0, 6000)}\n\nRIWAYAT SINGKAT:\n${JSON.stringify(messages.slice(-6))}\n\nPERTANYAAN TERAKHIR:\n${lastUserMsg}`;
+    const userPrompt = `DATASET AKTIF:\n${JSON.stringify(activeContext).slice(0, 12000)}\n\nRIWAYAT PERCAKAPAN ENTITAS:\n${JSON.stringify(messages.slice(-12))}\n\nPERTANYAAN TERAKHIR:\n${lastUserMsg}`;
 
     let provider: 'groq' | 'gemini' | 'deterministic' = 'deterministic';
     let ai = await callGroqJson<{ answer?: string; evidenceUsed?: string[] }>(sysPrompt, userPrompt, 9_000);

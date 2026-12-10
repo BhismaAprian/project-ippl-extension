@@ -279,6 +279,7 @@
         const p25 = prices.length > 0 ? prices[Math.floor(prices.length * 0.25)] : 0;
         const p75 = prices.length > 0 ? prices[Math.min(prices.length - 1, Math.floor(prices.length * 0.75))] : 0;
         const spreadRatio = base.medianPrice > 0 ? (p75 - p25) / base.medianPrice : 0;
+        const spreadPctOfMedian = base.medianPrice > 0 ? Math.round(spreadRatio * 100) : 0;
 
         // 4 Sub-skor (0-100)
         const marketSizeScore = Math.min(100, Math.round((marketSizeEst30d / 250000000) * 100));
@@ -288,9 +289,44 @@
 
         const score = Math.round((marketSizeScore + concentrationScore + newListingScore + priceSpreadScore) / 4);
         let categoryLabel = 'Berat';
-        if (score >= 75) categoryLabel = 'Peluang Besar';
-        else if (score >= 55) categoryLabel = 'Layak';
-        else if (score >= 35) categoryLabel = 'Perlu Strategi';
+        let zoneKey = 'berat';
+        let statusText = 'Persaingan berat';
+        if (score >= 75) {
+            categoryLabel = 'Peluang Besar';
+            zoneKey = 'besar';
+            statusText = 'Peluang besar';
+        } else if (score >= 55) {
+            categoryLabel = 'Layak';
+            zoneKey = 'layak';
+            statusText = 'Layak dicoba';
+        } else if (score >= 35) {
+            categoryLabel = 'Perlu Strategi';
+            zoneKey = 'strategi';
+            statusText = 'Perlu strategi';
+        }
+
+        const verdictParts = [];
+        verdictParts.push(marketSizeEst30d >= 160000000 ? 'Pasarnya besar' : 'Ukuran pasar masih terbatas');
+        verdictParts.push(top3SharePct <= 50 ? 'tidak dimonopoli' : 'dikuasai toko besar');
+        verdictParts.push(newListingPct >= 18 ? 'dan toko baru masih bisa tembus.' : 'sehingga toko baru butuh penawaran berbeda.');
+        const verdictSummary = `${verdictParts[0]}, ${verdictParts[1]}, ${verdictParts[2]}`;
+
+        const fmtCompactRpVal = (val) => {
+            if (!val || val <= 0) return 'Rp 0';
+            if (val >= 1000000000) return `Rp ${(val / 1000000000).toFixed(1).replace(/\.0$/, '').replace('.', ',')} miliar`;
+            if (val >= 1000000) return `Rp ${Math.round(val / 1000000).toLocaleString('id-ID')} juta`;
+            if (val >= 1000) return `Rp ${Math.round(val / 1000).toLocaleString('id-ID')} rb`;
+            return `Rp ${Math.round(val).toLocaleString('id-ID')}`;
+        };
+        const fmtBandShort = (low, high) => {
+            if (!low || !high) return '-';
+            if (high >= 1000000) {
+                return `${fmtCompactRpVal(low)} - ${fmtCompactRpVal(high)}`;
+            }
+            const l = Math.round(low / 1000);
+            const h = Math.round(high / 1000);
+            return `Rp ${l}-${h} rb`;
+        };
 
         const statusOf = (val) => (val >= 65 ? 'green' : (val >= 40 ? 'yellow' : 'red'));
         const minAge = Math.min(...agesMonths);
@@ -299,13 +335,56 @@
         return {
             score,
             categoryLabel,
+            zoneKey,
+            statusText,
+            verdictSummary,
             activeCount: total,
             excludedCount,
             subCards: [
-                { id: 'market_size', label: 'Besar Pasar', valueText: `~Rp ${(marketSizeEst30d / 1000000).toFixed(1)} jt/bln`, score: marketSizeScore, status: statusOf(marketSizeScore) },
-                { id: 'concentration', label: 'Konsentrasi (Top 3)', valueText: `${top3SharePct}% dikuasai Top 3`, score: concentrationScore, status: statusOf(concentrationScore) },
-                { id: 'new_listing', label: 'Peluang Listing Baru', valueText: `${newListingPct}% porsi pasar`, score: newListingScore, status: statusOf(newListingScore) },
-                { id: 'price_spread', label: 'Lebar Rentang Harga', valueText: `${spreadRatio.toFixed(2)}x IQR/median`, score: priceSpreadScore, status: statusOf(priceSpreadScore) }
+                {
+                    id: 'market_size',
+                    label: 'Besar Pasar',
+                    sublabel: 'omzet pasar 30 hari terakhir',
+                    benchmarkHint: 'Makin besar makin baik · Bagus jika >= Rp 160 juta',
+                    valueText: fmtCompactRpVal(marketSizeEst30d),
+                    valueShort: fmtCompactRpVal(marketSizeEst30d),
+                    score: marketSizeScore,
+                    barPct: Math.max(8, marketSizeScore),
+                    status: statusOf(marketSizeScore)
+                },
+                {
+                    id: 'concentration',
+                    label: 'Tingkat Monopoli',
+                    sublabel: 'omzet dipegang 3 toko teratas',
+                    benchmarkHint: 'Makin kecil makin baik · Bagus jika <= 50%',
+                    valueText: `${top3SharePct}%`,
+                    valueShort: `${top3SharePct}%`,
+                    score: concentrationScore,
+                    barPct: Math.max(8, Math.min(100, top3SharePct)),
+                    status: top3SharePct <= 50 ? 'green' : (top3SharePct <= 70 ? 'yellow' : 'red')
+                },
+                {
+                    id: 'new_listing',
+                    label: 'Peluang Toko Baru',
+                    sublabel: 'omzet dipegang listing di bawah 6 bulan',
+                    benchmarkHint: 'Makin besar makin baik · Bagus jika >= 18%',
+                    valueText: `${newListingPct}%`,
+                    valueShort: `${newListingPct}%`,
+                    score: newListingScore,
+                    barPct: Math.max(8, Math.min(100, Math.round((newListingPct / 40) * 100))),
+                    status: newListingPct >= 18 ? 'green' : (newListingPct >= 10 ? 'yellow' : 'red')
+                },
+                {
+                    id: 'price_spread',
+                    label: 'Sebaran Harga Laku',
+                    sublabel: `rentang harga paling banyak laku (${spreadPctOfMedian}% tengah)`,
+                    benchmarkHint: 'Makin lebar makin baik · Bagus jika >= 68% harga tengah',
+                    valueText: fmtBandShort(p25, p75),
+                    valueShort: fmtBandShort(p25, p75),
+                    score: priceSpreadScore,
+                    barPct: Math.max(8, priceSpreadScore),
+                    status: spreadPctOfMedian >= 68 ? 'green' : (spreadPctOfMedian >= 40 ? 'yellow' : 'red')
+                }
             ],
             summary6: {
                 totalProducts: total,
@@ -315,7 +394,7 @@
                 marketSizeEst30d,
                 avgRevenueEst30d,
                 monthlySoldEst,
-                ageRangeLabel: `${minAge}–${maxAge} bln`
+                ageRangeLabel: `${minAge}-${maxAge} bln`
             }
         };
     }
