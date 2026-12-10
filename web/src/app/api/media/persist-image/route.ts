@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 import { fetchImageSafely, validateSafeImageUrl } from '@/lib/server/media-guard';
+import { createSupabaseServerClient } from '@/lib/supabase/server';
 
 interface PersistImageRequest {
   imageUrl?: string;
@@ -51,7 +52,7 @@ export async function POST(request: Request) {
       });
     }
 
-    if (!supabaseUrl || !serviceRoleKey) {
+    if (!supabaseUrl) {
       return NextResponse.json({
         ok: true,
         storedImageUrl: null,
@@ -60,45 +61,85 @@ export async function POST(request: Request) {
       });
     }
 
-    const admin = createClient(supabaseUrl, serviceRoleKey, {
-      auth: { autoRefreshToken: false, persistSession: false }
-    });
-
     const scope = body?.scope === 'shop' ? 'shop' : 'product';
-    const objectPath = `shared/${scope}/${fetched.sha256}.${fetched.ext}`;
 
-    const uploadRes = await admin.storage.from('product-images').upload(objectPath, fetched.buffer, {
-      contentType: fetched.contentType || 'image/jpeg',
-      cacheControl: '31536000',
-      upsert: false
-    });
+    // Mode A: Server-side deduplicated upload memakai SUPABASE_SERVICE_ROLE_KEY
+    if (serviceRoleKey) {
+      const admin = createClient(supabaseUrl, serviceRoleKey, {
+        auth: { autoRefreshToken: false, persistSession: false }
+      });
 
-    const publicUrlRes = admin.storage.from('product-images').getPublicUrl(objectPath);
-    const storedImageUrl = publicUrlRes?.data?.publicUrl || null;
+      const objectPath = `shared/${scope}/${fetched.sha256}.${fetched.ext}`;
+      const uploadRes = await admin.storage.from('product-images').upload(objectPath, fetched.buffer, {
+        contentType: fetched.contentType || 'image/jpeg',
+        cacheControl: '31536000',
+        upsert: false
+      });
 
-    if (uploadRes.error) {
-      const msg = String(uploadRes.error.message || '').toLowerCase();
-      if (msg.includes('already exists') || msg.includes('duplicate')) {
+      const publicUrlRes = admin.storage.from('product-images').getPublicUrl(objectPath);
+      const storedImageUrl = publicUrlRes?.data?.publicUrl || null;
+
+      if (uploadRes.error) {
+        const msg = String(uploadRes.error.message || '').toLowerCase();
+        if (msg.includes('already exists') || msg.includes('duplicate')) {
+          return NextResponse.json({
+            ok: true,
+            storedImageUrl,
+            deduplicated: true,
+            status: 'DEDUPLICATED'
+          });
+        }
         return NextResponse.json({
           ok: true,
-          storedImageUrl,
-          deduplicated: true,
-          status: 'DEDUPLICATED'
+          storedImageUrl: null,
+          fallbackUrl: rawUrl,
+          status: 'UPLOAD_FALLBACK'
         });
       }
+
       return NextResponse.json({
         ok: true,
-        storedImageUrl: null,
-        fallbackUrl: rawUrl,
-        status: 'UPLOAD_FALLBACK'
+        storedImageUrl,
+        deduplicated: false,
+        status: 'STORED'
       });
+    }
+
+    // Mode B: Fallback upload terautentikasi per user (${user.id}/${scope}/${sha256}.${ext}) dengan upsert: true
+    const serverSupabase = createSupabaseServerClient();
+    if (serverSupabase) {
+      const {
+        data: { user }
+      } = await serverSupabase.auth.getUser();
+      if (user?.id) {
+        const userObjectPath = `${user.id}/${scope}/${fetched.sha256}.${fetched.ext}`;
+        const uploadRes = await serverSupabase.storage
+          .from('product-images')
+          .upload(userObjectPath, fetched.buffer, {
+            contentType: fetched.contentType || 'image/jpeg',
+            cacheControl: '31536000',
+            upsert: true
+          });
+
+        const publicUrlRes = serverSupabase.storage.from('product-images').getPublicUrl(userObjectPath);
+        const storedImageUrl = publicUrlRes?.data?.publicUrl || null;
+
+        if (!uploadRes.error && storedImageUrl) {
+          return NextResponse.json({
+            ok: true,
+            storedImageUrl,
+            deduplicated: false,
+            status: 'STORED_USER_SCOPED'
+          });
+        }
+      }
     }
 
     return NextResponse.json({
       ok: true,
-      storedImageUrl,
-      deduplicated: false,
-      status: 'STORED'
+      storedImageUrl: null,
+      fallbackUrl: rawUrl,
+      status: 'STORAGE_UNAVAILABLE'
     });
   } catch (err) {
     return NextResponse.json(
