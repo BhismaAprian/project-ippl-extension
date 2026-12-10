@@ -285,37 +285,71 @@
             background: #FFFFFF;
             color: #1A1918;
             border: 1px solid #E6E6E0;
-            border-left: 4px solid #D44318;
             border-radius: 14px;
             padding: 14px 16px;
             display: flex;
             flex-direction: column;
             gap: 12px;
         }
-        .si-opp-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-        .si-opp-score-row { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+        .si-opp-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+        .si-opp-gauge-row { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; }
+        .si-gauge-box {
+            position: relative;
+            width: 112px;
+            height: 66px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-end;
+        }
+        .si-gauge-svg { position: absolute; inset: 0; width: 112px; height: 66px; overflow: visible; }
         .si-opp-score {
-            font-size: 30px;
+            position: relative;
+            z-index: 1;
+            font-size: 26px;
             font-weight: 400;
-            line-height: 1.1;
+            line-height: 1;
             letter-spacing: -0.025em;
             font-variant-numeric: tabular-nums;
             color: #1A1918;
         }
+        .si-gauge-max { font-size: 10px; color: #787871; margin-top: 2px; position: relative; z-index: 1; }
+        .si-opp-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+        .si-opp-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
         .si-opp-label { font-size: 14px; font-weight: 700; color: #1A1918; }
-        .si-opp-cat { font-size: 12.5px; font-weight: 500; color: #52524C; }
-        .si-opp-meter-track {
-            width: 100%;
-            height: 8px;
+        .si-opp-zone-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 9px;
             border-radius: 9999px;
-            background: repeating-linear-gradient(45deg, #EAEAE4 0 4px, #F4F4F2 4px 8px);
-            border: 1px solid #E6E6E0;
-            overflow: hidden;
+            font-size: 11.5px;
+            font-weight: 600;
+            background: #FFF1EE;
+            color: #B8320D;
+            border: 1px solid #F6CBBF;
         }
-        .si-opp-meter-fill {
-            height: 100%;
-            border-radius: 9999px;
-            background: repeating-linear-gradient(45deg, #E85324 0 4px, #D44318 4px 8px);
+        .si-opp-cat { font-size: 12.5px; font-weight: 500; color: #52524C; line-height: 1.4; }
+        .si-opp-zones {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 4px;
+        }
+        .si-zone-seg {
+            background: #F4F4F2;
+            border: 1px solid #E6E6E0;
+            border-radius: 8px;
+            padding: 4px 8px;
+            text-align: center;
+            font-size: 11px;
+            font-weight: 500;
+            color: #52524C;
+        }
+        .si-zone-seg.active {
+            background: #1A1918;
+            border-color: #1A1918;
+            color: #FFFFFF;
+            font-weight: 600;
         }
         .si-acc-btn {
             background: #F9F9F7;
@@ -324,7 +358,8 @@
             color: #1A1918;
             font-size: 12px;
             font-weight: 600;
-            padding: 5px 12px;
+            padding: 6px 12px;
+            shrink: 0;
         }
         .si-acc-btn:hover { background: #EFEFEA; }
         .si-acc-body {
@@ -342,9 +377,27 @@
             color: #1A1918;
             border-radius: 12px;
             border: 1px solid #E6E6E0;
-            padding: 9px 11px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
         }
         .si-sub-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+        .si-sub-sublabel { font-size: 11px; color: #52524C; line-height: 1.3; }
+        .si-sub-bar-track {
+            width: 100%;
+            height: 6px;
+            border-radius: 9999px;
+            background: #EAEAE4;
+            overflow: hidden;
+            margin: 2px 0;
+        }
+        .si-sub-bar-fill { height: 100%; border-radius: 9999px; background: #D44318; }
+        .si-sub-bar-fill.green { background: #16A34A; }
+        .si-sub-bar-fill.yellow { background: #D97706; }
+        .si-sub-bar-fill.red { background: #DC2626; }
+        .si-sub-hint { font-size: 10.5px; color: #787871; line-height: 1.35; }
         .si-delta-strip {
             background: #F9F9F7;
             border: 1px solid #E6E6E0;
@@ -408,7 +461,7 @@
         }
 
         .si-charts-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-        .si-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; position: relative; }
+        .si-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; position: relative; min-width: 0; }
         .si-chart-card {
             background: #FFFFFF;
             border: 1px solid #E6E6E0;
@@ -418,30 +471,45 @@
             flex-direction: column;
             gap: 8px;
             position: relative;
+            min-width: 0;
+            overflow: hidden;
         }
         .si-chart-title { font-size: 13.5px; font-weight: 600; color: #1A1918; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
         .si-chart-hint { font-size: 11.5px; color: #52524C; font-weight: 400; }
         .si-bars {
             display: grid;
             grid-template-columns: repeat(8, minmax(0, 1fr));
-            gap: 6px;
-            height: 144px;
+            gap: 4px;
+            height: 158px;
             align-items: stretch;
             padding: 10px 6px 4px;
             background: #F9F9F7;
             border: 1px solid #E6E6E0;
             border-radius: 10px;
+            min-width: 0;
+            overflow: hidden;
         }
         .si-bar-col {
             display: flex;
             flex-direction: column;
             align-items: center;
             height: 100%;
-            gap: 5px;
+            gap: 3px;
             min-width: 0;
             border: none;
             background: transparent;
             padding: 0;
+        }
+        .si-bar-val {
+            font-size: 9.5px;
+            font-weight: 600;
+            color: #1A1918;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 100%;
+            line-height: 1.1;
         }
         .si-bar-track { flex: 1; width: 100%; display: flex; align-items: flex-end; justify-content: center; min-height: 0; }
         /* Motif arsir diagonal 45deg DESIGN.md */
@@ -983,6 +1051,18 @@
         const isRateLimited = uiState.status === 'paused_rate_limit' || uiState.status === 'rate_limited_paused';
         const mktChip = getMarketplaceChipInfo(uiState.marketplace);
 
+        const formatCompactBarValue = (val) => {
+            const num = Number(val) || 0;
+            if (uiState.metricKey !== 'revenue_30d') {
+                return num >= 1000 ? `${(num / 1000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}rb` : `${num}`;
+            }
+            if (num <= 0) return 'Rp0';
+            if (num >= 1000000000) return `Rp${(num / 1000000000).toFixed(1).replace(/\.0$/, '').replace('.', ',')}M`;
+            if (num >= 1000000) return `Rp${Math.round(num / 1000000)}jt`;
+            if (num >= 1000) return `Rp${Math.round(num / 1000)}rb`;
+            return `Rp${Math.round(num)}`;
+        };
+
         const renderChartBars = (buckets, axis) => {
             if (!buckets || buckets.length === 0) {
                 return '<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:center;font-size:12.5px;color:#52524C;">Menunggu data produk...</div>';
@@ -991,12 +1071,14 @@
             return buckets.map((b, idx) => {
                 const pct = Math.max(6, Math.round(((Number(b.value) || 0) / maxVal) * 100));
                 const valTxt = uiState.metricKey === 'revenue_30d' ? formatRp(b.value) : `${Number(b.value || 0).toLocaleString('id-ID')}`;
+                const barTopLabel = formatCompactBarValue(b.value);
                 const isActive = uiState.activeRangeFilter
                     && uiState.activeRangeFilter.axis === axis
                     && uiState.activeRangeFilter.label === b.label;
                 const tip = `${b.label} | ${valTxt} | ${b.count} produk`;
                 return `
                     <button type="button" class="si-bar-col ${isActive ? 'active' : ''}" data-action="bar-filter" data-axis="${axis}" data-idx="${idx}" data-min="${b.min}" data-max="${b.max === null ? '' : b.max}" data-label="${escapeHtml(b.label)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">
+                        <span class="si-bar-val">${escapeHtml(barTopLabel)}</span>
                         <div class="si-bar-track"><div class="si-bar-fill" style="height:${pct}%;"></div></div>
                         <span class="si-bar-lbl">${escapeHtml(b.label)}</span>
                     </button>
@@ -1129,24 +1211,49 @@
                     </div>
                 </div>
 
+                ${(() => {
+                    const scoreNum = Math.max(0, Math.min(100, Number(opp.score) || 0));
+                    const arcLen = 138.2; // pi * 44
+                    const dashOffset = (arcLen * (1 - scoreNum / 100)).toFixed(1);
+                    const zoneKey = opp.zoneKey || (scoreNum >= 75 ? 'besar' : scoreNum >= 55 ? 'layak' : scoreNum >= 35 ? 'strategi' : 'berat');
+                    const statusTxt = opp.statusText || opp.categoryLabel || 'Menunggu Data';
+                    const summaryTxt = opp.verdictSummary || 'Kumpulkan produk di halaman ini untuk melihat analisis peluang pasar.';
+                    const zones = [
+                        { key: 'berat', label: 'Berat' },
+                        { key: 'strategi', label: 'Perlu strategi' },
+                        { key: 'layak', label: 'Layak' },
+                        { key: 'besar', label: 'Besar' }
+                    ];
+                    return `
                 <div class="si-opp-wrap">
                     <div class="si-opp-top">
-                        <div class="si-opp-score-row">
-                            <span class="si-opp-score" id="siOppScore">${opp.score}</span>
-                            <div>
-                                <div class="si-opp-label">Skor Peluang Pasar (0-100)</div>
-                                <div class="si-opp-cat">${escapeHtml(opp.categoryLabel)}${opp.excludedCount > 0 ? ` · ${opp.excludedCount} produk dikecualikan` : ''} · Skor di atas 70 menandakan permintaan tinggi &amp; persaingan terbuka</div>
+                        <div class="si-opp-gauge-row">
+                            <div class="si-gauge-box" aria-label="Gauge skor peluang ${scoreNum} dari 100">
+                                <svg class="si-gauge-svg" viewBox="0 0 112 66" aria-hidden="true">
+                                    <path d="M 12 56 A 44 44 0 0 1 100 56" fill="none" stroke="#EAEAE4" stroke-width="10" stroke-linecap="round" />
+                                    <path d="M 12 56 A 44 44 0 0 1 100 56" fill="none" stroke="#D44318" stroke-width="10" stroke-linecap="round" stroke-dasharray="${arcLen}" stroke-dashoffset="${dashOffset}" />
+                                </svg>
+                                <span class="si-opp-score" id="siOppScore">${scoreNum}</span>
+                                <span class="si-gauge-max">/100</span>
+                            </div>
+                            <div class="si-opp-copy">
+                                <div class="si-opp-title-line">
+                                    <span class="si-opp-label">Skor Peluang Pasar</span>
+                                    <span class="si-opp-zone-pill">${escapeHtml(statusTxt)}</span>
+                                    ${opp.excludedCount > 0 ? `<span class="si-kw-chip">${opp.excludedCount} produk dikecualikan</span>` : ''}
+                                </div>
+                                <div class="si-opp-cat">${escapeHtml(summaryTxt)}</div>
                             </div>
                         </div>
                         <button type="button" class="si-acc-btn" data-action="toggle-guide" aria-expanded="${uiState.showScoreGuide ? 'true' : 'false'}">
                             ${uiState.showScoreGuide ? 'Tutup panduan skor' : 'Cara membaca skor ini'}
                         </button>
                     </div>
-                    <div class="si-opp-meter-track" aria-hidden="true">
-                        <div class="si-opp-meter-fill" style="width:${Math.max(6, Math.min(100, opp.score))}%;"></div>
+                    <div class="si-opp-zones" aria-label="Skala 4 zona peluang">
+                        ${zones.map((z) => `<div class="si-zone-seg ${z.key === zoneKey ? 'active' : ''}">${escapeHtml(z.label)}</div>`).join('')}
                     </div>
                     <div class="si-acc-body ${uiState.showScoreGuide ? '' : 'hidden'}">
-                        Skor 0-100 adalah rata-rata 4 indikator deterministik: <strong>Besar Pasar</strong> (omzet est. 30 hari), <strong>Konsentrasi Top 3</strong> (makin rendah dominasi makin sehat), <strong>Peluang Listing Baru</strong> (porsi produk muda/ulasan rendah), dan <strong>Lebar Rentang Harga</strong>. Kategori: >=75 Peluang Besar, 55-74 Layak, 35-54 Perlu Strategi, &lt;35 Berat.
+                        Skor 0-100 adalah rata-rata 4 indikator ramah penjual: <strong>Besar Pasar</strong> (omzet 30 hari &gt;= Rp 160 jt), <strong>Tingkat Monopoli</strong> (Top 3 toko &lt;= 50%), <strong>Peluang Toko Baru</strong> (listing &lt; 6 bln &gt;= 18%), dan <strong>Sebaran Harga Laku</strong> (rentang P25-P75 lebar).
                     </div>
                     <div class="si-subgrid">
                         ${opp.subCards.map((sc) => `
@@ -1156,15 +1263,21 @@
                                     <span class="si-sub-badge ${sc.status}">${sc.score}/100</span>
                                 </div>
                                 <div class="si-k-val-sm">${escapeHtml(sc.valueText)}</div>
+                                ${sc.sublabel ? `<div class="si-sub-sublabel">${escapeHtml(sc.sublabel)}</div>` : ''}
+                                <div class="si-sub-bar-track" aria-hidden="true">
+                                    <div class="si-sub-bar-fill ${sc.status}" style="width:${Math.max(8, Math.min(100, Number(sc.barPct || sc.score) || 8))}%;"></div>
+                                </div>
+                                ${sc.benchmarkHint ? `<div class="si-sub-hint">${escapeHtml(sc.benchmarkHint)}</div>` : ''}
                             </div>
                         `).join('')}
                     </div>
-                </div>
+                </div>`;
+                })()}
 
                 <div class="si-sum6">
                     <div class="si-sum6-box"><div class="si-k-label">Produk dianalisis</div><div class="si-k-val" id="siAnalyzedCount">${s6.totalProducts}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Rentang harga</div><div class="si-k-val-sm">${s6.minPrice > 0 ? `${formatShortRp(s6.minPrice)} - ${formatShortRp(s6.maxPrice)}` : '-'}</div></div>
-                    <div class="si-sum6-box"><div class="si-k-label">Market size (est.)</div><div class="si-k-val">~${formatShortRp(s6.marketSizeEst30d)}</div></div>
+                    <div class="si-sum6-box"><div class="si-k-label">Market size 30 hari</div><div class="si-k-val">~${formatShortRp(s6.marketSizeEst30d)}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Rata-rata omzet/bln</div><div class="si-k-val">~${formatShortRp(s6.avgRevenueEst30d)}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Terjual/bln (pasar)</div><div class="si-k-val">~${(s6.monthlySoldEst || 0).toLocaleString('id-ID')}</div></div>
                     <div class="si-sum6-box"><div class="si-k-label">Umur listing</div><div class="si-k-val-sm">${escapeHtml(s6.ageRangeLabel)}</div></div>

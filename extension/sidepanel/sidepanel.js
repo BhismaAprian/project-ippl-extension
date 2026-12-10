@@ -3412,7 +3412,15 @@ function initWebCommandCenterSync() {
 
     refreshCloudAccountStatus();
 
-    chrome.storage.local.get(['si_supabase_auth_session_v1', 'supabaseSession', 'activeBundleChecklist'], (data) => {
+    let dynamicWebBaseUrl = 'http://localhost:3001';
+    chrome.storage.local.get(['si_supabase_auth_session_v1', 'supabaseSession', 'activeBundleChecklist', 'si_web_app_base_url_v1'], (data) => {
+        const storedBase = String(data?.si_web_app_base_url_v1 || '').trim().replace(/\/+$/, '');
+        if (storedBase && /^https?:\/\//i.test(storedBase)) {
+            dynamicWebBaseUrl = storedBase;
+        }
+        if (els.openWebCommandCenterLink) {
+            els.openWebCommandCenterLink.href = `${dynamicWebBaseUrl}/assistant`;
+        }
         if (data?.activeBundleChecklist) {
             renderBundleChecklist(data.activeBundleChecklist);
         }
@@ -3429,7 +3437,7 @@ function initWebCommandCenterSync() {
     if (els.connectGoogleBtn) {
         els.connectGoogleBtn.addEventListener('click', () => {
             const extId = chrome.runtime?.id || '';
-            const targetUrl = `http://localhost:3001/login?source=extension&extId=${encodeURIComponent(extId)}`;
+            const targetUrl = `${dynamicWebBaseUrl}/login?source=extension&extId=${encodeURIComponent(extId)}`;
             if (chrome.tabs?.create) {
                 chrome.tabs.create({ url: targetUrl });
             } else if (typeof window !== 'undefined') {

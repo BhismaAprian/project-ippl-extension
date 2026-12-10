@@ -549,8 +549,9 @@ export async function syncSessionToExtension(
   payload: ExtensionSyncPayload,
   extensionId?: string
 ): Promise<{ synced: boolean; reason?: string }> {
+  const webOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
   const res = await sendExternalMessage<{ success?: boolean }>(
-    { action: 'SYNC_AUTH_SESSION', session: payload },
+    { action: 'SYNC_AUTH_SESSION', session: payload, webOrigin },
     extensionId
   );
   return {

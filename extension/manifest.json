@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Shopping Intelligence",
-    "version": "1.11.0",
+    "version": "1.12.0",
     "description": "Sebelum checkout, cek kelayakan, bandingkan 4 marketplace, dan lakukan riset pasar dalam satu klik.",
     "permissions": [
         "activeTab",
