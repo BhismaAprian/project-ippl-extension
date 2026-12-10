@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeStoreParetoAndHealth,
+  buildStoreHeadToHeadComparison,
   computeShopPerformanceSummary,
   extractOutOfStockOpportunities,
   formatRp,
@@ -29,11 +30,12 @@ import { ReviewAuditStudio } from '@/components/ReviewAuditStudio';
 import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
 import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
 import { HistoricalTrendDiffPanel } from '@/components/HistoricalTrendDiffPanel';
+import { EntityComparisonVsPanel } from '@/components/EntityComparisonVsPanel';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { AnalyticsPillBarChart, SegmentedCapsuleMeter } from '@/components/BentoCharts';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
-type ShopTabKey = 'overview' | 'catalog' | 'mirror' | 'reviews' | 'trends';
+type ShopTabKey = 'overview' | 'catalog' | 'mirror' | 'reviews' | 'trends' | 'vs';
 
 export default function RisetTokoPage() {
   const {
@@ -42,6 +44,7 @@ export default function RisetTokoPage() {
     activeShop,
     setActiveShopId,
     shopHistory,
+    reviewIntelligenceMap,
     captureShopSnapshot,
     updateShopComplaints,
     openRoasModal,
@@ -57,6 +60,8 @@ export default function RisetTokoPage() {
   const [mirrorError, setMirrorError] = useState<string | null>(null);
   const [mirrorResult, setMirrorResult] = useState<StoreMirrorResponse | null>(null);
   const [activeShopTab, setActiveShopTab] = useState<ShopTabKey>('overview');
+  const [vsShopAId, setVsShopAId] = useState<string>('');
+  const [vsShopBId, setVsShopBId] = useState<string>('');
   const [oosPage, setOosPage] = useState(1);
   const [prodPage, setProdPage] = useState(1);
   const [prodPageSize, setProdPageSize] = useState(10);
@@ -114,6 +119,28 @@ export default function RisetTokoPage() {
     setOosPage(1);
     setProdPage(1);
   }, [activeShop?.id, includeOutOfStock]);
+
+  const resolvedVsShopA = useMemo(
+    () => shops.find((s) => s.id === vsShopAId) || activeShop || shops[0] || null,
+    [shops, vsShopAId, activeShop]
+  );
+
+  const resolvedVsShopB = useMemo(() => {
+    const picked = shops.find((s) => s.id === vsShopBId);
+    if (picked && picked.id !== resolvedVsShopA?.id) return picked;
+    return shops.find((s) => s.id !== resolvedVsShopA?.id) || null;
+  }, [shops, vsShopBId, resolvedVsShopA?.id]);
+
+  const storeVsData = useMemo(() => {
+    if (!resolvedVsShopA || !resolvedVsShopB) return null;
+    const revCounts: Record<string, number> = {};
+    for (const s of [resolvedVsShopA, resolvedVsShopB]) {
+      const k = `shop:${String(s.marketplace || 'shopee').toLowerCase()}:${String(s.id || s.shopSlug).toLowerCase()}`;
+      const rec = reviewIntelligenceMap[k];
+      if (rec) revCounts[s.id] = rec.totalReviewsCaptured || rec.reviews?.length || 0;
+    }
+    return buildStoreHeadToHeadComparison(resolvedVsShopA, resolvedVsShopB, revCounts);
+  }, [resolvedVsShopA, resolvedVsShopB, reviewIntelligenceMap]);
 
   const { pageItems: pagedOos, safePage: safeOosPage } = useMemo(
     () => paginateItems(oosOpportunities, oosPage, 10),
@@ -366,7 +393,8 @@ export default function RisetTokoPage() {
                 },
                 { id: 'mirror', label: 'Cermin 4 Marketplace' },
                 { id: 'reviews', label: `Ulasan Toko (${activeShop.lowStarComplaints.length})` },
-                { id: 'trends', label: `Tren Historis (${(shopHistory[activeShop.id] || []).length})` }
+                { id: 'trends', label: `Tren Historis (${(shopHistory[activeShop.id] || []).length})` },
+                { id: 'vs', label: 'Bandingkan 2 Toko (VS)' }
               ] as const
             ).map((tab) => (
               <button
@@ -871,6 +899,62 @@ export default function RisetTokoPage() {
               snapshots={shopHistory[activeShop.id] || []}
               onCaptureSnapshot={() => captureShopSnapshot(activeShop, { forceSnapshot: true })}
             />
+          )}
+
+          {activeShopTab === 'vs' && (
+            <div className="space-y-4">
+              {shops.length < 2 || !storeVsData ? (
+                <section className="ledger-card p-6 text-center space-y-2">
+                  <Store className="w-7 h-7 mx-auto text-[#52524C]" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-[#161615]">Butuh Minimal 2 Snapshot Toko</h2>
+                  <p className="text-xs text-[#52524C] max-w-md mx-auto">
+                    Buka 1 toko kompetitor lagi di Shopee, Tokopedia, Lazada, atau Blibli memakai ekstensi untuk membandingkan performa keduanya secara head-to-head.
+                  </p>
+                </section>
+              ) : (
+                <>
+                  <section className="ledger-card p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="select-vs-shop-a" className="block text-[11px] font-semibold text-[#52524C] mb-1">
+                        Pilih Toko A
+                      </label>
+                      <select
+                        id="select-vs-shop-a"
+                        value={resolvedVsShopA?.id || ''}
+                        onChange={(e) => setVsShopAId(e.target.value)}
+                        className="field-input text-xs font-semibold"
+                      >
+                        {shops.map((sh) => (
+                          <option key={sh.id} value={sh.id}>
+                            {sh.shopName} ({sh.marketplace.toUpperCase()} · {sh.totalActiveProducts} SKU)
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="select-vs-shop-b" className="block text-[11px] font-semibold text-[#52524C] mb-1">
+                        Pilih Toko B (Lawan Duel)
+                      </label>
+                      <select
+                        id="select-vs-shop-b"
+                        value={resolvedVsShopB?.id || ''}
+                        onChange={(e) => setVsShopBId(e.target.value)}
+                        className="field-input text-xs font-semibold"
+                      >
+                        {shops
+                          .filter((sh) => sh.id !== resolvedVsShopA?.id)
+                          .map((sh) => (
+                            <option key={sh.id} value={sh.id}>
+                              {sh.shopName} ({sh.marketplace.toUpperCase()} · {sh.totalActiveProducts} SKU)
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  </section>
+                  <EntityComparisonVsPanel data={storeVsData} />
+                </>
+              )}
+            </div>
           )}
         </>
       ) : (

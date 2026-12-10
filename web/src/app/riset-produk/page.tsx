@@ -32,6 +32,7 @@ import { ProductThumbnail } from '@/components/ProductThumbnail';
 import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
 import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
 import { SegmentedCapsuleMeter } from '@/components/BentoCharts';
+import { TitleGeneratorModal } from '@/components/TitleGeneratorModal';
 import { buildProjectCopilotContext } from '@/lib/copilot-context-builder';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { useWorkspace } from '@/components/WorkspaceContext';
@@ -85,6 +86,8 @@ export default function RisetProdukPage() {
   } | null>(null);
   const [loadingArbUrl, setLoadingArbUrl] = useState<string | null>(null);
   const [loadingArbTitle, setLoadingArbTitle] = useState<string>('');
+  const [titleModalOpen, setTitleModalOpen] = useState(false);
+  const [titleSeedProduct, setTitleSeedProduct] = useState<WebSellerProjectProduct | null>(null);
 
   const availableKeywords = useMemo(() => {
     const set = new Set<string>();
@@ -351,6 +354,18 @@ export default function RisetProdukPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setTitleSeedProduct(null);
+                setTitleModalOpen(true);
+              }}
+              disabled={!activeProject}
+              className="btn-secondary text-xs min-h-[40px] px-4"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+              <span>Pengaturan Generate Judul</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowCreateForm((v) => !v)}
@@ -917,6 +932,16 @@ export default function RisetProdukPage() {
           </section>
         </>
       )}
+
+      <TitleGeneratorModal
+        open={titleModalOpen}
+        onClose={() => setTitleModalOpen(false)}
+        contextLabel={titleSeedProduct?.title || activeProject?.name || 'Riset Produk'}
+        marketplace={titleSeedProduct?.marketplace || 'shopee'}
+        initialTitle={titleSeedProduct?.title}
+        seedTitles={filteredProducts.map((p) => p.title)}
+        competitorPrices={filteredProducts.map((p) => p.price)}
+      />
     </div>
   );
 }

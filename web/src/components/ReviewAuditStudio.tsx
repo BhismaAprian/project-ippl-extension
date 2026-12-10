@@ -24,6 +24,7 @@ import {
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
 import { ProductThumbnail } from '@/components/ProductThumbnail';
+import { TitleGeneratorModal } from '@/components/TitleGeneratorModal';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 interface ReviewAuditStudioProps {
@@ -83,6 +84,7 @@ export function ReviewAuditStudio({
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedSeo, setCopiedSeo] = useState(false);
+  const [titleModalOpen, setTitleModalOpen] = useState(false);
 
   const normalizedSeedReviews = useMemo(
     () => normalizeReviewItems(seedReviews as unknown as Array<Record<string, unknown>>),
@@ -296,6 +298,14 @@ export function ReviewAuditStudio({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTitleModalOpen(true)}
+            className="btn-secondary text-xs min-h-[40px]"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+            <span>Pengaturan Generate Judul</span>
+          </button>
           <button
             type="button"
             disabled={loadingAudit}
@@ -582,6 +592,15 @@ export function ReviewAuditStudio({
           </button>
         </div>
       </details>
+      <TitleGeneratorModal
+        open={titleModalOpen}
+        onClose={() => setTitleModalOpen(false)}
+        contextLabel={entityTitle || 'Studio Ulasan'}
+        marketplace={marketplace}
+        initialTitle={aiSummary?.seoTitle || entityTitle}
+        seedTitles={[entityTitle, ...(sampleProducts || [])].filter(Boolean)}
+        competitorPrices={[sellingPrice, marketMedianPrice || 0].filter((p) => p > 0)}
+      />
     </section>
   );
 }

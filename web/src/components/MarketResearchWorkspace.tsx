@@ -7,6 +7,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   ResponsiveContainer,
   Tooltip,
@@ -31,9 +32,11 @@ import {
 } from 'lucide-react';
 import {
   buildAgeRevenueBuckets,
+  buildKeywordHeadToHeadComparison,
   buildMarketAiPrompt,
   buildPriceRevenueBuckets,
   computeDashboardKpis,
+  computeLaypersonMarketOpportunity,
   computeMonthlySold,
   computeRevenue30d,
   estimateAgeMonths,
@@ -51,6 +54,8 @@ import { MarketplaceBadge } from '@/components/MarketplaceBadge';
 import { ProductThumbnail } from '@/components/ProductThumbnail';
 import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
 import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
+import { EntityComparisonVsPanel } from '@/components/EntityComparisonVsPanel';
+import { TitleGeneratorModal } from '@/components/TitleGeneratorModal';
 import { buildMarketCopilotContext } from '@/lib/copilot-context-builder';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
@@ -130,6 +135,7 @@ export function MarketResearchWorkspace() {
   const [loadingArb, setLoadingArb] = useState(false);
   const [arbResult, setArbResult] = useState<ArbitrageResult | null>(null);
   const [arbError, setArbError] = useState<string | null>(null);
+  const [titleModalOpen, setTitleModalOpen] = useState(false);
 
   const compareSession = useMemo(
     () => (compareId ? sessions.find((s) => s.id === compareId) || null : null),
@@ -184,6 +190,17 @@ export function MarketResearchWorkspace() {
 
   const ageTakeaway = useMemo(() => generateAgeTakeaway(ageBuckets), [ageBuckets]);
   const priceTakeaway = useMemo(() => generatePriceTakeaway(priceBuckets), [priceBuckets]);
+  const laypersonOpp = useMemo(
+    () => computeLaypersonMarketOpportunity(activeSession?.items || [], activeSession?.excludedIds || []),
+    [activeSession]
+  );
+  const keywordVsData = useMemo(
+    () =>
+      activeSession && compareSession
+        ? buildKeywordHeadToHeadComparison(activeSession, compareSession)
+        : null,
+    [activeSession, compareSession]
+  );
 
   const peakAgeLabel = useMemo(() => {
     const sorted = [...ageBuckets].sort((a, b) => b.revenue30d - a.revenue30d);
@@ -495,6 +512,15 @@ export function MarketResearchWorkspace() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => setTitleModalOpen(true)}
+              disabled={!activeSession}
+              className="btn-secondary text-xs min-h-[40px]"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+              <span>Pengaturan Generate Judul</span>
+            </button>
+            <button
+              type="button"
               onClick={handleDownloadCsv}
               disabled={!activeSession}
               className="btn-secondary text-xs min-h-[40px]"
@@ -633,6 +659,82 @@ export function MarketResearchWorkspace() {
         />
       ) : (
         <>
+          {keywordVsData && <EntityComparisonVsPanel data={keywordVsData} />}
+
+          {/* Kartu Skor Peluang & 4 Diagnostik Ramah Awam */}
+          <section aria-label="Diagnosis Peluang Pasar Awam" className="ledger-card p-5 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div className="w-16 h-16 rounded-2xl bg-[#FFF8F5] border border-[#D44318]/30 flex flex-col items-center justify-center shrink-0">
+                  <span className="text-2xl font-normal display-num text-[#161615]">{laypersonOpp.score}</span>
+                  <span className="text-[10px] text-[#787871]">/100</span>
+                </div>
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-bold text-[#161615]">Skor Peluang Pasar</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFF1EE] text-[#B8320D] border border-[#F6CBBF] text-[11px] font-semibold">
+                      {laypersonOpp.statusText}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#52524C]">{laypersonOpp.verdictSummary}</p>
+                </div>
+              </div>
+              <div className="grid grid-cols-4 gap-1 shrink-0 text-[11px] font-semibold">
+                {(['berat', 'strategi', 'layak', 'besar'] as const).map((z) => {
+                  const labels = { berat: 'Berat', strategi: 'Strategi', layak: 'Layak', besar: 'Besar' };
+                  return (
+                    <span
+                      key={z}
+                      className={`px-2.5 py-1 rounded-[8px] text-center border ${
+                        laypersonOpp.zoneKey === z
+                          ? 'bg-[#161615] text-white border-[#161615]'
+                          : 'bg-[#F9F9F7] text-[#52524C] border-[#E7E6E1]'
+                      }`}
+                    >
+                      {labels[z]}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {laypersonOpp.subCards.map((sc) => (
+                <div key={sc.id} className="ledger-subcard p-3.5 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[#161615]">{sc.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-[8px] text-[10px] font-semibold tabular-nums ${
+                        sc.status === 'green'
+                          ? 'bg-[#EBF7EE] text-[#166534]'
+                          : sc.status === 'yellow'
+                            ? 'bg-[#FEF3C7] text-[#92400E]'
+                            : 'bg-[#FDECEC] text-[#B91C1C]'
+                      }`}
+                    >
+                      {sc.score}/100
+                    </span>
+                  </div>
+                  <div className="text-base font-semibold text-[#161615] tabular-nums">{sc.valueText}</div>
+                  <div className="text-[11px] text-[#52524C]">{sc.sublabel}</div>
+                  <div className="h-1.5 w-full rounded-full bg-[#EAEAE4] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        sc.status === 'green'
+                          ? 'bg-[#16A34A]'
+                          : sc.status === 'yellow'
+                            ? 'bg-[#D97706]'
+                            : 'bg-[#DC2626]'
+                      }`}
+                      style={{ width: `${sc.barPct}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-[#787871]">{sc.benchmarkHint}</div>
+                </div>
+              ))}
+            </div>
+          </section>
+
           {/* 8 KPI Ledger Grid (Clean Light Editorial Bento - Zero Full-Orange Card) */}
       <section aria-label="8 Metrik Utama Pasar" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="ledger-highlight-card p-5 flex flex-col justify-between gap-2.5">
@@ -799,6 +901,12 @@ export function MarketResearchWorkspace() {
                   radius={[6, 6, 0, 0]}
                   className="cursor-pointer"
                 >
+                  <LabelList
+                    dataKey="omzetA"
+                    position="top"
+                    formatter={(v: number) => (v > 0 ? formatShortRp(v).replace('Rp ', 'Rp') : '')}
+                    style={{ fontSize: 10, fill: '#1A1918', fontWeight: 600 }}
+                  />
                   {ageChartData.map((entry, idx) => (
                     <Cell
                       key={`age-${idx}`}
@@ -908,6 +1016,12 @@ export function MarketResearchWorkspace() {
                   radius={[6, 6, 0, 0]}
                   className="cursor-pointer"
                 >
+                  <LabelList
+                    dataKey="omzetA"
+                    position="top"
+                    formatter={(v: number) => (v > 0 ? formatShortRp(v).replace('Rp ', 'Rp') : '')}
+                    style={{ fontSize: 10, fill: '#1A1918', fontWeight: 600 }}
+                  />
                   {priceChartData.map((entry, idx) => (
                     <Cell
                       key={`price-${idx}`}
@@ -1253,6 +1367,15 @@ export function MarketResearchWorkspace() {
       </section>
         </>
       )}
+
+      <TitleGeneratorModal
+        open={titleModalOpen}
+        onClose={() => setTitleModalOpen(false)}
+        contextLabel={activeSession?.keyword || 'Riset Pasar'}
+        marketplace={activeSession?.marketplace || 'shopee'}
+        seedTitles={(activeSession?.items || []).map((it) => it.title)}
+        competitorPrices={(activeSession?.items || []).map((it) => it.price)}
+      />
     </div>
   );
 }
