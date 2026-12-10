@@ -24,11 +24,15 @@ export function isDevAuthBypassEnabled(): boolean {
 }
 
 export function getBackendApiUrl(): string {
-  return (
+  const configured = (
     process.env.NEXT_PUBLIC_API_URL ||
     process.env.NEXT_PUBLIC_BACKEND_URL ||
-    'http://localhost:3000'
-  );
+    ''
+  ).trim();
+  if (!configured || /^https?:\/\/(localhost|127\.0\.0\.1):3000(\/|$)/i.test(configured)) {
+    return '';
+  }
+  return configured.replace(/\/+$/, '');
 }
 
 export function createSupabaseBrowserClient() {
