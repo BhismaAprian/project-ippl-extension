@@ -419,6 +419,13 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
   - When pipeline penyimpanan media, auto-summary AI, dan rendering dashboard dijalankan,
   - Then URL berbahaya (`127.0.0.1`, `169.254.169.254`, `file://`, atau redirect privat) ditolak `400`, gambar sah diunggah terdeduplikasi ke `product-images`, `review_intelligence` menyimpan distribusi bintang 1–5 + AI summary tanpa mengganggu Mode Tamu (`NFR-15`), hasil 4-MP menampilkan foto produk, halaman utama bebas scroll panjang berkat sub-tab & `/tren-historis`, dan `<ReviewAuditStudio />` menampilkan audit ulasan nyata berpaginasi.
 
+#### FR-52: Tahap 1 Single-Server Deployment Readiness, Layperson Market Opportunity Diagnostics, Interactive SEO Title & P25-Median Pricing Builder, dan Head-to-Head Entity Comparison VS (`v1.12.0`)
+- **Deskripsi:** Menyiapkan kesiapan deploy satu server penuh tanpa ketergantungan server Express port `3000` serta menyederhanakan bacaan riset bagi pengguna awam pada `v1.12.0`: (1) Pengisian konfigurasi Supabase Web App, fallback unggah bucket `product-images` terautentikasi per user (`${user.id}/${scope}/${sha256}.${ext}`, `upsert: true`) saat `SUPABASE_SERVICE_ROLE_KEY` kosong, rute same-origin Next.js `/api/gear` & `/api/tryon/*`, URL Web App dinamis di ekstensi (`si_web_app_base_url_v1`), serta migrasi `006_rls_initplan_optimization.sql`; (2) Peningkatan chart & kartu diagnostik pasar di `srp-inpage-overlay.js` dan `MarketResearchWorkspace.tsx` (`DESIGN.md`) dengan gauge semi-lingkaran `0–100`, 4 zona skala, 1 kalimat kesimpulan awam, 4 kartu diagnostik ramah awam (Besar Pasar, Tingkat Monopoli, Peluang Toko Baru, Sebaran Harga Laku) beserta patokan praktis & bar mini, accordion panduan, 6 KPI strip, serta label nilai nominal di atas tiap batang; (3) Modal interaktif **`<TitleGeneratorModal />`** (*"Pengaturan Generate Judul"*) beserta `web/src/lib/title-builder.ts` & `POST /api/ai/title-builder` (preview `HASIL GENERATE JUDUL`, tombol `Analisis dengan AI` & `Tulis dengan Gemini`, tabel `Daftar Kata Kunci` dengan `PAKAI`, `FREQ`, pill `UTAMA` posisi terdepan, penghitung `95 - 255`, `Kata Awalan`/`Kata Sisipan`/`Kata Akhiran`, serta rekomendasi harga P25 - Median); (4) Sub-tab **`Bandingkan 2 Toko (VS)`** di `/riset-toko` dan komponen **`<EntityComparisonVsPanel />`** untuk duel 2 toko maupun 2 kata kunci dengan kartu duel `VS` dan matriks 7 baris adil.
+- **Acceptance Test:**
+  - Given user login Supabase saat `SUPABASE_SERVICE_ROLE_KEY` kosong, memanggil API same-origin Web, membuka overlay SRP Shopee, menyusun judul SEO di `<TitleGeneratorModal />`, atau membandingkan 2 toko (`VS`) di `/riset-toko`,
+  - When alur upload gambar, pembacaan chart in-page, klik `UTAMA`/`PAKAI`/input judul, dan duel `VS` dijalankan,
+  - Then gambar terunggah aman ke `${user.id}/${scope}/${sha256}.${ext}` (`upsert: true`), `getBackendApiUrl()` memakai same-origin `''`, overlay menjaga `#siOppScore` + 4 `.si-subcard` + label nilai di atas batang tanpa overflow/em-dash, kata `UTAMA` langsung menempati posisi terdepan dengan penghitung `95 - 255` sinkron, dan panel `VS` menyorot pemenang per baris secara akurat.
+
 ## 5. Non-Functional Requirements
 
 | ID | Parameter | Deskripsi Kebutuhan | Target Numerik | Harness Command Name |
@@ -681,6 +688,11 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
 - **Context:** Foto produk langsung dari URL CDN marketplace rentan gagal dimuat akibat pembatasan hotlink atau perubahan URL, sementara data ulasan bintang 1–5 beserta ringkasan AI belum disimpan ke tabel cloud khusus, halaman Riset Pasar/Toko memanjang akibat panel tren historis di bagian bawah, dan antarmuka Web perlu ditingkatkan ke Floating Shell dan Review Audit Studio yang rapi.
 - **Decision:** (1) Menambahkan tabel `public.review_intelligence` (RLS per `user_id`) serta bucket Storage `product-images` (`public: true`, `2 MB`, owner-scoped write policies untuk klien) melalui migrasi `005`; (2) Membangun `media-guard.ts` + `POST /api/media/persist-image` di sisi server dengan validasi protokol HTTPS, pengecekan DNS anti-IP-privat, pemeriksaan hop redirect (`redirect: 'manual'`), verifikasi MIME `image/*`, dan deduplikasi SHA-256 memakai `SUPABASE_SERVICE_ROLE_KEY` server-only (`NFR-11`), disertai `<ProductThumbnail />`; (3) Memperluas ekstensi untuk panen ulasan pasif **Shopee** + **TikTok Shop / Shop|Tokopedia** (`ADR-08`) ke `review_intelligence`, menambahkan `imageUrl` dari Exa pada UI 4-MP, memisahkan `HistoricalTrendDiffPanel` ke sub-tab & rute `/tren-historis`, dan membangun Floating Shell + `<ReviewAuditStudio />`.
 - **Consequences:** Foto produk tersimpan persisten dan aman dari SSRF, ulasan pembeli + AI summary tersedia konsisten lintas perangkat dan di Mode Tamu, navigasi lebih ringkas bebas scroll panjang, dan panel audit ulasan mudah dipahami awam.
+
+### ADR-33: Dual-Mode Storage Upload `product-images`, Same-Origin Next.js Consolidation & Deterministic Title/VS Engine (`CR-20261211-v1-12-0`)
+- **Context:** Audit menjelang Tahap 1 Deployment menunjukkan `/api/media/persist-image` mengembalikan `STORAGE_UNAVAILABLE` bila `SUPABASE_SERVICE_ROLE_KEY` tidak diatur pada deployment Web, rute `/gear` dan `/try-on` masih menunjuk `localhost:3000`, ekstensi masih memakai URL Web App statis `localhost:3001`, 20 policy RLS migrasi `001`–`004` memicu warning `auth_rls_initplan`, dan antarmuka riset pasar/judul/toko membutuhkan penyederhanaan visual serta perbandingan adil bagi penjual pemula.
+- **Decision:** (1) Menerapkan **dual-mode storage upload** di `/api/media/persist-image`: memakai path global terdeduplikasi `shared/${scope}/${sha256}.${ext}` saat `SUPABASE_SERVICE_ROLE_KEY` aktif, dan jatuh ke sesi user terautentikasi (`${user.id}/${scope}/${sha256}.${ext}`, opsi `{ contentType, upsert: true }`) saat hanya kredensial publik + sesi user yang tersedia; (2) Mengonsolidasikan `getBackendApiUrl()` ke same-origin `''` dengan route `/api/gear` dan `/api/tryon/*`, menyimpan `si_web_app_base_url_v1` dinamis di ekstensi, dan mengoptimalkan seluruh policy `001`–`004` melalui migrasi `006_rls_initplan_optimization.sql` (`(SELECT auth.uid())`); (3) Merilis visualisasi market layperson (`computeMarketOpportunity` + SVG semi-gauge + label nilai di atas batang), builder judul SEO (`title-builder.ts` + `/api/ai/title-builder` + `<TitleGeneratorModal />`), serta perbandingan adil 7 baris (`buildStoreHeadToHeadComparison` + `<EntityComparisonVsPanel />`).
+- **Consequences:** Aplikasi berjalan mandiri pada 1 server Next.js + Supabase Cloud tanpa ketergantungan port `3000`, upload `product-images` & `review_intelligence` berfungsi penuh dengan proteksi RLS ketat, dan penjual awam memperoleh diagnostik pasar, builder judul-harga, serta perbandingan `VS` yang langsung siap pakai.
 
 ## 7. Data Contracts
 
@@ -1276,6 +1288,43 @@ export interface PersistImageResponse {
   fallbackUrl?: string | null;
   status?: string;
 }
+
+export interface LaypersonOpportunitySubCard {
+  id: 'market_size' | 'concentration' | 'new_listing' | 'price_spread';
+  label: string;
+  sublabel: string;
+  benchmarkHint: string;
+  valueText: string;
+  valueShort: string;
+  score: number;
+  barPct: number;
+  status: 'green' | 'yellow' | 'red';
+}
+
+export interface TitleBuilderKeywordRow {
+  keyword: string;
+  freq: number;
+  selected: boolean;
+  isPrimary: boolean;
+}
+
+export interface TitleBuilderPricingBand {
+  p25: number;
+  median: number;
+  min: number;
+  max: number;
+  sampleCount: number;
+  recommendationText: string;
+}
+
+export interface HeadToHeadComparisonRow {
+  id: string;
+  label: string;
+  description: string;
+  valueA: string;
+  valueB: string;
+  winner: 'A' | 'B' | 'tie';
+}
 ```
 
 ## 8. Core Invariants
@@ -1438,6 +1487,15 @@ export interface PersistImageResponse {
   3. `node --test backend/test/*.test.js` lulus 100%.
   4. `npm --prefix web run build` berhasil dengan exit code `0`.
   5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.11.0`).
+
+### Phase 15: Tahap 1 Deployment Readiness, Layperson Shopee Chart, Interactive Title & Pricing Builder, dan Store VS Comparison (`CR-20261211-v1-12-0`)
+- **Lingkup:** Optimasi RLS `006_rls_initplan_optimization.sql`, konfigurasi kredensial publik Supabase `web/.env.local`, dual-mode upload `product-images` terautentikasi per user (`upsert: true`), konsolidasi API same-origin Next.js (`/api/gear`, `/api/tryon/*`, hapus ketergantungan port `3000`), origin dinamis `si_web_app_base_url_v1` di ekstensi, peningkatan chart & 4 kartu diagnostik ramah awam di `srp-inpage-overlay.js` + `MarketResearchWorkspace.tsx`, modal interaktif `<TitleGeneratorModal />` + `/api/ai/title-builder`, dan sub-tab `Bandingkan 2 Toko (VS)` (`<EntityComparisonVsPanel />`) di `/riset-toko` & `/riset-pasar`.
+- **Falsifiable Exit Gate:**
+  1. `grep -c '^## ' SPEC.md` bernilai tepat `14`.
+  2. `node test/verify-fixes.test.js && node --test test/*.test.js` (termasuk `test/v1-12-deploy-readiness-layperson-title-vs.test.js`) lulus 100%.
+  3. `node --test backend/test/*.test.js` lulus 100%.
+  4. `npm --prefix web run build` berhasil dengan exit code `0`.
+  5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.12.0`).
 
 ## 11. Evaluation Plan
 

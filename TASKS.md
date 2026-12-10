@@ -259,6 +259,20 @@ Setiap task dilengkapi kolom **Proof Command**, yaitu instruksi eksekusi termina
 
 ---
 
+## 6K. Phase 15 (F15 / `v1.12.0`): Tahap 1 Deployment Readiness, Layperson Shopee Chart, Title & Pricing Builder, dan Store VS (`CR-20261211-v1-12-0`)
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T16.1** | F15 | FR-52, ADR-33 | Pembuatan CR `CR-20261211-v1-12-0`, pembaruan `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, `TASKS.md`, serta penerapan migrasi `006_rls_initplan_optimization.sql` via Supabase MCP. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T16.2** | F15 | FR-52, ADR-33, NFR-11 | Konfigurasi kredensial publik Supabase di `web/.env.local`, fallback upload terautentikasi per user (`upsert: true`) di `persist-image`, konsolidasi API same-origin (`/api/gear`, `/api/tryon/*`, `client.ts`), dan origin dinamis `si_web_app_base_url_v1` di ekstensi. | **DONE** | `npm --prefix web run build` |
+| **T16.3** | F15 | FR-52, ADR-02 | Peningkatan chart & kartu diagnostik pasar ramah awam (`keyword-research-store.js`, `srp-inpage-overlay.js`, `MarketResearchWorkspace.tsx`): gauge semi-lingkaran, 4 zona, 4 kartu diagnostik berpatokan praktis, accordion, 6 KPI strip, dan label nilai di atas batang. | **DONE** | `node scripts/verify-chrome-e2e.js` |
+| **T16.4** | F15 | FR-52, NFR-06 | Pembuatan `web/src/lib/title-builder.ts`, `POST /api/ai/title-builder`, dan `<TitleGeneratorModal />` (*"Pengaturan Generate Judul"*) terintegrasi ke `/riset-produk`, `/riset-pasar`, dan `<ReviewAuditStudio />`. | **DONE** | `npm --prefix web run build` |
+| **T16.5** | F15 | FR-52 | Pembuatan `buildStoreHeadToHeadComparison()`, `buildKeywordHeadToHeadComparison()`, `<EntityComparisonVsPanel />`, serta sub-tab `Bandingkan 2 Toko (VS)` di `/riset-toko` dan duel 2 keyword di `/riset-pasar`. | **DONE** | `npm --prefix web run build` |
+| **T16.6** | F15 | FR-52 | Sinkronisasi versi `1.12.0` (`manifest.json`, `build-cws-zip.js`, test assertions) serta audit `0` em-dash (`—`) dan `0` blok full-oranye di UI. | **DONE** | `node --test test/*.test.js` |
+| **T16.7** | F15 | FR-52, NFR-04 | Pembuatan `test/v1-12-deploy-readiness-layperson-title-vs.test.js`, penyelesaian `TASKS.md`, serta eksekusi penuh 6 Proof Commands (`v1.12.0`). | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+---
+
 ## 7. Master Test Verification Summary
 
 Seluruh fungsionalitas Phase 1 hingga Phase 3 diverifikasi secara otomatis melalui rangkaian pengujian komprehensif tanpa regresi:
