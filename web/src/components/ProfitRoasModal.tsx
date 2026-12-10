@@ -1,13 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, Check, X } from 'lucide-react';
+import { AlertTriangle, Calculator, Check, CheckCircle2, X } from 'lucide-react';
 import {
   calculateMarginAndRoas,
+  evaluatePricePosition,
   formatRp,
   MARKETPLACE_FEE_PRESETS,
   type MarginSimulationInput
 } from '@/lib/market-analytics';
+import { MARKETPLACE_BRANDS, MARKETPLACE_BRAND_ORDER } from '@/lib/marketplace-brand';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 export function ProfitRoasModal() {
@@ -111,12 +113,22 @@ export function ProfitRoasModal() {
     }
   }
 
+  const pricePos = evaluatePricePosition(sellingPrice, roasTarget?.marketMedianPrice ?? null);
   const healthColor =
     result.healthStatus === 'SEHAT'
       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
       : result.healthStatus === 'TIPIS'
         ? 'bg-amber-50 text-amber-800 border-amber-200'
         : 'bg-red-50 text-red-800 border-red-200';
+
+  const priceWarnCls =
+    pricePos.tone === 'danger'
+      ? 'bg-[#FDECEC] text-[#B91C1C] border-red-200'
+      : pricePos.tone === 'warning'
+        ? 'bg-[#FEF3C7] text-[#92400E] border-amber-200'
+        : pricePos.tone === 'healthy'
+          ? 'bg-[#EBF7EE] text-[#166534] border-emerald-200'
+          : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0]';
 
   return (
     <div
@@ -155,22 +167,56 @@ export function ProfitRoasModal() {
         </div>
 
         <div className="p-6 overflow-y-auto space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block space-y-1.5">
-              <span className="text-xs font-semibold text-[#52524C]">Marketplace & Preset Biaya</span>
-              <select
-                value={marketplace}
-                onChange={(e) => handlePresetChange(e.target.value as MarginSimulationInput['marketplace'])}
-                className="field-input"
+          {/* Pill Brand Marketplace Preset */}
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-[#52524C] block">
+              Pilih Marketplace &amp; Preset Biaya
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {MARKETPLACE_BRAND_ORDER.map((k) => {
+                const brand = MARKETPLACE_BRANDS[k];
+                const active = marketplace === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => handlePresetChange(k)}
+                    aria-pressed={active}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors"
+                    style={
+                      active
+                        ? {
+                            backgroundColor: brand.solidBg,
+                            color: brand.solidText,
+                            borderColor: brand.solidBg
+                          }
+                        : {
+                            backgroundColor: brand.softBg,
+                            color: brand.softText,
+                            borderColor: brand.border
+                          }
+                    }
+                  >
+                    <span>{brand.label}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => handlePresetChange('custom')}
+                aria-pressed={marketplace === 'custom'}
+                className={`inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                  marketplace === 'custom'
+                    ? 'bg-[#1A1918] text-white border-[#1A1918]'
+                    : 'bg-white text-[#52524C] border-[#E6E6E0]'
+                }`}
               >
-                {Object.entries(MARKETPLACE_FEE_PRESETS).map(([key, val]) => (
-                  <option key={key} value={key}>
-                    {val.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+                Custom
+              </button>
+            </div>
+          </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1.5">
               <span className="text-xs font-semibold text-[#52524C]">Harga Jual (IDR)</span>
               <input
@@ -285,9 +331,18 @@ export function ProfitRoasModal() {
               </div>
             </div>
 
+            <div className={`px-3.5 py-2.5 rounded-[10px] border text-xs font-semibold flex items-center gap-2 ${priceWarnCls}`}>
+              {pricePos.tone === 'healthy' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              )}
+              <span>{pricePos.warningLabel}</span>
+            </div>
+
             <p className="text-xs text-[#52524C] leading-relaxed">
               {result.healthNote}
-              {result.vsMedianLabel ? ` • ${result.vsMedianLabel}` : ''}
+              {result.vsMedianLabel ? ` · ${result.vsMedianLabel}` : ''}
             </p>
           </div>
         </div>

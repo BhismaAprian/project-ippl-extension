@@ -48,6 +48,10 @@ import { saveCompetitorLabTarget } from '@/lib/session-store';
 import { HistoricalTrendDiffPanel } from '@/components/HistoricalTrendDiffPanel';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
+import { ProductThumbnail } from '@/components/ProductThumbnail';
+import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
+import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
+import { buildMarketCopilotContext } from '@/lib/copilot-context-builder';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 type TableFilterKey = 'all' | 'trending' | 'rev_10m' | 'new_listing' | 'rating_45';
@@ -75,12 +79,7 @@ interface ArbitrageResult {
   exaLatencyMs: number;
   summaryNote: string;
   recommendedAction: string;
-  marketplaceSummary: Array<{
-    marketplace: string;
-    count: number;
-    minPrice: number | null;
-    topUrl: string | null;
-  }>;
+  marketplaceSummary: FourMarketSummaryRow[];
   matches: Array<{
     title: string;
     url: string;
@@ -105,24 +104,22 @@ export function MarketResearchWorkspace() {
     setActiveSessionId,
     updateSessionLocally,
     deleteSession,
-    projects,
-    activeProjectId,
     keywordHistory,
     captureKeywordSnapshot,
-    addProductToProject,
     openRoasModal,
+    openProjectPickerModal,
     openCopilotWithPrompt,
     setActivePageContext
   } = useWorkspace();
 
   const [compareId, setCompareId] = useState('');
-  const [targetProjectId, setTargetProjectId] = useState('');
   const [priceScaleMode, setPriceScaleMode] = useState<'standard' | 'adaptive'>('standard');
   const [tableFilter, setTableFilter] = useState<TableFilterKey>('all');
   const [bucketFilter, setBucketFilter] = useState<BucketFilter | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [tablePage, setTablePage] = useState(1);
   const [tablePageSize, setTablePageSize] = useState(10);
+  const [activeTab, setActiveTab] = useState<'overview' | 'trends'>('overview');
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({});
@@ -133,12 +130,6 @@ export function MarketResearchWorkspace() {
   const [loadingArb, setLoadingArb] = useState(false);
   const [arbResult, setArbResult] = useState<ArbitrageResult | null>(null);
   const [arbError, setArbError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!targetProjectId && (activeProjectId || projects[0]?.id)) {
-      setTargetProjectId(activeProjectId || projects[0]?.id || '');
-    }
-  }, [targetProjectId, activeProjectId, projects]);
 
   const compareSession = useMemo(
     () => (compareId ? sessions.find((s) => s.id === compareId) || null : null),
@@ -227,28 +218,6 @@ export function MarketResearchWorkspace() {
     [priceBuckets, comparePriceBuckets]
   );
 
-  useEffect(() => {
-    setActivePageContext({
-      pageType: 'market',
-      keyword: activeSession?.keyword || '',
-      marketplace: activeSession?.marketplace || 'shopee',
-      kpis,
-      sweetSpotLabel: priceTakeaway.sweetSpotLabel,
-      ageTakeaway,
-      priceTakeaway: priceTakeaway.text,
-      compareKeyword: compareSession?.keyword || null,
-      compareKpis: compareKpis || null
-    });
-  }, [
-    activeSession,
-    kpis,
-    priceTakeaway,
-    ageTakeaway,
-    compareSession,
-    compareKpis,
-    setActivePageContext
-  ]);
-
   const filteredTableItems = useMemo(() => {
     const raw = activeSession?.items || [];
     const q = searchQuery.trim().toLowerCase();
@@ -281,6 +250,35 @@ export function MarketResearchWorkspace() {
   }, [activeSession, searchQuery, tableFilter, bucketFilter]);
 
   const excludedSet = useMemo(() => new Set(activeSession?.excludedIds || []), [activeSession]);
+
+  useEffect(() => {
+    if (!activeSession) return;
+    setActivePageContext(
+      buildMarketCopilotContext({
+        session: activeSession,
+        kpis,
+        ageBuckets,
+        priceBuckets,
+        sweetSpotLabel: priceTakeaway.sweetSpotLabel,
+        ageTakeaway,
+        priceTakeaway: priceTakeaway.text,
+        topItems: filteredTableItems,
+        compareKeyword: compareSession?.keyword || null,
+        compareKpis: compareKpis || null
+      })
+    );
+  }, [
+    activeSession,
+    kpis,
+    ageBuckets,
+    priceBuckets,
+    priceTakeaway,
+    ageTakeaway,
+    filteredTableItems,
+    compareSession,
+    compareKpis,
+    setActivePageContext
+  ]);
 
   useEffect(() => {
     setTablePage(1);
@@ -400,25 +398,29 @@ export function MarketResearchWorkspace() {
   }
 
   function handleSaveToProject(item: WebSrpItem) {
-    const pid = targetProjectId || projects[0]?.id || 'proj_riset_utama';
-    addProductToProject(pid, {
-      url: item.url,
-      title: item.title,
-      price: item.price,
-      originalPrice: item.originalPrice ?? null,
-      marketplace: item.marketplace || activeSession?.marketplace || 'shopee',
-      rating: item.rating ?? null,
-      reviewCount: item.reviewCount ?? 0,
-      soldCount: item.soldCount ?? 0,
-      monthlySoldEst: computeMonthlySold(item),
-      monthlyRevenueEst: computeRevenue30d(item),
-      listingAgeMonths: estimateAgeMonths(item),
-      shopName: item.shopName ?? null,
-      location: item.location ?? null,
-      imageUrl: item.imageUrl ?? null,
-      sourceKeyword: activeSession?.keyword || ''
+    openProjectPickerModal({
+      product: {
+        url: item.url,
+        title: item.title,
+        price: item.price,
+        originalPrice: item.originalPrice ?? null,
+        marketplace: item.marketplace || activeSession?.marketplace || 'shopee',
+        rating: item.rating ?? null,
+        reviewCount: item.reviewCount ?? 0,
+        soldCount: item.soldCount ?? 0,
+        monthlySoldEst: computeMonthlySold(item),
+        monthlyRevenueEst: computeRevenue30d(item),
+        listingAgeMonths: estimateAgeMonths(item),
+        shopName: item.shopName ?? null,
+        location: item.location ?? null,
+        imageUrl: item.imageUrl ?? null,
+        storedImageUrl: item.storedImageUrl ?? null,
+        sourceKeyword: activeSession?.keyword || ''
+      },
+      onSaved: () => {
+        setSavedUrls((prev) => ({ ...prev, [item.url]: true }));
+      }
     });
-    setSavedUrls((prev) => ({ ...prev, [item.url]: true }));
   }
 
   function handleDeleteLocalSession() {
@@ -584,7 +586,54 @@ export function MarketResearchWorkspace() {
         </div>
       </section>
 
-      {/* 8 KPI Ledger Grid (Clean Light Editorial Bento - Zero Full-Orange Card) */}
+      {/* Anti-Scroll Top Sub-Tabs */}
+      <div
+        role="tablist"
+        aria-label="Bagian Riset Pasar"
+        className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-full bg-white border border-[#E6E6E0]"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          onClick={() => setActiveTab('overview')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeTab === 'overview' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
+          }`}
+        >
+          Ringkasan &amp; Produk
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'trends'}
+          onClick={() => setActiveTab('trends')}
+          className={`min-h-[38px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+            activeTab === 'trends' ? 'bg-[#1A1918] text-white' : 'text-[#52524C] hover:text-[#1A1918]'
+          }`}
+        >
+          Tren Historis &amp; Snapshot ({(
+            keywordHistory[activeSession.id] ||
+            keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
+            []
+          ).length})
+        </button>
+      </div>
+
+      {activeTab === 'trends' ? (
+        <HistoricalTrendDiffPanel
+          mode="keyword"
+          title={`${activeSession.keyword} (${activeSession.marketplace.toUpperCase()})`}
+          snapshots={
+            keywordHistory[activeSession.id] ||
+            keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
+            []
+          }
+          onCaptureSnapshot={() => captureKeywordSnapshot(activeSession, { forceSnapshot: true })}
+        />
+      ) : (
+        <>
+          {/* 8 KPI Ledger Grid (Clean Light Editorial Bento - Zero Full-Orange Card) */}
       <section aria-label="8 Metrik Utama Pasar" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="ledger-highlight-card p-5 flex flex-col justify-between gap-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -699,8 +748,8 @@ export function MarketResearchWorkspace() {
             {ageTakeaway}
           </div>
 
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[250px] w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <BarChart
                 data={ageChartData}
                 margin={{ top: 8, right: 8, left: 0, bottom: 8 }}
@@ -808,8 +857,8 @@ export function MarketResearchWorkspace() {
             {priceTakeaway.text}
           </div>
 
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="h-[250px] w-full min-w-0">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
               <BarChart
                 data={priceChartData}
                 margin={{ top: 8, right: 8, left: 0, bottom: 8 }}
@@ -987,6 +1036,8 @@ export function MarketResearchWorkspace() {
           </div>
         )}
 
+        <MarketplaceSearchProgress active={loadingArb} query={activeSession?.keyword} />
+
         {arbResult && (
           <div className="pt-4 border-t border-[#E6E6E0] space-y-4">
             <div className="ledger-subcard p-4 space-y-2 text-xs">
@@ -1002,29 +1053,11 @@ export function MarketResearchWorkspace() {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {arbResult.marketplaceSummary.map((row) => (
-                <div key={row.marketplace} className="ledger-subcard p-3.5 space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
-                    <MarketplaceBadge marketplace={row.marketplace} />
-                    <span className="text-[#52524C] tabular-nums">{row.count} hasil</span>
-                  </div>
-                  <div className="text-base font-semibold text-[#1A1918] tabular-nums pt-1">
-                    {row.minPrice ? formatRp(row.minPrice) : 'Harga tdk tampil'}
-                  </div>
-                  {row.topUrl && (
-                    <a
-                      href={row.topUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[11px] font-semibold text-[#D44318] hover:underline block"
-                    >
-                      Lihat listing terendah
-                    </a>
-                  )}
-                </div>
-              ))}
-            </div>
+            <FourMarketResultsGrid
+              summary={arbResult.marketplaceSummary}
+              referencePrice={kpis.medianPrice || null}
+              searchQuery={activeSession?.keyword || ''}
+            />
           </div>
         )}
       </section>
@@ -1042,21 +1075,6 @@ export function MarketResearchWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {projects.length > 0 && (
-              <select
-                aria-label="Pilih folder project tujuan simpan produk"
-                value={targetProjectId}
-                onChange={(e) => setTargetProjectId(e.target.value)}
-                className="field-input min-h-[40px] py-1.5 text-xs w-auto"
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    Folder: {p.name}
-                  </option>
-                ))}
-              </select>
-            )}
-
             <div className="relative">
               <Search className="w-4 h-4 text-[#52524C] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
               <input
@@ -1125,22 +1143,33 @@ export function MarketResearchWorkspace() {
                   <tr key={it.url} className={isExcluded ? 'bg-[#F4F4F2] opacity-60' : 'bg-white hover:bg-[#F9F9F7]'}>
                     <td className="p-3 font-semibold tabular-nums text-[#52524C]">{tableStartIndex + idx + 1}</td>
                     <td className="p-3">
-                      <a
-                        href={it.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-[#1A1918] hover:underline line-clamp-2"
-                      >
-                        {it.title}
-                      </a>
-                      <div className="text-[11px] text-[#52524C] mt-0.5 flex items-center gap-1.5 flex-wrap">
-                        <span>{it.shopName || 'Toko Marketplace'}</span>
-                        {it.location && <span>· {it.location}</span>}
-                        {it.isOfficial && (
-                          <span className="px-1.5 py-0.5 rounded-[6px] bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
-                            Official/Mall
-                          </span>
-                        )}
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <ProductThumbnail
+                          storedImageUrl={it.storedImageUrl}
+                          imageUrl={it.imageUrl}
+                          title={it.title}
+                          marketplace={it.marketplace}
+                          size="sm"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <a
+                            href={it.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold text-[#1A1918] hover:underline line-clamp-2"
+                          >
+                            {it.title}
+                          </a>
+                          <div className="text-[11px] text-[#52524C] mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            <span>{it.shopName || 'Toko Marketplace'}</span>
+                            {it.location && <span>· {it.location}</span>}
+                            {it.isOfficial && (
+                              <span className="px-1.5 py-0.5 rounded-[6px] bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
+                                Official/Mall
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </td>
                     <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
@@ -1222,18 +1251,7 @@ export function MarketResearchWorkspace() {
           itemLabel="produk"
         />
       </section>
-
-      {activeSession && (
-        <HistoricalTrendDiffPanel
-          mode="keyword"
-          title={`${activeSession.keyword} (${activeSession.marketplace.toUpperCase()})`}
-          snapshots={
-            keywordHistory[activeSession.id] ||
-            keywordHistory[`${activeSession.marketplace}::${activeSession.keyword.toLowerCase()}`] ||
-            []
-          }
-          onCaptureSnapshot={() => captureKeywordSnapshot(activeSession, { forceSnapshot: true })}
-        />
+        </>
       )}
     </div>
   );
