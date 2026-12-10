@@ -426,23 +426,23 @@ h4,
 }
 
 .badge-shopee {
-    background: #FDECE6;
-    color: #A63310;
+    background: #FFF1EE;
+    color: #C9381B;
 }
 
 .badge-tokopedia {
-    background: var(--sem-buy-bg);
-    color: var(--sem-buy-fg);
+    background: #EBF7EE;
+    color: #166534;
 }
 
 .badge-lazada {
-    background: #EEF2FF;
-    color: #3730A3;
+    background: #EEF0FA;
+    color: #0F146D;
 }
 
 .badge-blibli {
-    background: #E8F3FC;
-    color: #0C4A6E;
+    background: #EAF5FC;
+    color: #00689E;
 }
 
 .badge-other {

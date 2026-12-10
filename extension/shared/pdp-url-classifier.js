@@ -41,6 +41,7 @@ function normalizeHostname(hostname) {
 function detectMarketplaceFromHost(hostname) {
     const host = normalizeHostname(hostname);
     if (host.includes('shopee.co.id')) return 'shopee';
+    if (host.includes('shop.tiktok.com') || host.includes('shop-id.tokopedia.com') || host.includes('tiktok.com')) return 'tiktok_shop';
     if (host.includes('tokopedia.com')) return 'tokopedia';
     if (host.includes('lazada.co.id')) return 'lazada';
     if (host.includes('blibli.com')) return 'blibli';
@@ -84,6 +85,7 @@ function classifyUrl(url) {
     // Periksa apakah URL merupakan halaman kategori/pencarian sampah
     if (pathSegments.some(seg => junkSegments.has(seg))) {
         const isLegitPdp = (marketplace === 'tokopedia' && pathSegments.length >= 2 && !junkSegments.has(pathSegments[0]) && pathSegments[1] !== 'etalase')
+            || (marketplace === 'tiktok_shop' && (pathname.includes('/pdp/') || pathname.includes('/view/product/') || pathname.includes('/product/')))
             || (marketplace === 'lazada' && pathSegments[0] === 'products')
             || (marketplace === 'blibli' && pathSegments[0] === 'p')
             || (marketplace === 'shopee' && (/-i\.\d+\.\d+/i.test(pathname) || /\/product\/\d+\/\d+/i.test(pathname)));
@@ -154,6 +156,21 @@ function classifyUrl(url) {
             }
 
             return { isPdp: true, marketplace, reason: 'PDP Blibli valid' };
+        }
+
+        case 'tiktok_shop': {
+            const hasPdpPath =
+                pathname.includes('/pdp/') ||
+                pathname.includes('/view/product/') ||
+                /^\/product\/\d+/i.test(pathname) ||
+                /^\/shop\/pdp\//i.test(pathname);
+            if (!hasPdpPath) {
+                return { isPdp: false, marketplace, reason: 'Bukan pola PDP TikTok Shop / Shop|Tokopedia' };
+            }
+            if (pathname.startsWith('/shop/id/') && !pathname.includes('/pdp/') && !pathname.includes('/product/')) {
+                return { isPdp: false, marketplace, reason: 'Halaman storefront toko TikTok Shop' };
+            }
+            return { isPdp: true, marketplace, reason: 'PDP TikTok Shop valid' };
         }
 
         default:
@@ -232,6 +249,13 @@ function classifyPageType(url) {
         return { pageType: 'SRP', marketplace: 'blibli', keyword: kw, reason: 'Halaman pencarian Blibli (SRP)' };
     }
 
+    if (marketplace === 'tiktok_shop' && (pathname.includes('/search') || parsed.searchParams.has('keyword') || parsed.searchParams.has('q'))) {
+        const kw = (parsed.searchParams.get('q') || parsed.searchParams.get('keyword') || '').trim();
+        if (kw || pathname.includes('/shop')) {
+            return { pageType: 'SRP', marketplace: 'tiktok_shop', keyword: kw, reason: 'Halaman pencarian TikTok Shop (SRP)' };
+        }
+    }
+
     const segments = parsed.pathname.split('/').filter(Boolean);
     const firstLower = (segments[0] || '').toLowerCase();
 
@@ -305,6 +329,31 @@ function classifyPageType(url) {
             keyword: '',
             reason: 'Halaman toko Blibli'
         };
+    }
+
+    if (marketplace === 'tiktok_shop') {
+        const shopMarkers = new Set(['shop', 'seller', 'merchant', 'store']);
+        if (segments.length >= 2 && shopMarkers.has(firstLower)) {
+            const slugCandidate = segments[1] === 'id' && segments[2] ? segments[2] : segments[1];
+            if (slugCandidate && slugCandidate !== 'pdp' && slugCandidate !== 'search') {
+                return {
+                    pageType: 'SHOP',
+                    marketplace: 'tiktok_shop',
+                    shopSlug: slugCandidate,
+                    keyword: '',
+                    reason: 'Halaman toko TikTok Shop / Shop|Tokopedia'
+                };
+            }
+        }
+        if (parsed.hostname.includes('shop-id.tokopedia.com') && segments.length >= 1 && segments[0] !== 'pdp') {
+            return {
+                pageType: 'SHOP',
+                marketplace: 'tiktok_shop',
+                shopSlug: segments[0],
+                keyword: '',
+                reason: 'Halaman toko Shop|Tokopedia'
+            };
+        }
     }
 
     return { pageType: 'OTHER', marketplace, keyword: '', reason: pdpCheck.reason || 'Bukan halaman PDP maupun SRP' };

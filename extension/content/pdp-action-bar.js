@@ -75,6 +75,7 @@
         .mkt-chip.tokopedia { background: #00AA5B; }
         .mkt-chip.lazada { background: #0F146D; }
         .mkt-chip.blibli { background: #0086CA; }
+        .mkt-chip.tiktok_shop { background: #111111; border: 1px solid #FE2C55; }
 
         .bar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
         .btn {
@@ -209,6 +210,12 @@
                 '.product-info',
                 'h1'
             ];
+        } else if (mkt === 'tiktok_shop') {
+            selectors = [
+                '[data-e2e="pdp-product-title"]',
+                '[data-testid="lblPDPDetailProductName"]',
+                'h1'
+            ];
         }
 
         for (const sel of selectors) {
@@ -253,7 +260,7 @@
         try {
             let AdapterClass = null;
             if (typeof window !== 'undefined') {
-                if (mkt === 'tokopedia') AdapterClass = window.TokopediaAdapter;
+                if (mkt === 'tokopedia' || mkt === 'tiktok_shop') AdapterClass = window.TokopediaAdapter;
                 else if (mkt === 'lazada') AdapterClass = window.LazadaAdapter;
                 else if (mkt === 'blibli') AdapterClass = window.BlibliAdapter;
                 else AdapterClass = window.ShopeeAdapter;
@@ -263,7 +270,7 @@
                 const prod = await Promise.resolve(adapter.extractProduct());
                 if (prod && prod.title && prod.price) {
                     const rawReviews = typeof adapter.extractReviews === 'function'
-                        ? await Promise.resolve(adapter.extractReviews()).catch(() => [])
+                        ? await Promise.resolve(adapter.extractReviews({ multiStar: true })).catch(() => [])
                         : [];
                     const classified = normalizeExtractedReviews(rawReviews);
                     return {
@@ -277,9 +284,9 @@
             }
         } catch (_) { }
 
-        const titleEl = doc.querySelector('[data-testid="lblPDPDetailProductName"], .pdp-mod-product-badge-title-v2, #module_product_title_1 h1, .product-info__product-name, div.page-product h1, h1');
+        const titleEl = doc.querySelector('[data-e2e="pdp-product-title"], [data-testid="lblPDPDetailProductName"], .pdp-mod-product-badge-title-v2, #module_product_title_1 h1, .product-info__product-name, div.page-product h1, h1');
         const title = (titleEl?.textContent || doc.title || 'Produk').trim();
-        const priceEl = doc.querySelector('[data-testid="lblPDPDetailProductPrice"], #module_product_price_v2, .pdp-product-price, .product-info__price');
+        const priceEl = doc.querySelector('[data-e2e="pdp-product-price"], [data-testid="lblPDPDetailProductPrice"], #module_product_price_v2, .pdp-product-price, .product-info__price');
         const rawPriceText = (priceEl?.textContent || doc.body?.innerText || '').slice(0, 600);
         const rpMatch = rawPriceText.match(/Rp\.?\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{4,9})/i);
         const price = rpMatch?.[1] ? parseInt(rpMatch[1].replace(/\./g, ''), 10) : 100000;
@@ -331,6 +338,29 @@
 
     async function saveCurrentProduct(projectId, projectName) {
         const prod = await extractProductForAction(document, barState.pageUrl || location.href, barState.marketplace);
+        const emitReviewIntel = () => {
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                try {
+                    const cleanUrl = String(prod.url || barState.pageUrl || '').split('?')[0].toLowerCase();
+                    const mktLow = String(prod.marketplace || barState.marketplace || 'shopee').toLowerCase();
+                    const allRevs = Array.isArray(prod.reviews) ? prod.reviews : [];
+                    chrome.runtime.sendMessage({
+                        action: 'UPSERT_REVIEW_INTELLIGENCE',
+                        record: {
+                            entityType: 'product',
+                            entityKey: `product:${mktLow}:${cleanUrl || String(prod.title || '').toLowerCase()}`,
+                            entityTitle: prod.title || 'Produk',
+                            marketplace: mktLow,
+                            sourceUrl: prod.url || barState.pageUrl || null,
+                            storedImageUrl: prod.imageUrl || null,
+                            reviews: allRevs,
+                            totalReviewsCaptured: allRevs.length,
+                            updatedAt: new Date().toISOString()
+                        }
+                    });
+                } catch (_) { }
+            }
+        };
         const pStore = getProjectStore();
         if (pStore && typeof pStore.addProductToProject === 'function') {
             try {
@@ -340,6 +370,7 @@
                     barState.lastProjectId = res.project.id;
                     barState.notice = `Produk ditambahkan ke folder "${res.project.name}".`;
                     barState.noticeType = 'ok';
+                    emitReviewIntel();
                     if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
                         try {
                             chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_SELLER_PROJECT', project: res.project });
@@ -350,6 +381,7 @@
             } catch (_) { }
         }
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            emitReviewIntel();
             try {
                 const res = await new Promise((resolve) => {
                     chrome.runtime.sendMessage({
@@ -382,7 +414,7 @@
         }
         if (host) host.style.display = 'block';
 
-        const mktLabelMap = { shopee: 'Shopee', tokopedia: 'Tokopedia', lazada: 'Lazada', blibli: 'Blibli' };
+        const mktLabelMap = { shopee: 'Shopee', tokopedia: 'Tokopedia', lazada: 'Lazada', blibli: 'Blibli', tiktok_shop: 'TikTok Shop' };
         const mktName = mktLabelMap[barState.marketplace] || 'Shopee';
         const pickerHtml = barState.pickerOpen
             ? `<div class="picker-box" role="region" aria-label="Pilih Folder Riset Produk">
@@ -494,7 +526,7 @@
         const classifier = getClassifier();
         const info = options.pageInfo || (classifier?.classifyPageType ? classifier.classifyPageType(pageUrl) : null);
         if (!doc || !doc.body || !info || info.pageType !== 'PDP') return false;
-        if (!['shopee', 'tokopedia', 'lazada', 'blibli'].includes(info.marketplace)) return false;
+        if (!['shopee', 'tokopedia', 'lazada', 'blibli', 'tiktok_shop'].includes(info.marketplace)) return false;
 
         barState.marketplace = info.marketplace;
         barState.pageUrl = pageUrl;
