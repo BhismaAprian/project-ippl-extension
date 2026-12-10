@@ -33,6 +33,7 @@ export interface WebSrpItem {
   listedDate?: string;
   isOfficial?: boolean;
   imageUrl?: string | null;
+  storedImageUrl?: string | null;
 }
 
 export interface WebKeywordSession {
@@ -77,6 +78,7 @@ export interface WebSellerProjectProduct {
   shopName?: string | null;
   location?: string | null;
   imageUrl?: string | null;
+  storedImageUrl?: string | null;
   sourceKeyword?: string;
   isOfficial?: boolean;
   cogsEstimate?: number | null;
@@ -109,6 +111,7 @@ export interface WebSellerProject {
   description?: string;
   createdAt: string;
   updatedAt: string;
+  storedImageUrl?: string | null;
   products: WebSellerProjectProduct[];
   source?: 'extension' | 'local' | 'cloud' | 'sample';
 }
@@ -119,6 +122,7 @@ export interface WebShopResearchSnapshot {
   shopSlug: string;
   shopName: string;
   shopUrl: string;
+  storedImageUrl?: string | null;
   location?: string | null;
   badge?: string | null;
   rating?: number | null;
@@ -152,6 +156,7 @@ export interface WebShopResearchSnapshot {
     shopName?: string | null;
     location?: string | null;
     imageUrl?: string | null;
+    storedImageUrl?: string | null;
     addedAt?: string;
   }>;
   lowStarComplaints: Array<{
@@ -231,6 +236,7 @@ export interface WebPdpAuditSnapshot {
     soldCount?: number;
     url: string;
     imageUrl?: string | null;
+    storedImageUrl?: string | null;
     seller?: string | null;
     badges?: string[];
     reviews?: Array<{

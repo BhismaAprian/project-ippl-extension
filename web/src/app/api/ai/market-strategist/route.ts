@@ -39,11 +39,12 @@ export async function POST(request: Request) {
     const priceBuckets = Array.isArray(body.priceBuckets) ? body.priceBuckets : [];
     const topProducts = Array.isArray(body.topProducts) ? body.topProducts.slice(0, 12) : [];
 
-    // 1. Exa Cross-Market Grounding (Tokopedia, Lazada, Blibli, Shopee)
+    // 1. Exa Cross-Market Grounding (Shopee, Tokopedia, Lazada, Blibli via Deep Search)
     const exa = await searchExaCrossMarket(
       keyword,
-      ['tokopedia.com', 'lazada.co.id', 'blibli.com', 'shopee.co.id'],
-      3
+      ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
+      3,
+      { mode: 'deep-lite', referencePrice: kpis?.medianPrice || null, kind: 'product' }
     );
 
     const peakPriceBucket = priceBuckets.length > 0

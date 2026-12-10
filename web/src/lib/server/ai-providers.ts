@@ -5,30 +5,25 @@
  * Kunci API hanya dibaca dari process.env.* di sisi server Next.js (NFR-11).
  */
 
+import {
+  extractRupiahPriceFromText,
+  searchFourMarketplacesExa,
+  type ExaMarketplaceSummarySlot,
+  type ExaNoticeItem
+} from '@/lib/exa-marketplace-search';
+
 export interface ExaReferenceItem {
   title: string;
   url: string;
   marketplace: string;
   price: number | null;
+  shopName?: string | null;
+  imageUrl?: string | null;
   snippet: string;
 }
 
-function detectMarketplace(url: string): string {
-  const u = url.toLowerCase();
-  if (u.includes('shopee.co.id')) return 'Shopee';
-  if (u.includes('tokopedia.com')) return 'Tokopedia';
-  if (u.includes('lazada.co.id')) return 'Lazada';
-  if (u.includes('blibli.com')) return 'Blibli';
-  return 'Marketplace';
-}
-
 export function extractRupiahFromText(text: string): number | null {
-  if (!text) return null;
-  const match = text.match(/Rp\.?\s*([0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,9})/i);
-  if (!match?.[1]) return null;
-  const val = parseInt(match[1].replace(/[^\d]/g, ''), 10);
-  if (!Number.isFinite(val) || val < 1000 || val > 500_000_000) return null;
-  return val;
+  return extractRupiahPriceFromText(text);
 }
 
 async function fetchJsonWithTimeout<T>(
@@ -157,74 +152,42 @@ export async function callGroqJson<T>(
 
 export async function searchExaCrossMarket(
   keyword: string,
-  domains: string[] = ['tokopedia.com', 'lazada.co.id', 'blibli.com', 'shopee.co.id'],
-  numResultsPerDomain = 3
-): Promise<{ results: ExaReferenceItem[]; latencyMs: number; status: string }> {
-  const apiKey = process.env.EXA_API_KEY?.trim();
-  if (!apiKey) {
-    return { results: [], latencyMs: 0, status: 'EXA_KEY_UNSET' };
-  }
-  const cleanKw = String(keyword || '').trim();
-  if (!cleanKw) {
-    return { results: [], latencyMs: 0, status: 'EMPTY_KEYWORD' };
-  }
-
-  const t0 = Date.now();
-  const settled = await Promise.allSettled(
-    domains.map((domain) =>
-      fetchJsonWithTimeout<{
-        results?: Array<{ title?: string; url?: string; text?: string }>;
-      }>(
-        'https://api.exa.ai/search',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': apiKey
-          },
-          body: JSON.stringify({
-            query: cleanKw,
-            includeDomains: [domain],
-            numResults: numResultsPerDomain,
-            type: 'auto',
-            contents: { text: { maxCharacters: 450 } }
-          })
-        },
-        8_000
-      )
-    )
-  );
-
-  const latencyMs = Date.now() - t0;
-  const seen = new Set<string>();
-  const results: ExaReferenceItem[] = [];
-  let anyOk = false;
-
-  for (const outcome of settled) {
-    if (outcome.status === 'fulfilled' && outcome.value.ok) {
-      anyOk = true;
-      for (const item of outcome.value.data?.results || []) {
-        const url = String(item.url || '').trim();
-        if (!url || !/^https?:\/\//i.test(url)) continue;
-        const norm = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
-        if (seen.has(norm)) continue;
-        seen.add(norm);
-        const title = String(item.title || 'Produk Marketplace').trim();
-        const snippet = String(item.text || '').slice(0, 220);
-        results.push({
-          title,
-          url,
-          marketplace: detectMarketplace(url),
-          price: extractRupiahFromText(`${title} ${snippet}`),
-          snippet
-        });
-      }
-    }
-  }
+  domains: string[] = ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
+  numResultsPerDomain = 4,
+  options?: { mode?: 'deep' | 'deep-lite' | 'auto'; referencePrice?: number | null; kind?: 'product' | 'store' }
+): Promise<{
+  results: ExaReferenceItem[];
+  marketplaceSummary: ExaMarketplaceSummarySlot[];
+  exaMode: 'deep' | 'deep-lite' | 'auto' | 'none';
+  groundingCount: number;
+  notices: ExaNoticeItem[];
+  latencyMs: number;
+  status: string;
+}> {
+  const exaRes = await searchFourMarketplacesExa({
+    query: keyword,
+    domains,
+    numResultsPerDomain,
+    mode: options?.mode || 'deep-lite',
+    referencePrice: options?.referencePrice ?? null,
+    kind: options?.kind || 'product'
+  });
 
   return {
-    results,
-    latencyMs,
-    status: anyOk ? `OK (${results.length} hasil)` : 'EXA_UNAVAILABLE'
+    results: exaRes.results.map((r) => ({
+      title: r.title,
+      url: r.url,
+      marketplace: r.marketplace,
+      price: r.price,
+      shopName: r.shopName,
+      imageUrl: r.imageUrl ?? null,
+      snippet: r.snippet
+    })),
+    marketplaceSummary: exaRes.marketplaceSummary,
+    exaMode: exaRes.exaMode,
+    groundingCount: exaRes.groundingCount,
+    notices: exaRes.notices,
+    latencyMs: exaRes.latencyMs,
+    status: exaRes.status
   };
 }

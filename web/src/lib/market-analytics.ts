@@ -1540,3 +1540,187 @@ export function analyzeStoreParetoAndHealth(shop: {
     recommendedActions
   };
 }
+
+export type PriceWarningStatus = 'OVERPRICED' | 'UNDERPRICED' | 'COMPETITIVE' | 'NO_MARKET_DATA';
+
+export interface PricePositionEvaluation {
+  priceStatus: PriceWarningStatus;
+  diffPct: number;
+  warningLabel: string;
+  tone: 'danger' | 'warning' | 'healthy' | 'neutral';
+  optimalPriceRange: { min: number; max: number };
+}
+
+export function evaluatePricePosition(
+  sellingPrice: number,
+  marketMedianPrice: number | null,
+  marketMinPrice?: number | null,
+  marketMaxPrice?: number | null
+): PricePositionEvaluation {
+  const sell = Math.max(100, Math.round(Number(sellingPrice) || 0));
+  const median = marketMedianPrice && Number(marketMedianPrice) > 0 ? Math.round(Number(marketMedianPrice)) : 0;
+
+  if (!median) {
+    return {
+      priceStatus: 'NO_MARKET_DATA',
+      diffPct: 0,
+      warningLabel: 'BELUM ADA DATA HARGA PASAR PEMBANDING',
+      tone: 'neutral',
+      optimalPriceRange: {
+        min: Math.round(sell * 0.9),
+        max: Math.round(sell * 1.05)
+      }
+    };
+  }
+
+  const diffPct = Math.round(((sell - median) / median) * 100);
+  const optimalMin =
+    marketMinPrice && marketMinPrice > 0
+      ? Math.max(Math.round(marketMinPrice), Math.round(median * 0.88))
+      : Math.round(median * 0.9);
+  const optimalMax =
+    marketMaxPrice && marketMaxPrice > median
+      ? Math.min(Math.round(marketMaxPrice), Math.round(median * 1.1))
+      : Math.round(median * 1.1);
+
+  if (diffPct > 15) {
+    return {
+      priceStatus: 'OVERPRICED',
+      diffPct,
+      warningLabel: `PERINGATAN: HARGA OVERPRICED (+${diffPct}% di atas pasar)`,
+      tone: 'danger',
+      optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+    };
+  }
+
+  if (diffPct < -15) {
+    return {
+      priceStatus: 'UNDERPRICED',
+      diffPct,
+      warningLabel: `PERINGATAN: HARGA TERLALU RENDAH (${diffPct}% di bawah pasar)`,
+      tone: 'warning',
+      optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+    };
+  }
+
+  return {
+    priceStatus: 'COMPETITIVE',
+    diffPct,
+    warningLabel: 'HARGA KOMPETITIF & MARGIN SEHAT',
+    tone: 'healthy',
+    optimalPriceRange: { min: optimalMin, max: Math.max(optimalMin, optimalMax) }
+  };
+}
+
+const RELEVANT_STOPWORDS = new Set([
+  'dan', 'atau', 'yang', 'untuk', 'dengan', 'dari', 'di', 'ke', 'murah', 'promo',
+  'terlaris', 'original', 'ori', 'new', 'baru', 'premium', 'official', 'store',
+  'shop', 'sale', 'gratis', 'ongkir', 'cod', 'bisa', 'bayar', 'tempat', 'pcs', 'set'
+]);
+
+function extractProductTokens(text: string): string[] {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !RELEVANT_STOPWORDS.has(w));
+}
+
+/**
+ * Mencari median harga pasar yang benar-benar relevan dengan produk user,
+ * mencegah median kategori lain (mis. kursi Rp 1,7 jt) masuk ke produk hijab Rp 24 rb.
+ */
+export function findRelevantMarketMedian(
+  productTitle: string,
+  sellingPrice: number | null,
+  sessions: Array<{
+    keyword?: string;
+    items?: Array<{ title?: string; price?: number }>;
+  }>,
+  shops: Array<{
+    shopName?: string;
+    topProducts?: Array<{ title?: string; price?: number }>;
+  }> = []
+): { medianPrice: number | null; matchedSource: string | null; sampleCount: number } {
+  const tokens = extractProductTokens(productTitle);
+  if (tokens.length === 0) {
+    return { medianPrice: null, matchedSource: null, sampleCount: 0 };
+  }
+
+  const candidates: Array<{ score: number; label: string; prices: number[] }> = [];
+
+  for (const s of sessions || []) {
+    const kwTokens = new Set(extractProductTokens(s.keyword || ''));
+    let kwOverlap = 0;
+    for (const t of tokens) {
+      if (kwTokens.has(t)) kwOverlap += 1;
+    }
+
+    const matchingItems = (s.items || []).filter((it) => {
+      const p = Number(it.price) || 0;
+      if (p < 1000) return false;
+      const itemTokens = extractProductTokens(it.title || '');
+      const overlap = tokens.filter((t) => itemTokens.includes(t)).length;
+      return kwOverlap > 0 || overlap >= Math.min(2, tokens.length);
+    });
+
+    if (matchingItems.length === 0) continue;
+    const prices = matchingItems
+      .map((it) => Math.round(Number(it.price) || 0))
+      .filter((p) => {
+        if (p < 1000) return false;
+        if (sellingPrice && sellingPrice >= 1000) {
+          return p >= sellingPrice * 0.25 && p <= sellingPrice * 4;
+        }
+        return true;
+      });
+    if (prices.length === 0) continue;
+    candidates.push({
+      score: kwOverlap * 10 + prices.length,
+      label: `Riset Pasar "${s.keyword || 'keyword'}"`,
+      prices
+    });
+  }
+
+  for (const sh of shops || []) {
+    const matchingShopProds = (sh.topProducts || []).filter((p) => {
+      const itemTokens = extractProductTokens(p.title || '');
+      return tokens.filter((t) => itemTokens.includes(t)).length >= Math.min(2, tokens.length);
+    });
+    const prices = matchingShopProds
+      .map((p) => Math.round(Number(p.price) || 0))
+      .filter((p) => {
+        if (p < 1000) return false;
+        if (sellingPrice && sellingPrice >= 1000) {
+          return p >= sellingPrice * 0.25 && p <= sellingPrice * 4;
+        }
+        return true;
+      });
+    if (prices.length > 0) {
+      candidates.push({
+        score: prices.length + 2,
+        label: `Katalog Toko "${sh.shopName || 'kompetitor'}"`,
+        prices
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return { medianPrice: null, matchedSource: null, sampleCount: 0 };
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  const sortedPrices = [...best.prices].sort((a, b) => a - b);
+  const mid = Math.floor(sortedPrices.length / 2);
+  const medianPrice =
+    sortedPrices.length % 2 === 1
+      ? sortedPrices[mid]
+      : Math.round((sortedPrices[mid - 1] + sortedPrices[mid]) / 2);
+
+  return {
+    medianPrice,
+    matchedSource: best.label,
+    sampleCount: sortedPrices.length
+  };
+}
