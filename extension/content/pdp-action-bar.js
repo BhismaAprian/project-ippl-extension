@@ -102,6 +102,20 @@
             border-color: #1A1918;
         }
         .btn-vermilion:hover { background: #2E2D2B; }
+        .btn-save-review {
+            background: #FFF7F5;
+            color: #B8320D;
+            border-color: #F2C7BA;
+        }
+        .btn-save-review:hover {
+            background: #FDECE7;
+            border-color: #D44318;
+        }
+        .btn-save-review.is-saved {
+            background: #EBF7EE;
+            color: #166534;
+            border-color: #BBE5C8;
+        }
         .btn-close {
             min-height: 30px;
             padding: 4px 10px;
@@ -146,7 +160,21 @@
             color: #92400E;
             border-color: #FDE68A;
         }
+        .status-msg.info {
+            background: #F9F9F7;
+            color: #1A1918;
+            border-color: #E6E6E0;
+        }
+        .status-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+            shrink: 0;
+        }
     `;
+
+    const PENDING_HARVEST_KEY = 'si_pending_pdp_harvest_v1';
 
     const barState = {
         marketplace: 'shopee',
@@ -156,7 +184,12 @@
         projects: [],
         notice: '',
         noticeType: 'ok',
-        lastProjectId: ''
+        lastProjectId: '',
+        harvestMode: 'idle',
+        harvestCount: 0,
+        harvestMessage: '',
+        harvestIntent: null,
+        autoTriggeredForKey: ''
     };
 
     let shadowRef = null;
@@ -167,6 +200,392 @@
 
     function getProjectStore() {
         return (typeof window !== 'undefined' && window.SellerProjectStore) || root.SellerProjectStore || null;
+    }
+
+    function parseHarvestHashParams(rawHash) {
+        const h = String(rawHash || '').replace(/^#/, '').trim();
+        if (!h || !h.includes('si_harvest_review=1')) return null;
+        try {
+            const params = new URLSearchParams(h);
+            if (params.get('si_harvest_review') !== '1') return null;
+            return {
+                projectId: params.get('projectId') || '',
+                productId: params.get('productId') || '',
+                dashboardOrigin: params.get('dashboardOrigin') || '',
+                fromHash: true
+            };
+        } catch (_) {
+            return null;
+        }
+    }
+
+    function resolveCanonicalKey(pageUrl, marketplace) {
+        const pStore = getProjectStore();
+        if (pStore && typeof pStore.extractCanonicalProductKey === 'function') {
+            return pStore.extractCanonicalProductKey(pageUrl, marketplace);
+        }
+        const clean = String(pageUrl || '').trim().split('?')[0].split('#')[0].replace(/\/+$/, '');
+        if (/shopee\.co\.id/i.test(clean)) {
+            const dm = clean.match(/-i\.(\d+)\.(\d+)(?:$|[/?#])/i);
+            if (dm) return `shopee:${dm[1]}.${dm[2]}`;
+            const pm = clean.match(/\/product\/(\d+)\/(\d+)(?:$|[/?#])/i);
+            if (pm) return `shopee:${pm[1]}.${pm[2]}`;
+        }
+        return `${String(marketplace || 'shopee').toLowerCase()}:${clean.toLowerCase()}`;
+    }
+
+    function resolveAdapterInstance(marketplace) {
+        if (typeof window === 'undefined') return null;
+        const mkt = String(marketplace || 'shopee').toLowerCase();
+        let AdapterClass = null;
+        if (mkt === 'tokopedia' || mkt === 'tiktok_shop') AdapterClass = window.TokopediaAdapter;
+        else if (mkt === 'lazada') AdapterClass = window.LazadaAdapter;
+        else if (mkt === 'blibli') AdapterClass = window.BlibliAdapter;
+        else AdapterClass = window.ShopeeAdapter;
+        return typeof AdapterClass === 'function' ? new AdapterClass() : null;
+    }
+
+    function detectLoginOrCaptchaInPage(doc, adapter) {
+        const href = typeof location !== 'undefined' ? String(location.href || '') : '';
+        if (/\/buyer\/login|\/account\/login|\/login(?:[/?#]|$)/i.test(href)) {
+            return { blocked: true, reasonCode: 'LOGIN_REQUIRED' };
+        }
+        try {
+            if (adapter && typeof adapter.checkBlocked === 'function' && adapter.checkBlocked()) {
+                return { blocked: true, reasonCode: 'BLOCKED' };
+            }
+        } catch (_) { }
+        const blockedSelectors = [
+            '.shopee-captcha',
+            '.geetest_holder',
+            '[class*="verify-wrap"]',
+            'form[action*="login"]',
+            '[data-testid="challenge-container"]',
+            '[id*="captcha-verify"]',
+            '[class*="secsdk-captcha"]',
+            'iframe[src*="captcha"]',
+            'iframe[src*="turnstile"]'
+        ];
+        for (const sel of blockedSelectors) {
+            try {
+                if (doc && doc.querySelector(sel)) {
+                    return { blocked: true, reasonCode: 'BLOCKED' };
+                }
+            } catch (_) { }
+        }
+        return { blocked: false, reasonCode: null };
+    }
+
+    async function progressiveDeepScrollToReviews(doc, adapter, maxMs = 4500) {
+        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+        const reviewContainerSelectors = [
+            '.product-rating-overview__filters',
+            '.shopee-product-comment-list',
+            '[data-testid="pdpFlexWrapperReview"]',
+            '[data-testid="reviewCard"]',
+            '.mod-reviews',
+            '.review-item',
+            '.product-ratings__list'
+        ];
+        const reviewItemSelectors = [
+            '[data-cmtid]',
+            '.shopee-product-rating',
+            '.product-rating-overview__filter',
+            '[data-testid="lblItemUlasan"]',
+            '[data-testid="reviewCard"]',
+            '.mod-reviews .item',
+            '.review-item'
+        ];
+
+        const hasHydrated = () => {
+            for (const sel of reviewItemSelectors) {
+                try {
+                    if (doc && doc.querySelector(sel)) return true;
+                } catch (_) { }
+            }
+            return false;
+        };
+
+        const findContainer = () => {
+            for (const sel of reviewContainerSelectors) {
+                try {
+                    const el = doc && doc.querySelector(sel);
+                    if (el) return el;
+                } catch (_) { }
+            }
+            return null;
+        };
+
+        const start = Date.now();
+        while (Date.now() - start < maxMs) {
+            const blk = detectLoginOrCaptchaInPage(doc, adapter);
+            if (blk.blocked) return blk;
+
+            const container = findContainer();
+            if (container && typeof container.scrollIntoView === 'function') {
+                try { container.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) { }
+            } else if (typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
+                try { window.scrollBy({ top: 450, behavior: 'instant' }); } catch (_) { }
+            }
+            if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+                try {
+                    window.dispatchEvent(new Event('scroll'));
+                    window.dispatchEvent(new Event('resize'));
+                } catch (_) { }
+            }
+
+            if (hasHydrated()) {
+                await wait(250);
+                break;
+            }
+            await wait(350);
+        }
+
+        return detectLoginOrCaptchaInPage(doc, adapter);
+    }
+
+    async function detectPendingHarvestIntent(pageUrl, marketplace) {
+        const hashIntent = parseHarvestHashParams(typeof location !== 'undefined' ? location.hash : '');
+        const currentKey = resolveCanonicalKey(pageUrl, marketplace);
+        let storedIntent = null;
+
+        if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+            try {
+                const res = await chrome.storage.local.get([PENDING_HARVEST_KEY]);
+                const cand = res?.[PENDING_HARVEST_KEY];
+                if (cand && typeof cand === 'object') {
+                    const expMs = Date.parse(cand.expiresAt || '');
+                    const notExpired = !Number.isFinite(expMs) || Date.now() <= expMs;
+                    const keyMatches = Boolean(cand.canonicalKey && currentKey && cand.canonicalKey === currentKey);
+                    if (notExpired && (keyMatches || hashIntent)) {
+                        storedIntent = cand;
+                    }
+                }
+            } catch (_) { }
+        }
+
+        if (hashIntent) {
+            return {
+                projectId: hashIntent.projectId || storedIntent?.projectId || '',
+                productId: hashIntent.productId || storedIntent?.productId || '',
+                dashboardOrigin: hashIntent.dashboardOrigin || storedIntent?.dashboardOrigin || '',
+                canonicalKey: currentKey,
+                fromHash: true
+            };
+        }
+
+        if (storedIntent && storedIntent.status !== 'done') {
+            return {
+                projectId: storedIntent.projectId || '',
+                productId: storedIntent.productId || '',
+                dashboardOrigin: storedIntent.dashboardOrigin || '',
+                canonicalKey: storedIntent.canonicalKey || currentKey,
+                fromHash: false
+            };
+        }
+
+        return null;
+    }
+
+    async function runDirectPdpReviewHarvest(explicitIntent = null) {
+        const pageUrl = barState.pageUrl || (typeof location !== 'undefined' ? location.href : '');
+        const mkt = String(barState.marketplace || 'shopee').toLowerCase();
+        const canonicalKey = resolveCanonicalKey(pageUrl, mkt);
+
+        // Single-flight lock lintas skrip (PDP Action Bar + marketplace-detector EXTRACT_REVIEWS)
+        // mencegah tabrakan klik filter bintang Shopee ketika Audit Deal & Simpan Ulasan berjalan paralel
+        if (typeof window !== 'undefined' && window.__SI_PDP_REVIEW_HARVEST_PROMISE__) {
+            try {
+                const inflight = await window.__SI_PDP_REVIEW_HARVEST_PROMISE__;
+                if (inflight && inflight.canonicalKey === canonicalKey && inflight.count > 0) {
+                    return inflight;
+                }
+            } catch (_) { }
+        }
+
+        const intent = {
+            projectId: explicitIntent?.projectId || barState.harvestIntent?.projectId || barState.lastProjectId || '',
+            productId: explicitIntent?.productId || barState.harvestIntent?.productId || pageUrl.split('?')[0].split('#')[0],
+            dashboardOrigin: explicitIntent?.dashboardOrigin || barState.harvestIntent?.dashboardOrigin || '',
+            canonicalKey,
+            triggerSource: explicitIntent?.triggerSource || 'save-button'
+        };
+        barState.harvestIntent = intent;
+        barState.harvestMode = 'harvesting';
+        barState.harvestMessage = intent.triggerSource === 'audit-deal'
+            ? 'Audit Deal dibuka · Mengambil & menyimpan ulasan produk ke Dashboard...'
+            : 'Menggulir ke bagian ulasan & menyimpan ke Dashboard...';
+        render();
+
+        const executeHarvest = async () => {
+            if (typeof chrome !== 'undefined' && chrome.storage?.local?.get && chrome.storage?.local?.set) {
+                try {
+                    const cur = await chrome.storage.local.get([PENDING_HARVEST_KEY]);
+                    if (cur?.[PENDING_HARVEST_KEY]) {
+                        await chrome.storage.local.set({
+                            [PENDING_HARVEST_KEY]: { ...cur[PENDING_HARVEST_KEY], status: 'harvesting' }
+                        });
+                    }
+                } catch (_) { }
+            }
+
+            const adapter = resolveAdapterInstance(mkt);
+            const scrollCheck = await progressiveDeepScrollToReviews(document, adapter, 4500);
+            if (scrollCheck.blocked) {
+                barState.harvestMode = scrollCheck.reasonCode === 'LOGIN_REQUIRED' ? 'needs_login' : 'blocked';
+                barState.harvestMessage =
+                    'Silakan login / selesaikan verifikasi di halaman ini, lalu klik tombol Panen Ulasan Sekarang.';
+                if (typeof chrome !== 'undefined' && chrome.storage?.local?.get && chrome.storage?.local?.set) {
+                    try {
+                        const cur = await chrome.storage.local.get([PENDING_HARVEST_KEY]);
+                        if (cur?.[PENDING_HARVEST_KEY]) {
+                            await chrome.storage.local.set({
+                                [PENDING_HARVEST_KEY]: { ...cur[PENDING_HARVEST_KEY], status: barState.harvestMode }
+                            });
+                        }
+                    } catch (_) { }
+                }
+                render();
+                return { ok: false, blocked: true, count: 0, reviews: [], canonicalKey };
+            }
+
+            let rawReviews = [];
+            try {
+                if (adapter) {
+                    if (mkt === 'shopee' && typeof adapter.harvestMultiStarReviews === 'function') {
+                        const res = await adapter.harvestMultiStarReviews({
+                            multiStar: true,
+                            totalBudgetMs: 4500,
+                            waitTimeoutMs: 900,
+                            maxReviews: 30
+                        });
+                        if (res?.meta?.blocked) {
+                            barState.harvestMode = 'blocked';
+                            barState.harvestMessage =
+                                'Silakan login / selesaikan verifikasi di halaman ini, lalu klik tombol Panen Ulasan Sekarang.';
+                            render();
+                            return { ok: false, blocked: true, count: 0, reviews: [], canonicalKey };
+                        }
+                        rawReviews = Array.isArray(res?.reviews) ? res.reviews : [];
+                    } else if (typeof adapter.extractReviews === 'function') {
+                        const revs = await Promise.resolve(adapter.extractReviews({ multiStar: true }));
+                        rawReviews = Array.isArray(revs) ? revs : [];
+                    }
+                }
+            } catch (_) {
+                rawReviews = [];
+            }
+
+            const classified = normalizeExtractedReviews(rawReviews);
+            const allRevs = classified.reviews;
+
+            // Bersihkan hash fragment agar reload manual tidak memicu ulang panen otomatis
+            if (typeof window !== 'undefined' && window.location?.hash?.includes('si_harvest_review=1') && window.history?.replaceState) {
+                try {
+                    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+                } catch (_) { }
+            }
+
+            if (allRevs.length === 0) {
+                barState.harvestMode = 'empty';
+                barState.harvestCount = 0;
+                barState.harvestMessage =
+                    'Belum terbaca komentar ulasan di halaman ini. Pastikan halaman sudah login/termuat lalu gulir ke bagian ulasan dan klik Simpan Ulasan.';
+                render();
+                return { ok: false, blocked: false, count: 0, reviews: [], canonicalKey };
+            }
+
+            const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+            for (const rv of allRevs) {
+                const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                dist[k] = (dist[k] || 0) + 1;
+            }
+
+            const titleEl = document.querySelector('[data-e2e="pdp-product-title"], [data-testid="lblPDPDetailProductName"], .pdp-mod-product-badge-title-v2, #module_product_title_1 h1, .product-info__product-name, div.page-product h1, h1');
+            const productTitle = String(titleEl?.textContent || document.title || 'Produk Marketplace').trim().slice(0, 200);
+            const ogImg = document.querySelector('meta[property="og:image"]')?.getAttribute('content') || null;
+            const cleanPageUrl = pageUrl.split('#')[0];
+
+            const pStore = getProjectStore();
+            if (pStore && typeof pStore.attachHarvestedReviewsToProject === 'function') {
+                try {
+                    await pStore.attachHarvestedReviewsToProject({
+                        projectId: intent.projectId || '',
+                        productId: intent.productId || '',
+                        url: cleanPageUrl,
+                        title: productTitle,
+                        marketplace: mkt,
+                        lowStarReviews: classified.lowStarReviews,
+                        positiveReviews: classified.positiveReviews,
+                        ratingDistribution: dist
+                    });
+                } catch (_) { }
+            }
+
+            let syncRes = null;
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                try {
+                    syncRes = await new Promise((resolve) => {
+                        chrome.runtime.sendMessage(
+                            {
+                                action: 'SYNC_HARVESTED_PDP_REVIEWS',
+                                projectId: intent.projectId || '',
+                                productId: intent.productId || '',
+                                canonicalKey,
+                                url: cleanPageUrl,
+                                title: productTitle,
+                                marketplace: mkt,
+                                imageUrl: ogImg,
+                                reviews: allRevs,
+                                lowStarReviews: classified.lowStarReviews,
+                                positiveReviews: classified.positiveReviews,
+                                ratingDistribution: dist
+                            },
+                            (r) => resolve(r || null)
+                        );
+                    });
+                } catch (_) { }
+            }
+
+            if (typeof window !== 'undefined') {
+                window.__SI_PDP_REVIEW_HARVEST_CACHE__ = {
+                    canonicalKey,
+                    url: cleanPageUrl,
+                    reviews: allRevs,
+                    capturedAt: Date.now()
+                };
+            }
+
+            const cloudTag = syncRes?.reviewCloudSynced ? 'Dashboard & Cloud' : 'Dashboard (Lokal)';
+            const matchedInfo = Number(syncRes?.matchedProjects) > 0
+                ? ` · ${syncRes.matchedProjects} folder Riset Produk terbarui`
+                : '';
+
+            barState.harvestMode = 'done';
+            barState.harvestCount = allRevs.length;
+            barState.harvestMessage = `✓ ${allRevs.length} ulasan tersimpan ke ${cloudTag}${matchedInfo}`;
+            render();
+            return {
+                ok: true,
+                blocked: false,
+                count: allRevs.length,
+                reviews: allRevs,
+                canonicalKey,
+                cloudSynced: Boolean(syncRes?.reviewCloudSynced)
+            };
+        };
+
+        const runPromise = executeHarvest();
+        if (typeof window !== 'undefined') {
+            window.__SI_PDP_REVIEW_HARVEST_PROMISE__ = runPromise;
+        }
+        try {
+            return await runPromise;
+        } finally {
+            if (typeof window !== 'undefined' && window.__SI_PDP_REVIEW_HARVEST_PROMISE__ === runPromise) {
+                window.__SI_PDP_REVIEW_HARVEST_PROMISE__ = null;
+            }
+        }
     }
 
     function escapeHtml(val) {
@@ -482,6 +901,33 @@
                </div>`
             : '';
 
+        const harvestBannerHtml = barState.harvestMode !== 'idle' && barState.harvestMessage
+            ? `<div class="status-msg ${
+                barState.harvestMode === 'done'
+                    ? ''
+                    : (barState.harvestMode === 'harvesting' ? 'info' : 'warn')
+            }" role="status" aria-live="polite">
+                <span>${escapeHtml(barState.harvestMessage)}</span>
+                <span class="status-actions">
+                    ${barState.harvestMode === 'done'
+                        ? `<button type="button" class="btn btn-primary" data-action="return-riset-produk">← Kembali ke Riset Produk</button>
+                           <button type="button" class="btn btn-close" data-action="save-reviews-to-dashboard">Simpan Ulang</button>`
+                        : (barState.harvestMode !== 'harvesting'
+                            ? `<button type="button" class="btn btn-primary" data-action="save-reviews-to-dashboard">Simpan Ulasan</button>`
+                            : '')}
+                </span>
+               </div>`
+            : '';
+
+        const saveReviewBtnLabel = barState.harvestMode === 'harvesting'
+            ? 'Menyimpan Ulasan...'
+            : (barState.harvestMode === 'done' && barState.harvestCount > 0
+                ? `✓ Ulasan Tersimpan (${barState.harvestCount})`
+                : 'Simpan Ulasan');
+        const saveReviewBtnClass = barState.harvestMode === 'done' && barState.harvestCount > 0
+            ? 'btn btn-save-review is-saved'
+            : 'btn btn-save-review';
+
         shadowRef.innerHTML = `
             <style>${PDP_BAR_STYLES}</style>
             <section class="bar-card" aria-label="Shopping Intelligence Halaman Produk">
@@ -493,11 +939,13 @@
                     <div class="bar-actions">
                         <button type="button" class="btn btn-primary" data-action="open-add-project">+ Tambahkan ke Riset Produk</button>
                         <button type="button" class="btn" data-action="audit-deal">Audit Deal &amp; Ulasan</button>
+                        <button type="button" class="${saveReviewBtnClass}" data-action="save-reviews-to-dashboard" ${barState.harvestMode === 'harvesting' ? 'disabled' : ''}>${escapeHtml(saveReviewBtnLabel)}</button>
                         <button type="button" class="btn" data-action="compare-4mp">Bandingkan 4 Marketplace</button>
                         <button type="button" class="btn btn-close" data-action="hide-bar" aria-label="Sembunyikan bilah produk">Sembunyikan</button>
                     </div>
                 </div>
                 ${pickerHtml}
+                ${harvestBannerHtml}
                 ${noticeHtml}
             </section>
         `;
@@ -537,6 +985,18 @@
                 render();
                 return;
             }
+            if (action === 'save-reviews-to-dashboard' || action === 'harvest-reviews-now') {
+                await runDirectPdpReviewHarvest({ ...(barState.harvestIntent || {}), triggerSource: 'save-button' });
+                return;
+            }
+            if (action === 'return-riset-produk') {
+                chrome.runtime?.sendMessage?.({
+                    action: 'FOCUS_OR_OPEN_DASHBOARD_RISET_PRODUK',
+                    projectId: barState.harvestIntent?.projectId || barState.lastProjectId || '',
+                    dashboardOrigin: barState.harvestIntent?.dashboardOrigin || ''
+                });
+                return;
+            }
             if (action === 'open-riset-produk') {
                 chrome.runtime?.sendMessage?.({
                     action: 'OPEN_DASHBOARD_WITH_SESSION',
@@ -551,6 +1011,9 @@
                         chrome.runtime?.sendMessage?.({ action: 'OPEN_DASHBOARD_WITH_SESSION', target: 'assistant' });
                     }
                 });
+                // Auto-save ulasan halaman PDP secara paralel agar langsung tersimpan ke Dashboard
+                // meskipun Side Panel ditutup lebih cepat sebelum DeepSearch 30 detik selesai
+                void runDirectPdpReviewHarvest({ ...(barState.harvestIntent || {}), triggerSource: 'audit-deal' });
                 return;
             }
             if (action === 'compare-4mp') {
@@ -595,6 +1058,15 @@
             shadowRef = host.shadowRoot;
         }
         render();
+        const triggerKey = resolveCanonicalKey(pageUrl, barState.marketplace);
+        if (barState.autoTriggeredForKey !== triggerKey) {
+            void detectPendingHarvestIntent(pageUrl, barState.marketplace).then((intent) => {
+                if (intent && barState.autoTriggeredForKey !== triggerKey) {
+                    barState.autoTriggeredForKey = triggerKey;
+                    void runDirectPdpReviewHarvest(intent);
+                }
+            });
+        }
         return true;
     }
 
@@ -636,6 +1108,9 @@
         HOST_ID,
         findPdpAnchor,
         extractProductForAction,
+        parseHarvestHashParams,
+        detectPendingHarvestIntent,
+        runDirectPdpReviewHarvest,
         mountPdpActionBar
     };
 

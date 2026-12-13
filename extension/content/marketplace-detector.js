@@ -140,6 +140,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
     if (request.action === 'EXTRACT_REVIEWS') {
         const currentUrl = window.location.href;
+        const cleanCurrentUrl = currentUrl.split('?')[0].split('#')[0].replace(/\/+$/, '');
         const adapter = ADAPTERS.find(a => a.matchesUrl(currentUrl));
 
         if (!adapter || (typeof adapter.extractReviews !== 'function' && typeof adapter.harvestMultiStarReviews !== 'function')) {
@@ -147,16 +148,65 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             return true;
         }
 
-        const useMultiStar = request.multiStar !== false && typeof adapter.harvestMultiStarReviews === 'function';
-        const job = useMultiStar
-            ? adapter.harvestMultiStarReviews({ multiStar: true, totalBudgetMs: 2500, waitTimeoutMs: 800 })
-            : Promise.resolve(adapter.extractReviews()).then((reviews) => ({ reviews: reviews || [], meta: null }));
+        const runExtract = async () => {
+            // 1. Jika PDP Action Bar baru saja memanen ulasan halaman ini (< 15 detik), gunakan ulang hasilnya
+            const cached = window.__SI_PDP_REVIEW_HARVEST_CACHE__;
+            if (
+                !request.forceFresh &&
+                cached &&
+                Array.isArray(cached.reviews) &&
+                cached.reviews.length > 0 &&
+                (Date.now() - Number(cached.capturedAt || 0)) < 15000 &&
+                String(cached.url || '').split('?')[0].split('#')[0].replace(/\/+$/, '') === cleanCurrentUrl
+            ) {
+                return { reviews: cached.reviews, meta: { reusedFromPdpBar: true } };
+            }
+
+            // 2. Single-flight lock: bila panen ulasan dari PDP Bar sedang berjalan, tunggu hasilnya agar tidak berebut klik filter bintang
+            if (window.__SI_PDP_REVIEW_HARVEST_PROMISE__) {
+                try {
+                    const inflight = await window.__SI_PDP_REVIEW_HARVEST_PROMISE__;
+                    if (inflight && Array.isArray(inflight.reviews) && inflight.reviews.length > 0) {
+                        return { reviews: inflight.reviews, meta: { awaitedInflight: true } };
+                    }
+                } catch (_) { }
+            }
+
+            // 3. Progressive Deep Scroll ringan agar kontainer komentar lazy-load Shopee/Tokopedia terhidrasi
+            const reviewAnchors = [
+                '.product-rating-overview__filters',
+                '.shopee-product-comment-list',
+                '[data-testid="pdpFlexWrapperReview"]',
+                '[data-testid="reviewCard"]',
+                '.mod-reviews'
+            ];
+            let anchorFound = null;
+            for (const sel of reviewAnchors) {
+                try {
+                    const el = document.querySelector(sel);
+                    if (el) { anchorFound = el; break; }
+                } catch (_) { }
+            }
+            if (anchorFound && typeof anchorFound.scrollIntoView === 'function') {
+                try { anchorFound.scrollIntoView({ behavior: 'instant', block: 'center' }); } catch (_) { }
+            } else if (typeof window.scrollBy === 'function') {
+                try {
+                    window.scrollBy({ top: 600, behavior: 'instant' });
+                    window.dispatchEvent(new Event('scroll'));
+                } catch (_) { }
+            }
+
+            const useMultiStar = request.multiStar !== false && typeof adapter.harvestMultiStarReviews === 'function';
+            return useMultiStar
+                ? adapter.harvestMultiStarReviews({ multiStar: true, totalBudgetMs: 4500, waitTimeoutMs: 900 })
+                : Promise.resolve(adapter.extractReviews()).then((reviews) => ({ reviews: reviews || [], meta: null }));
+        };
 
         const safetyTimer = new Promise((resolve) => {
-            setTimeout(() => resolve({ reviews: [], meta: { timedOut: true } }), 2800);
+            setTimeout(() => resolve({ reviews: [], meta: { timedOut: true } }), 5500);
         });
 
-        Promise.race([job, safetyTimer])
+        Promise.race([runExtract(), safetyTimer])
             .then(result => {
                 const reviews = Array.isArray(result) ? result : (result?.reviews || []);
                 const meta = Array.isArray(result) ? null : (result?.meta || null);

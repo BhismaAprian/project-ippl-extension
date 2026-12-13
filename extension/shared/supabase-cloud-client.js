@@ -17,6 +17,18 @@
     const LEGACY_SESSION_KEY = 'supabaseSession';
     const SYNC_QUEUE_KEY = 'si_cloud_sync_queue_v1';
     const REVIEW_INTEL_STORAGE_KEY = 'si_review_intelligence_v1';
+    const CACHE_OWNER_KEY = 'si_workspace_owner_user_id_v1';
+    const WORKSPACE_CACHE_KEYS = [
+        'si_seller_keyword_research_v1',
+        'si_keyword_research_v1',
+        'si_seller_projects_v1',
+        'si_shop_research_v1',
+        'si_keyword_history_v1',
+        'si_shop_history_v1',
+        'si_latest_pdp_audit_v1',
+        REVIEW_INTEL_STORAGE_KEY,
+        SYNC_QUEUE_KEY
+    ];
     const MAX_QUEUE_ITEMS = 100;
     const TOKEN_REFRESH_MARGIN_MS = 60 * 1000;
 
@@ -100,18 +112,90 @@
         }
     }
 
+    async function getCacheOwnerUserId(deps = {}) {
+        const storage = resolveStorage(deps);
+        if (!storage) return null;
+        try {
+            const data = await storage.get([CACHE_OWNER_KEY, AUTH_SESSION_KEY, LEGACY_SESSION_KEY]);
+            const explicitOwner = data?.[CACHE_OWNER_KEY];
+            if (typeof explicitOwner === 'string' && explicitOwner.trim()) {
+                return explicitOwner.trim();
+            }
+            const sess = data?.[AUTH_SESSION_KEY] || data?.[LEGACY_SESSION_KEY];
+            const sessUid = sess?.userId || sess?.user?.id || '';
+            return sessUid ? String(sessUid).trim() : null;
+        } catch (_) {
+            return null;
+        }
+    }
+
+    async function clearWorkspaceLocalCache(deps = {}) {
+        const storage = resolveStorage(deps);
+        if (!storage) return false;
+        try {
+            await storage.remove([...WORKSPACE_CACHE_KEYS, CACHE_OWNER_KEY]);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    async function hasLegacyCloudCachedData(storage) {
+        try {
+            const raw = await storage.get([
+                'si_seller_keyword_research_v1',
+                'si_seller_projects_v1',
+                'si_shop_research_v1',
+                'si_latest_pdp_audit_v1',
+                REVIEW_INTEL_STORAGE_KEY
+            ]);
+            const kwVals = Object.values(raw?.si_seller_keyword_research_v1 || {});
+            if (kwVals.some((s) => s && s.source === 'cloud')) return true;
+            const projArr = Array.isArray(raw?.si_seller_projects_v1?.projects)
+                ? raw.si_seller_projects_v1.projects
+                : [];
+            if (projArr.some((p) => p && p.source === 'cloud')) return true;
+            const shopVals = Object.values(raw?.si_shop_research_v1 || {});
+            if (shopVals.some((sh) => sh && sh.source === 'cloud')) return true;
+            if (raw?.si_latest_pdp_audit_v1?.source === 'cloud') return true;
+            const revVals = Object.values(raw?.[REVIEW_INTEL_STORAGE_KEY] || {});
+            if (revVals.some((r) => r && r.source === 'cloud')) return true;
+            return false;
+        } catch (_) {
+            return false;
+        }
+    }
+
     async function saveAuthSession(rawSession, deps = {}) {
         const storage = resolveStorage(deps);
         if (!storage || !rawSession || !rawSession.accessToken) return null;
         const prev = await getAuthSession(deps);
-        const normalized = normalizeSessionPayload(rawSession, prev);
+        const prevOwner = (await getCacheOwnerUserId(deps)) || prev?.userId || '';
+        const incomingUserId = String(rawSession.userId || rawSession.user?.id || '').trim();
+        const isSwitchingUser = Boolean(prevOwner && incomingUserId && prevOwner !== incomingUserId);
+        // Jangan pernah mewarisi field sesi pengguna sebelumnya saat berganti akun
+        const normalized = normalizeSessionPayload(rawSession, isSwitchingUser ? null : prev);
         if (!normalized) return null;
+
+        let accountSwitched = isSwitchingUser;
+        if (!accountSwitched && !prevOwner && normalized.userId) {
+            // Cache cloud warisan tanpa owner tag harus dianggap berasal dari akun sebelumnya
+            accountSwitched = await hasLegacyCloudCachedData(storage);
+        }
+
         try {
-            await storage.set({
+            if (accountSwitched) {
+                await clearWorkspaceLocalCache(deps);
+            }
+            const nextPayload = {
                 [AUTH_SESSION_KEY]: normalized,
                 [LEGACY_SESSION_KEY]: normalized
-            });
-            return normalized;
+            };
+            if (normalized.userId) {
+                nextPayload[CACHE_OWNER_KEY] = normalized.userId;
+            }
+            await storage.set(nextPayload);
+            return { ...normalized, accountSwitched };
         } catch (_) {
             return null;
         }
@@ -122,6 +206,7 @@
         if (!storage) return false;
         try {
             await storage.remove([AUTH_SESSION_KEY, LEGACY_SESSION_KEY]);
+            await clearWorkspaceLocalCache(deps);
             return true;
         } catch (_) {
             return false;
@@ -841,66 +926,78 @@
         const session = await ensureValidSession(deps);
         if (!storage || !session) return { ok: false, needsAuth: !session };
 
-        await flushSyncQueue({ ...deps, session });
+        const pullOnly = Boolean(deps.pullOnly);
 
-        const localRaw = await storage.get([
-            'si_seller_keyword_research_v1',
-            'si_keyword_research_v1',
-            'si_seller_projects_v1',
-            'si_shop_research_v1',
-            'si_keyword_history_v1',
-            'si_shop_history_v1',
-            'si_latest_pdp_audit_v1',
-            REVIEW_INTEL_STORAGE_KEY
-        ]);
+        let kwMap = {};
+        let rawProjStore = null;
+        let localProjectsList = [];
+        let shopMap = {};
+        let kwHist = {};
+        let shopHist = {};
+        let revMap = {};
 
-        // Unggah data nyata lokal ke cloud terlebih dahulu agar panen sebelum login tidak hilang (Guardrail #1)
-        const kwMap = localRaw?.si_seller_keyword_research_v1 || localRaw?.si_keyword_research_v1 || {};
-        for (const sess of Object.values(kwMap)) {
-            if (sess && !isSampleRecord(sess)) {
-                await upsertKeywordSession(sess, { ...deps, session });
-            }
-        }
-        const rawProjStore = localRaw?.si_seller_projects_v1 || null;
-        const localProjectsList = Array.isArray(rawProjStore?.projects)
-            ? rawProjStore.projects
-            : (rawProjStore && typeof rawProjStore === 'object' && !Array.isArray(rawProjStore)
-                ? Object.values(rawProjStore).filter((p) => p && typeof p === 'object' && p.id && Array.isArray(p.products))
-                : []);
-        for (const proj of localProjectsList) {
-            if (proj && !isSampleRecord(proj)) {
-                await upsertSellerProject(proj, { ...deps, session });
-            }
-        }
-        const shopMap = localRaw?.si_shop_research_v1 || {};
-        for (const shop of Object.values(shopMap)) {
-            if (shop && !isSampleRecord(shop)) {
-                await upsertShopSnapshot(shop, { ...deps, session });
-            }
-        }
-        const kwHist = localRaw?.si_keyword_history_v1 || {};
-        for (const [k, list] of Object.entries(kwHist)) {
-            for (const snap of (Array.isArray(list) ? list.slice(0, 5) : [])) {
-                if (snap && !isSampleRecord(snap)) {
-                    await upsertHistorySnapshot('keyword', k, snap, { ...deps, session });
+        if (!pullOnly) {
+            await flushSyncQueue({ ...deps, session });
+
+            const localRaw = await storage.get([
+                'si_seller_keyword_research_v1',
+                'si_keyword_research_v1',
+                'si_seller_projects_v1',
+                'si_shop_research_v1',
+                'si_keyword_history_v1',
+                'si_shop_history_v1',
+                'si_latest_pdp_audit_v1',
+                REVIEW_INTEL_STORAGE_KEY
+            ]);
+
+            // Unggah hanya data nyata lokal NON-CLOUD agar data akun lain tidak pernah ter-reupload
+            kwMap = localRaw?.si_seller_keyword_research_v1 || localRaw?.si_keyword_research_v1 || {};
+            for (const sess of Object.values(kwMap)) {
+                if (sess && !isSampleRecord(sess) && sess.source !== 'cloud') {
+                    await upsertKeywordSession(sess, { ...deps, session });
                 }
             }
-        }
-        const shopHist = localRaw?.si_shop_history_v1 || {};
-        for (const [k, list] of Object.entries(shopHist)) {
-            for (const snap of (Array.isArray(list) ? list.slice(0, 5) : [])) {
-                if (snap && !isSampleRecord(snap)) {
-                    await upsertHistorySnapshot('shop', k, snap, { ...deps, session });
+            rawProjStore = localRaw?.si_seller_projects_v1 || null;
+            localProjectsList = Array.isArray(rawProjStore?.projects)
+                ? rawProjStore.projects
+                : (rawProjStore && typeof rawProjStore === 'object' && !Array.isArray(rawProjStore)
+                    ? Object.values(rawProjStore).filter((p) => p && typeof p === 'object' && p.id && Array.isArray(p.products))
+                    : []);
+            for (const proj of localProjectsList) {
+                if (proj && !isSampleRecord(proj) && proj.source !== 'cloud') {
+                    await upsertSellerProject(proj, { ...deps, session });
                 }
             }
-        }
-        if (localRaw?.si_latest_pdp_audit_v1) {
-            await upsertPdpAudit(localRaw.si_latest_pdp_audit_v1, { ...deps, session });
-        }
-        const revMap = localRaw?.[REVIEW_INTEL_STORAGE_KEY] || {};
-        for (const rec of Object.values(revMap)) {
-            if (rec && rec.entityKey) {
-                await upsertReviewIntelligence(rec, { ...deps, session });
+            shopMap = localRaw?.si_shop_research_v1 || {};
+            for (const shop of Object.values(shopMap)) {
+                if (shop && !isSampleRecord(shop) && shop.source !== 'cloud') {
+                    await upsertShopSnapshot(shop, { ...deps, session });
+                }
+            }
+            kwHist = localRaw?.si_keyword_history_v1 || {};
+            for (const [k, list] of Object.entries(kwHist)) {
+                for (const snap of (Array.isArray(list) ? list.slice(0, 5) : [])) {
+                    if (snap && !isSampleRecord(snap)) {
+                        await upsertHistorySnapshot('keyword', k, snap, { ...deps, session });
+                    }
+                }
+            }
+            shopHist = localRaw?.si_shop_history_v1 || {};
+            for (const [k, list] of Object.entries(shopHist)) {
+                for (const snap of (Array.isArray(list) ? list.slice(0, 5) : [])) {
+                    if (snap && !isSampleRecord(snap)) {
+                        await upsertHistorySnapshot('shop', k, snap, { ...deps, session });
+                    }
+                }
+            }
+            if (localRaw?.si_latest_pdp_audit_v1 && localRaw.si_latest_pdp_audit_v1.source !== 'cloud') {
+                await upsertPdpAudit(localRaw.si_latest_pdp_audit_v1, { ...deps, session });
+            }
+            revMap = localRaw?.[REVIEW_INTEL_STORAGE_KEY] || {};
+            for (const rec of Object.values(revMap)) {
+                if (rec && rec.entityKey && rec.source !== 'cloud') {
+                    await upsertReviewIntelligence(rec, { ...deps, session });
+                }
             }
         }
 
@@ -915,17 +1012,19 @@
             pullReviewIntelligence({ ...deps, session })
         ]);
 
-        const updates = {};
+        const updates = {
+            [CACHE_OWNER_KEY]: session.userId
+        };
         if (cKw.ok) {
-            const mergedKw = mergeRecordMapsByTimestamp(Object.values(kwMap), cKw.sessions);
+            const mergedKw = pullOnly ? (cKw.sessions || []) : mergeRecordMapsByTimestamp(Object.values(kwMap), cKw.sessions);
             const nextKwMap = {};
             for (const s of mergedKw) nextKwMap[s.id] = s;
             updates.si_seller_keyword_research_v1 = nextKwMap;
             updates.si_keyword_research_v1 = nextKwMap;
         }
         if (cProj.ok) {
-            const mergedProj = mergeRecordMapsByTimestamp(localProjectsList, cProj.projects);
-            const existingActive = rawProjStore && typeof rawProjStore.activeProjectId === 'string'
+            const mergedProj = pullOnly ? (cProj.projects || []) : mergeRecordMapsByTimestamp(localProjectsList, cProj.projects);
+            const existingActive = !pullOnly && rawProjStore && typeof rawProjStore.activeProjectId === 'string'
                 ? rawProjStore.activeProjectId
                 : null;
             const activeProjectId = (existingActive && mergedProj.some((p) => p.id === existingActive))
@@ -937,22 +1036,24 @@
             };
         }
         if (cShop.ok) {
-            const mergedShops = mergeRecordMapsByTimestamp(Object.values(shopMap), cShop.shops);
+            const mergedShops = pullOnly ? (cShop.shops || []) : mergeRecordMapsByTimestamp(Object.values(shopMap), cShop.shops);
             const nextShopMap = {};
             for (const sh of mergedShops) nextShopMap[sh.id] = sh;
             updates.si_shop_research_v1 = nextShopMap;
         }
-        if (cKwHist.ok && Object.keys(cKwHist.history).length > 0) {
-            updates.si_keyword_history_v1 = { ...kwHist, ...cKwHist.history };
+        if (cKwHist.ok) {
+            updates.si_keyword_history_v1 = pullOnly ? (cKwHist.history || {}) : { ...kwHist, ...(cKwHist.history || {}) };
         }
-        if (cShopHist.ok && Object.keys(cShopHist.history).length > 0) {
-            updates.si_shop_history_v1 = { ...shopHist, ...cShopHist.history };
+        if (cShopHist.ok) {
+            updates.si_shop_history_v1 = pullOnly ? (cShopHist.history || {}) : { ...shopHist, ...(cShopHist.history || {}) };
         }
         if (cPdp.ok && cPdp.audit) {
             updates.si_latest_pdp_audit_v1 = cPdp.audit;
+        } else if (pullOnly) {
+            await storage.remove(['si_latest_pdp_audit_v1']).catch(() => {});
         }
         if (cRev?.ok) {
-            updates[REVIEW_INTEL_STORAGE_KEY] = { ...revMap, ...(cRev.records || {}) };
+            updates[REVIEW_INTEL_STORAGE_KEY] = pullOnly ? (cRev.records || {}) : { ...revMap, ...(cRev.records || {}) };
         }
 
         if (Object.keys(updates).length > 0) {
@@ -978,8 +1079,12 @@
         LEGACY_SESSION_KEY,
         SYNC_QUEUE_KEY,
         REVIEW_INTEL_STORAGE_KEY,
+        CACHE_OWNER_KEY,
+        WORKSPACE_CACHE_KEYS,
         isSampleRecord,
         isTokenExpiring,
+        getCacheOwnerUserId,
+        clearWorkspaceLocalCache,
         getAuthSession,
         saveAuthSession,
         clearAuthSession,

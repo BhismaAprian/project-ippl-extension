@@ -407,6 +407,11 @@
                             <span id="reviewConfidenceBadge" class="status-badge neutral">Menunggu</span>
                         </div>
 
+                        <div class="review-dashboard-sync-bar" role="status" aria-live="polite">
+                            <span id="reviewDashboardSyncStatus" class="review-sync-status">Ulasan otomatis disinkronkan ke Dashboard</span>
+                            <button id="saveReviewsToDashboardBtn" type="button" class="btn btn-secondary btn-xs">Simpan Ulasan ke Dashboard</button>
+                        </div>
+
                         <div id="reviewLoadingIndicator" class="review-subloading mini-skeleton hidden">
                             <span class="spinner-dot" aria-hidden="true"></span> Mengumpulkan ulasan dan keluhan varian (maks 4,5 detik)...
                         </div>
@@ -496,7 +501,7 @@
                 <section id="webCommandCenterBar" class="drawer-sync-box hidden" aria-label="Sinkronisasi Web Command Center">
                     <div class="drawer-sync-title">Web Command Center (Opsional)</div>
                     <div class="btn-row">
-                        <a id="openWebCommandCenterLink" href="http://localhost:3001/assistant" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs btn-link">Buka Web Command Center</a>
+                        <a id="openWebCommandCenterLink" href="https://shopping-intelligence-pi.vercel.app/dashboard" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-xs btn-link">Buka Web Command Center</a>
                     </div>
                 </section>
             </div>

@@ -719,6 +719,34 @@ h4,
     color: var(--ink-secondary);
 }
 
+.review-dashboard-sync-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: var(--surface-subtle, #F9F9F7);
+    border: 1px solid var(--border-subtle, #E6E6E0);
+    border-radius: 10px;
+    padding: 7px 10px;
+    margin-bottom: 10px;
+}
+
+.review-sync-status {
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--ink-secondary);
+}
+
+.review-sync-status.is-synced {
+    color: #166534;
+    font-weight: 600;
+}
+
+.review-sync-status.is-warn {
+    color: #92400E;
+}
+
 .review-fallback-container {
     margin-bottom: 10px;
 }

@@ -46,10 +46,42 @@
         }
         const u = String(url || '').toLowerCase();
         if (u.includes('shopee.co.id')) return 'shopee';
+        if (u.includes('shop.tiktok.com') || u.includes('tiktok.com/shop') || u.includes('shop-id.tokopedia.com')) return 'tiktok_shop';
         if (u.includes('tokopedia.com')) return 'tokopedia';
         if (u.includes('lazada.co.id')) return 'lazada';
         if (u.includes('blibli.com')) return 'blibli';
         return 'shopee';
+    }
+
+    /**
+     * Normalisasi variasi URL marketplace ke satu Canonical Product Key konsisten:
+     * - Shopee: -i.<shopId>.<itemId> dan /product/<shopId>/<itemId> -> shopee:<shopId>.<itemId>
+     * - Tokopedia / Lazada / Blibli / TikTok Shop: <marketplace>:https://<host><pathname> tanpa trailing slash/query/hash
+     */
+    function extractCanonicalProductKey(rawUrl, explicitMarketplace = '') {
+        const str = String(rawUrl || '').trim();
+        if (!str) return '';
+        const clean = str.split('?')[0].split('#')[0].replace(/\/+$/, '');
+        const mkt = detectMarketplaceFromUrl(clean, explicitMarketplace);
+
+        if (mkt === 'shopee' || /shopee\.co\.id/i.test(clean)) {
+            const dashMatch = clean.match(/-i\.(\d+)\.(\d+)(?:$|[/?#])/i);
+            if (dashMatch) {
+                return `shopee:${dashMatch[1]}.${dashMatch[2]}`;
+            }
+            const prodMatch = clean.match(/\/product\/(\d+)\/(\d+)(?:$|[/?#])/i);
+            if (prodMatch) {
+                return `shopee:${prodMatch[1]}.${prodMatch[2]}`;
+            }
+        }
+
+        try {
+            const u = new URL(clean);
+            const normPath = u.pathname.replace(/\/+$/, '');
+            return `${mkt}:https://${u.hostname.toLowerCase()}${normPath}`;
+        } catch (_) {
+            return `${mkt}:${clean.toLowerCase()}`;
+        }
     }
 
     function parseSoldSafe(val) {
@@ -122,6 +154,14 @@
                 variant: r.variant || r.variantName ? String(r.variant || r.variantName).trim() : null
             }));
 
+        const hasInitialReviews = lowStarReviews.length > 0 || positiveReviews.length > 0;
+        const validStatuses = ['pending', 'enriched_exa', 'harvested', 'blocked'];
+        const reviewHarvestStatus = validStatuses.includes(raw.reviewHarvestStatus)
+            ? raw.reviewHarvestStatus
+            : (hasInitialReviews ? 'harvested' : 'pending');
+
+        const sellerRaw = raw.shopName || (typeof raw.seller === 'object' && raw.seller ? raw.seller.name : raw.seller);
+
         return {
             id: cleanUrl,
             url: cleanUrl,
@@ -135,7 +175,7 @@
             monthlySoldEst,
             monthlyRevenueEst,
             listingAgeMonths: ageMonths,
-            shopName: raw.shopName || raw.seller ? String(raw.shopName || raw.seller).trim() : null,
+            shopName: sellerRaw ? String(sellerRaw).trim() : null,
             location: raw.location ? String(raw.location).trim() : null,
             imageUrl: raw.imageUrl ? String(raw.imageUrl).trim() : null,
             sourceKeyword: String(raw.sourceKeyword || sourceKeyword || '').trim(),
@@ -144,6 +184,9 @@
             notes: raw.notes ? String(raw.notes).trim() : '',
             lowStarReviews,
             positiveReviews,
+            ratingDistribution: raw.ratingDistribution && typeof raw.ratingDistribution === 'object' ? raw.ratingDistribution : null,
+            reviewHarvestStatus,
+            reviewHarvestedAt: raw.reviewHarvestedAt ? String(raw.reviewHarvestedAt) : (hasInitialReviews ? nowIso : null),
             crossMarketSpread: raw.crossMarketSpread || null,
             addedAt: raw.addedAt || nowIso
         };
@@ -285,6 +328,14 @@
                 isOfficial: normProd.isOfficial || Boolean(prev.isOfficial),
                 lowStarReviews: normProd.lowStarReviews.length > 0 ? normProd.lowStarReviews : (prev.lowStarReviews || []),
                 positiveReviews: normProd.positiveReviews.length > 0 ? normProd.positiveReviews : (prev.positiveReviews || []),
+                ratingDistribution: normProd.ratingDistribution || prev.ratingDistribution || null,
+                reviewHarvestStatus:
+                    normProd.reviewHarvestStatus === 'harvested' || prev.reviewHarvestStatus === 'harvested'
+                        ? 'harvested'
+                        : (normProd.reviewHarvestStatus === 'enriched_exa' || prev.reviewHarvestStatus === 'enriched_exa'
+                            ? 'enriched_exa'
+                            : (normProd.reviewHarvestStatus || prev.reviewHarvestStatus || 'pending')),
+                reviewHarvestedAt: normProd.reviewHarvestedAt || prev.reviewHarvestedAt || null,
                 crossMarketSpread: normProd.crossMarketSpread || prev.crossMarketSpread || null,
                 addedAt: prev.addedAt || nowIso
             };
@@ -320,6 +371,9 @@
                     isOfficial: patch.isOfficial !== undefined ? Boolean(patch.isOfficial) : Boolean(item.isOfficial),
                     lowStarReviews: Array.isArray(patch.lowStarReviews) ? patch.lowStarReviews : item.lowStarReviews,
                     positiveReviews: Array.isArray(patch.positiveReviews) ? patch.positiveReviews : (item.positiveReviews || []),
+                    ratingDistribution: patch.ratingDistribution !== undefined ? patch.ratingDistribution : (item.ratingDistribution || null),
+                    reviewHarvestStatus: patch.reviewHarvestStatus !== undefined ? patch.reviewHarvestStatus : (item.reviewHarvestStatus || 'pending'),
+                    reviewHarvestedAt: patch.reviewHarvestedAt !== undefined ? patch.reviewHarvestedAt : (item.reviewHarvestedAt || null),
                     crossMarketSpread: patch.crossMarketSpread !== undefined ? patch.crossMarketSpread : (item.crossMarketSpread || null)
                 };
             });
@@ -351,6 +405,93 @@
         return updatedProject;
     }
 
+    async function attachHarvestedReviewsToProject(payload = {}, deps = {}) {
+        const projectId = String(payload.projectId || '').trim();
+        const productId = String(payload.productId || '').trim();
+        const rawUrl = String(payload.url || productId || '').trim();
+        const marketplace = detectMarketplaceFromUrl(rawUrl, payload.marketplace || '');
+        const targetKey = extractCanonicalProductKey(rawUrl, marketplace);
+        const cleanUrl = canonicalizeProductUrl(rawUrl);
+
+        if (!productId && !cleanUrl && !targetKey) {
+            return { ok: false, matchedCount: 0, canonicalKey: '', updatedProjects: [], projects: [] };
+        }
+
+        const store = await readStore(deps);
+        const nowIso = new Date(deps.nowMs || Date.now()).toISOString();
+
+        const sanitizeList = (list, defaultStar, maxLen) =>
+            (Array.isArray(list) ? list : [])
+                .filter((r) => r && (r.text || r.comment))
+                .slice(0, maxLen)
+                .map((r) => ({
+                    text: String(r.text || r.comment).replace(/\s+/g, ' ').trim().slice(0, 260),
+                    starRating: Number(r.starRating ?? r.rating) || defaultStar,
+                    variant: r.variant || r.variantName ? String(r.variant || r.variantName).trim() : null
+                }));
+
+        const nextLow = sanitizeList(payload.lowStarReviews, 2, 15);
+        const nextPos = sanitizeList(payload.positiveReviews, 5, 20);
+        const nextDist = payload.ratingDistribution && typeof payload.ratingDistribution === 'object'
+            ? payload.ratingDistribution
+            : null;
+
+        let matchedCount = 0;
+        const updatedProjects = [];
+
+        const isProductMatch = (item) => {
+            if (!item) return false;
+            if (productId && (item.id === productId || item.url === productId)) return true;
+            const itemCanon = canonicalizeProductUrl(item.url || item.id);
+            if (cleanUrl && itemCanon && itemCanon === cleanUrl) return true;
+            const itemKey = extractCanonicalProductKey(item.url || item.id, item.marketplace);
+            if (targetKey && itemKey && itemKey === targetKey) return true;
+            return false;
+        };
+
+        const applyUpdateOnProjects = (restrictToProjectId) =>
+            store.projects.map((proj) => {
+                if (restrictToProjectId && proj.id !== restrictToProjectId) return proj;
+                let projChanged = false;
+                const nextProducts = (proj.products || []).map((item) => {
+                    if (!isProductMatch(item)) return item;
+                    projChanged = true;
+                    matchedCount += 1;
+                    return {
+                        ...item,
+                        lowStarReviews: nextLow.length > 0 ? nextLow : (item.lowStarReviews || []),
+                        positiveReviews: nextPos.length > 0 ? nextPos : (item.positiveReviews || []),
+                        ratingDistribution: nextDist || item.ratingDistribution || null,
+                        reviewHarvestStatus: 'harvested',
+                        reviewHarvestedAt: nowIso
+                    };
+                });
+                if (!projChanged) return proj;
+                const updatedProj = { ...proj, products: nextProducts, updatedAt: nowIso };
+                updatedProjects.push(updatedProj);
+                return updatedProj;
+            });
+
+        // Cari lintas semua folder jika projectId kosong, atau coba projectId dulu lalu fallback semua folder jika belum ketemu
+        let nextProjects = applyUpdateOnProjects(projectId || null);
+        if (matchedCount === 0 && projectId) {
+            nextProjects = applyUpdateOnProjects(null);
+        }
+
+        if (matchedCount === 0) {
+            return { ok: false, matchedCount: 0, canonicalKey: targetKey, updatedProjects: [], projects: store.projects };
+        }
+
+        await writeStore({ activeProjectId: store.activeProjectId, projects: nextProjects }, deps);
+        return {
+            ok: true,
+            matchedCount,
+            canonicalKey: targetKey,
+            updatedProjects,
+            projects: nextProjects
+        };
+    }
+
     function exportProjectJson(project) {
         return JSON.stringify({
             exportedAt: new Date().toISOString(),
@@ -365,6 +506,7 @@
         MAX_PRODUCTS_PER_PROJECT,
         slugifyProjectName,
         canonicalizeProductUrl,
+        extractCanonicalProductKey,
         normalizeProduct,
         readStore,
         writeStore,
@@ -374,6 +516,7 @@
         deleteProject,
         addProductToProject,
         updateProductMeta,
+        attachHarvestedReviewsToProject,
         removeProductFromProject,
         exportProjectJson
     };

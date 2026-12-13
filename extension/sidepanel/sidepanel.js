@@ -35,6 +35,8 @@ const els = (typeof document !== 'undefined') ? {
     // Review Intelligence Section
     reviewSummarySection: document.getElementById('reviewSummarySection'),
     reviewConfidenceBadge: document.getElementById('reviewConfidenceBadge'),
+    reviewDashboardSyncStatus: document.getElementById('reviewDashboardSyncStatus'),
+    saveReviewsToDashboardBtn: document.getElementById('saveReviewsToDashboardBtn'),
     reviewLoadingIndicator: document.getElementById('reviewLoadingIndicator'),
     reviewEmptyMessage: document.getElementById('reviewEmptyMessage'),
     reviewFallbackContainer: document.getElementById('reviewFallbackContainer'),
@@ -1983,7 +1985,7 @@ async function analyze(tab, runId = currentRunId) {
     const reviewPromise = (async () => {
         let reviews = [];
         try {
-            const reviewRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS', multiStar: true }, 3200);
+            const reviewRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS', multiStar: true }, 6000);
             if (isStaleRun()) return null;
             reviews = (reviewRes && Array.isArray(reviewRes.reviews)) ? reviewRes.reviews : [];
             product.reviews = reviews;
@@ -1999,8 +2001,18 @@ async function analyze(tab, runId = currentRunId) {
                     message: 'Belum ada ulasan teks cukup yang dapat dianalisis untuk produk ini.'
                 };
                 renderReviewSummary(emptyData, tab.id, []);
+                if (els.reviewDashboardSyncStatus) {
+                    els.reviewDashboardSyncStatus.className = 'review-sync-status is-warn';
+                    els.reviewDashboardSyncStatus.textContent = 'Belum ada komentar terbaca · Gulir halaman lalu klik Simpan Ulasan';
+                }
                 return emptyData;
             }
+
+            // Auto-save instan ke Dashboard (review_intelligence + seller_projects) tanpa menunggu DeepSearch 30 detik
+            void persistAuditReviewsToDashboard(
+                { marketplace, product, reviewSummary: null, ultimateDeal: initialDeal },
+                reviews
+            );
 
             let summary = null;
             try {
@@ -2027,10 +2039,18 @@ async function analyze(tab, runId = currentRunId) {
                     fallbackMessage: 'Menampilkan ulasan asli dari pembeli (mode fallback lokal):'
                 };
                 renderReviewSummary(fallbackData, tab.id, reviews);
+                void persistAuditReviewsToDashboard(
+                    { marketplace, product, reviewSummary: fallbackData, ultimateDeal: initialDeal },
+                    reviews
+                );
                 return fallbackData;
             }
 
             renderReviewSummary(summary, tab.id, reviews);
+            void persistAuditReviewsToDashboard(
+                { marketplace, product, reviewSummary: summary, ultimateDeal: initialDeal },
+                reviews
+            );
             return summary;
         } catch (err) {
             console.warn('[SI:Reviews] Jalur ulasan timeout/error:', err.message);
@@ -2045,6 +2065,10 @@ async function analyze(tab, runId = currentRunId) {
                     fallbackMessage: 'Menampilkan ulasan asli dari pembeli:'
                 };
                 renderReviewSummary(fallbackData, tab.id, reviews);
+                void persistAuditReviewsToDashboard(
+                    { marketplace, product, reviewSummary: fallbackData, ultimateDeal: initialDeal },
+                    reviews
+                );
                 return fallbackData;
             }
             if (!isStaleRun()) {
@@ -3427,7 +3451,7 @@ function renderCloudAccountUi(session) {
     }
 }
 
-function refreshCloudAccountStatus() {
+function refreshCloudAccountStatus(options = {}) {
     if (typeof chrome === 'undefined') return;
     if (chrome.runtime?.sendMessage) {
         try {
@@ -3436,6 +3460,19 @@ function refreshCloudAccountStatus() {
                     renderCloudAccountUi(res.session);
                 }
             });
+            if (options.pullFromWebTab !== false) {
+                chrome.runtime.sendMessage({ action: 'SYNC_AUTH_FROM_WEB_TAB' }, (res) => {
+                    if (res?.ok && res?.session) {
+                        renderCloudAccountUi(res.session);
+                        if (res.session.loggedIn) {
+                            show(els.webCommandCenterBar);
+                            if (els.cloudSyncStatusText && res.pulled?.synced) {
+                                els.cloudSyncStatusText.textContent = `Terhubung ke ${res.session.userEmail || 'akun Vercel'}.`;
+                            }
+                        }
+                    }
+                });
+            }
             return;
         } catch (_) { }
     }
@@ -3446,19 +3483,38 @@ function refreshCloudAccountStatus() {
     }
 }
 
+function isAllowedProductionWebOrigin(raw) {
+    try {
+        const parsed = new URL(String(raw || '').trim());
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return false;
+        if (parsed.port === '3000' || parsed.port === '3001') return false;
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 function initWebCommandCenterSync() {
     if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
 
     refreshCloudAccountStatus();
 
-    let dynamicWebBaseUrl = 'http://localhost:3001';
+    const PROD_WEB_BASE_URL = 'https://shopping-intelligence-pi.vercel.app';
+    let dynamicWebBaseUrl = PROD_WEB_BASE_URL;
     chrome.storage.local.get(['si_supabase_auth_session_v1', 'supabaseSession', 'activeBundleChecklist', 'si_web_app_base_url_v1'], (data) => {
         const storedBase = String(data?.si_web_app_base_url_v1 || '').trim().replace(/\/+$/, '');
-        if (storedBase && /^https?:\/\//i.test(storedBase)) {
+        if (storedBase && isAllowedProductionWebOrigin(storedBase)) {
             dynamicWebBaseUrl = storedBase;
+        } else {
+            dynamicWebBaseUrl = PROD_WEB_BASE_URL;
+            if (storedBase && chrome.storage?.local?.set) {
+                chrome.storage.local.set({ si_web_app_base_url_v1: PROD_WEB_BASE_URL });
+            }
         }
         if (els.openWebCommandCenterLink) {
-            els.openWebCommandCenterLink.href = `${dynamicWebBaseUrl}/assistant`;
+            els.openWebCommandCenterLink.href = `${dynamicWebBaseUrl}/dashboard`;
         }
         if (data?.activeBundleChecklist) {
             renderBundleChecklist(data.activeBundleChecklist);
@@ -3476,7 +3532,8 @@ function initWebCommandCenterSync() {
     if (els.connectGoogleBtn) {
         els.connectGoogleBtn.addEventListener('click', () => {
             const extId = chrome.runtime?.id || '';
-            const targetUrl = `${dynamicWebBaseUrl}/login?source=extension&extId=${encodeURIComponent(extId)}`;
+            const safeBase = isAllowedProductionWebOrigin(dynamicWebBaseUrl) ? dynamicWebBaseUrl : PROD_WEB_BASE_URL;
+            const targetUrl = `${safeBase}/login?source=extension&extId=${encodeURIComponent(extId)}`;
             if (chrome.tabs?.create) {
                 chrome.tabs.create({ url: targetUrl });
             } else if (typeof window !== 'undefined') {
@@ -3493,11 +3550,15 @@ function initWebCommandCenterSync() {
             chrome.runtime.sendMessage({ action: 'CLOUD_SYNC_NOW' }, (res) => {
                 els.cloudSyncNowBtn.disabled = false;
                 if (els.cloudSyncStatusText) {
-                    els.cloudSyncStatusText.textContent = res?.ok
-                        ? `Tersinkron (${res.counts?.projects || 0} project, ${res.counts?.keywordSessions || 0} pasar)`
-                        : 'Offline, tersimpan di antrean lokal.';
+                    if (res?.ok) {
+                        els.cloudSyncStatusText.textContent = `Tersinkron (${res.counts?.projects || 0} project, ${res.counts?.keywordSessions || 0} pasar)`;
+                    } else if (res?.reason === 'NOT_LOGGED_IN') {
+                        els.cloudSyncStatusText.textContent = 'Belum login Google di Vercel, klik Hubungkan Akun Google.';
+                    } else {
+                        els.cloudSyncStatusText.textContent = 'Offline, tersimpan di antrean lokal.';
+                    }
                 }
-                refreshCloudAccountStatus();
+                refreshCloudAccountStatus({ pullFromWebTab: false });
             });
         });
     }
@@ -5051,6 +5112,44 @@ async function saveProductViaSidepanelPicker({ projectId, createNewName }) {
     }
 }
 
+async function persistAuditReviewsToDashboard(data, rawReviews) {
+    const reviewRecord = buildReviewIntelligencePayloadFromAnalysis(data, rawReviews);
+    if (!reviewRecord) {
+        return { ok: false, capturedCount: 0 };
+    }
+
+    const res = await sendRuntimeMessagePromise({
+        action: 'SYNC_HARVESTED_PDP_REVIEWS',
+        projectId: '',
+        productId: reviewRecord.sourceUrl || '',
+        url: reviewRecord.sourceUrl || '',
+        title: reviewRecord.entityTitle,
+        marketplace: reviewRecord.marketplace,
+        imageUrl: reviewRecord.imageUrl || null,
+        storedImageUrl: reviewRecord.storedImageUrl || null,
+        entityKey: reviewRecord.entityKey,
+        reviews: reviewRecord.reviews,
+        ratingDistribution: reviewRecord.ratingDistribution,
+        aiSummary: reviewRecord.aiSummary,
+        evidenceSources: reviewRecord.evidenceSources
+    });
+
+    if (els.reviewDashboardSyncStatus) {
+        if (res?.ok && (reviewRecord.reviews.length > 0 || reviewRecord.aiSummary)) {
+            const count = Number(res.capturedCount) || reviewRecord.reviews.length;
+            const targetLabel = res.reviewCloudSynced ? 'Dashboard & Cloud' : 'Dashboard (Lokal)';
+            els.reviewDashboardSyncStatus.className = 'review-sync-status is-synced';
+            els.reviewDashboardSyncStatus.textContent = count > 0
+                ? `✓ ${count} ulasan tersimpan ke ${targetLabel}`
+                : `✓ Ringkasan ulasan tersimpan ke ${targetLabel}`;
+        } else {
+            els.reviewDashboardSyncStatus.className = 'review-sync-status is-warn';
+            els.reviewDashboardSyncStatus.textContent = 'Gagal menyinkronkan ulasan. Coba klik Simpan Ulasan.';
+        }
+    }
+    return res;
+}
+
 function updateBuyerWorkspaceFromAnalysis(data, tabId) {
     if (!data) return;
     const product = data.product;
@@ -5092,15 +5191,9 @@ function updateBuyerWorkspaceFromAnalysis(data, tabId) {
             try {
                 chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_PDP_AUDIT', audit: pdpAuditPayload }, () => {});
             } catch (_) { }
-            // Auto-save seluruh ulasan & ringkasan AI ke review_intelligence (lokal + Supabase Cloud)
-            const reviewRecord = buildReviewIntelligencePayloadFromAnalysis(data, reviews);
-            if (reviewRecord) {
-                try {
-                    chrome.runtime.sendMessage({
-                        action: 'UPSERT_REVIEW_INTELLIGENCE',
-                        record: reviewRecord
-                    }, () => {});
-                } catch (_) { }
+            // Auto-save seluruh ulasan & ringkasan AI ke review_intelligence + ikat ke seller_projects
+            if (reviews.length > 0 || data.reviewSummary) {
+                void persistAuditReviewsToDashboard(data, reviews);
             }
         }
     }
@@ -5146,6 +5239,39 @@ function initThreePillarsControls() {
                 reviews: product.reviews || currentAnalysisData?.reviewSummary?.rawReviews || [],
                 reviewSummary: currentAnalysisData?.reviewSummary || null
             }, els.quickProjectBtn);
+        });
+    }
+
+    // Tombol manual Simpan Ulasan ke Dashboard pada tab Ulasan & Garansi
+    if (els.saveReviewsToDashboardBtn) {
+        els.saveReviewsToDashboardBtn.addEventListener('click', async () => {
+            const btn = els.saveReviewsToDashboardBtn;
+            const prevLabel = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = 'Menyimpan...';
+            try {
+                let reviews = currentAnalysisData?.product?.reviews || currentAnalysisData?.reviewSummary?.rawReviews || [];
+                const tab = await getActiveTab().catch(() => null);
+                if (tab && tab.id) {
+                    const freshRes = await sendMessage(tab.id, { action: 'EXTRACT_REVIEWS', multiStar: true, forceFresh: true }, 6000).catch(() => null);
+                    if (freshRes && Array.isArray(freshRes.reviews) && freshRes.reviews.length > 0) {
+                        reviews = freshRes.reviews;
+                        if (currentAnalysisData?.product) {
+                            currentAnalysisData.product.reviews = reviews;
+                        }
+                        renderVariantPainPoints(reviews, tab.id);
+                    }
+                }
+                if (currentAnalysisData?.product && (reviews.length > 0 || currentAnalysisData.reviewSummary)) {
+                    await persistAuditReviewsToDashboard(currentAnalysisData, reviews);
+                } else if (els.reviewDashboardSyncStatus) {
+                    els.reviewDashboardSyncStatus.className = 'review-sync-status is-warn';
+                    els.reviewDashboardSyncStatus.textContent = 'Belum ada ulasan terbaca di tab aktif. Gulir ke bagian ulasan lalu coba lagi.';
+                }
+            } finally {
+                btn.disabled = false;
+                btn.textContent = prevLabel;
+            }
         });
     }
 
@@ -5266,6 +5392,7 @@ if (typeof module !== 'undefined' && module.exports) {
         renderCompactPagination,
         normalizeSidepanelProductPayload,
         buildReviewIntelligencePayloadFromAnalysis,
+        persistAuditReviewsToDashboard,
         registerSaveCandidate,
         makeCanonicalReviewEntityKey,
         getAnalyzeDebugState: () => ({
