@@ -70,7 +70,7 @@ test('v1.10.0 T14.2 / v1.12.0 Antislop Shell: Floating Top Pill Navigation (with
     assert.ok(appShell.includes('Ringkasan') && appShell.includes('Riset Pasar') && appShell.includes('Riset Produk'));
     assert.ok(!appShell.includes('<span className="truncate">{item.label}</span>'), 'Nav labels must not be truncated');
 
-    const homePage = readRel('web/src/app/page.tsx');
+    const homePage = readRel('web/src/app/dashboard/page.tsx');
     assert.ok(homePage.includes('AnalyticsPillBarChart'));
     assert.ok(homePage.includes('MarketplaceSegmentedRing'));
     assert.ok(homePage.includes('Kesiapan Data Riset'));
