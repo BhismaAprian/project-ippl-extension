@@ -41,13 +41,13 @@ export default function LoginPage() {
   const devBypassEnabled = isDevAuthBypassEnabled();
 
   function getSafeNextFromUrl(): string {
-    if (typeof window === 'undefined') return '/';
+    if (typeof window === 'undefined') return '/dashboard';
     const params = new URLSearchParams(window.location.search);
     if (params.get('source') === 'extension') {
       const extParam = params.get('extId') || '';
       return extParam ? `/login?source=extension&extId=${encodeURIComponent(extParam)}` : '/login?source=extension';
     }
-    return sanitizeAuthNextPath(params.get('next'), '/');
+    return sanitizeAuthNextPath(params.get('next'), '/dashboard');
   }
 
   useEffect(() => {
@@ -281,7 +281,7 @@ export default function LoginPage() {
             </div>
 
             <div className="flex justify-end">
-              <Link href="/" className="btn-secondary text-xs min-h-[38px]">
+              <Link href="/dashboard" className="btn-secondary text-xs min-h-[38px]">
                 <span>Kembali ke Dashboard</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Link>
@@ -312,7 +312,7 @@ export default function LoginPage() {
             <div className="pt-2 border-t border-[#E6E6E0] flex items-center justify-between gap-2 text-xs text-[#52524C]">
               <span>Ingin langsung memakai tanpa akun?</span>
               <Link
-                href="/"
+                href="/dashboard"
                 className="font-semibold text-[#1A1918] hover:text-[#D44318] transition-colors inline-flex items-center gap-1"
               >
                 <span>Lanjutkan dalam Mode Tamu</span>

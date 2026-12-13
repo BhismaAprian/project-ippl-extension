@@ -14,7 +14,9 @@ export function AddToProjectModal() {
     projects,
     activeProjectId,
     createProject,
-    addProductToProject
+    addProductToProject,
+    subscription,
+    openUpgradeModal
   } = useWorkspace();
 
   const [mode, setMode] = useState<'existing' | 'new'>('existing');
@@ -86,6 +88,13 @@ export function AddToProjectModal() {
     const cleanName = newProjectName.replace(/\s+/g, ' ').trim();
     if (cleanName.length < 2) {
       setErrorMsg('Nama project baru minimal 2 karakter.');
+      return;
+    }
+    if (!subscription.isPro && projects.length >= subscription.quotas.maxProjectFolders) {
+      closeProjectPickerModal();
+      openUpgradeModal(
+        `Paket Gratis mendukung maksimal ${subscription.quotas.maxProjectFolders} folder Riset Produk. Upgrade ke Pro untuk folder tanpa batas.`
+      );
       return;
     }
     const created = createProject(cleanName, newProjectDesc.trim());

@@ -15,6 +15,7 @@ import {
   fetchAllKeywordSessions,
   fetchKeywordHistoryFromExtension,
   fetchLatestPdpAudit,
+  fetchReviewIntelligenceFromExtension,
   fetchSellerProjectsFromExtension,
   fetchShopHistoryFromExtension,
   fetchShopResearchFromExtension,
@@ -79,6 +80,10 @@ import {
   type ReviewIntelligenceRecord
 } from '@/lib/review-intelligence-store';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import {
+  DEFAULT_FREE_SUBSCRIPTION,
+  type SubscriptionSummary
+} from '@/lib/subscription';
 
 export interface WorkspaceAuthUser {
   id: string;
@@ -191,6 +196,12 @@ interface WorkspaceContextValue {
   projectPickerTarget: ProjectPickerTarget | null;
   openProjectPickerModal: (target: ProjectPickerTarget) => void;
   closeProjectPickerModal: () => void;
+  subscription: SubscriptionSummary;
+  refreshSubscription: () => Promise<void>;
+  upgradeModalOpen: boolean;
+  upgradeReason: string | null;
+  openUpgradeModal: (reason?: string) => void;
+  closeUpgradeModal: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -221,6 +232,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<WorkspaceAuthUser | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('guest');
+  const [subscription, setSubscription] = useState<SubscriptionSummary>(DEFAULT_FREE_SUBSCRIPTION);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const authUserRef = useRef<WorkspaceAuthUser | null>(null);
   const syncedUserIdRef = useRef<string | null>(null);
@@ -484,13 +498,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setExtensionStatus(ping);
       if (!ping.connected) return;
 
-      const [sessRes, projRes, shopRes, auditRes, kwHistRes, shopHistRes] = await Promise.all([
+      const [sessRes, projRes, shopRes, auditRes, kwHistRes, shopHistRes, revIntelRes] = await Promise.all([
         fetchAllKeywordSessions(extId),
         fetchSellerProjectsFromExtension(extId),
         fetchShopResearchFromExtension(extId),
         fetchLatestPdpAudit(extId),
         fetchKeywordHistoryFromExtension(extId),
-        fetchShopHistoryFromExtension(extId)
+        fetchShopHistoryFromExtension(extId),
+        fetchReviewIntelligenceFromExtension(extId)
       ]);
 
       const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
@@ -592,9 +607,134 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }
       }
 
+      const incomingReviewsMap: Record<string, ReviewIntelligenceRecord> = {};
+      if (revIntelRes.ok && revIntelRes.records && Object.keys(revIntelRes.records).length > 0) {
+        for (const [rawKey, rawRec] of Object.entries(revIntelRes.records)) {
+          if (!rawRec || typeof rawRec !== 'object') continue;
+          const entityType: 'product' | 'shop' = rawRec.entityType === 'shop' ? 'shop' : 'product';
+          const mp = String(rawRec.marketplace || 'shopee').toLowerCase();
+          const normalizedKey = String(rawRec.entityKey || rawKey).trim().replace(/\/+$/, '');
+          if (!normalizedKey) continue;
+          const normRevs = normalizeReviewItems(
+            Array.isArray(rawRec.reviews) ? (rawRec.reviews as Array<Record<string, unknown>>) : []
+          );
+          const dist = computeRatingDistribution(normRevs);
+          const aiRawObj = rawRec.aiSummary && typeof rawRec.aiSummary === 'object'
+            ? (rawRec.aiSummary as Record<string, unknown>)
+            : null;
+          const aiRaw = aiRawObj
+            ? {
+                executiveSummary: typeof aiRawObj.executiveSummary === 'string' ? aiRawObj.executiveSummary : undefined,
+                sentimentScore: typeof aiRawObj.sentimentScore === 'number' ? aiRawObj.sentimentScore : undefined,
+                topComplaints: Array.isArray(aiRawObj.topComplaints)
+                  ? aiRawObj.topComplaints
+                      .map((c) => (typeof c === 'string' ? c : String((c as Record<string, unknown>)?.label || '')))
+                      .filter(Boolean)
+                  : [],
+                topPraises: Array.isArray(aiRawObj.topPraises)
+                  ? aiRawObj.topPraises.map((p) => String(p || '')).filter(Boolean)
+                  : [],
+                fiveUsp: Array.isArray(aiRawObj.fiveUsp)
+                  ? aiRawObj.fiveUsp.map((u) => String(u || '')).filter(Boolean)
+                  : [],
+                seoTitle: typeof aiRawObj.seoTitle === 'string' ? aiRawObj.seoTitle : undefined,
+                packagingAdvice: Array.isArray(aiRawObj.packagingAdvice)
+                  ? aiRawObj.packagingAdvice.map((a) => String(a || '')).filter(Boolean)
+                  : undefined
+              }
+            : undefined;
+          incomingReviewsMap[normalizedKey] = {
+            entityType,
+            entityKey: normalizedKey,
+            entityTitle: String(rawRec.entityTitle || 'Produk Marketplace'),
+            marketplace: mp,
+            sourceUrl: typeof rawRec.sourceUrl === 'string' ? rawRec.sourceUrl : null,
+            storedImageUrl: typeof rawRec.storedImageUrl === 'string'
+              ? rawRec.storedImageUrl
+              : (typeof rawRec.imageUrl === 'string' ? rawRec.imageUrl : null),
+            reviews: normRevs,
+            ratingDistribution: normRevs.length > 0
+              ? dist
+              : ((rawRec.ratingDistribution as ReviewIntelligenceRecord['ratingDistribution']) || dist),
+            totalReviewsCaptured: Math.max(Number(rawRec.totalReviewsCaptured) || 0, normRevs.length),
+            aiSummary: aiRaw,
+            evidenceSources: Array.isArray(rawRec.evidenceSources)
+              ? (rawRec.evidenceSources as Array<Record<string, unknown>>).map((ev) => ({
+                  title: String(ev?.title || rawRec.entityTitle || mp),
+                  url: String(ev?.url || rawRec.sourceUrl || ''),
+                  marketplace: String(ev?.marketplace || mp)
+                }))
+              : [],
+            updatedAt: typeof rawRec.updatedAt === 'string' ? rawRec.updatedAt : new Date().toISOString(),
+            source: 'extension'
+          };
+        }
+      }
+
       if (auditRes.ok && auditRes.audit) {
         setPdpAudit(auditRes.audit);
         saveLocalPdpAudit(auditRes.audit);
+        // Jika audit PDP membawa ulasan/ringkasan namun belum ada di incomingReviewsMap, turunkan otomatis
+        const auditProd = auditRes.audit.product;
+        const auditRevs = normalizeReviewItems(
+          (Array.isArray(auditProd?.reviews) ? auditProd.reviews : []) as unknown as Array<Record<string, unknown>>
+        );
+        const rs = auditRes.audit.reviewSummary;
+        if (auditProd && (auditRevs.length > 0 || rs)) {
+          const mp = String(auditRes.audit.marketplace || 'shopee').toLowerCase();
+          const eKey = makeReviewEntityKey('product', auditProd.url || auditProd.title || 'pdp', mp);
+          if (!incomingReviewsMap[eKey]) {
+            const dist = computeRatingDistribution(auditRevs);
+            const pros = Array.isArray(rs?.pros)
+              ? rs.pros.map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean)
+              : [];
+            const cons = Array.isArray(rs?.cons)
+              ? rs.cons.map((c) => (typeof c === 'string' ? c : c?.text || '')).filter(Boolean)
+              : [];
+            incomingReviewsMap[eKey] = {
+              entityType: 'product',
+              entityKey: eKey,
+              entityTitle: auditProd.title || 'Produk Audit PDP',
+              marketplace: mp,
+              sourceUrl: auditProd.url || null,
+              storedImageUrl: auditProd.storedImageUrl || auditProd.imageUrl || null,
+              reviews: auditRevs,
+              ratingDistribution: dist,
+              totalReviewsCaptured: auditRevs.length,
+              aiSummary: rs
+                ? {
+                    executiveSummary: pros.length || cons.length
+                      ? `Ringkasan Cek Pembeli: ${pros.slice(0, 2).join('; ')}${cons.length ? `. Catatan: ${cons.slice(0, 2).join('; ')}` : ''}`
+                      : `Terkumpul ${auditRevs.length} ulasan pembeli nyata dari Cek Pembeli.`,
+                    sentimentScore: computeSentimentScore(auditRevs, dist),
+                    topComplaints: cons.slice(0, 8),
+                    topPraises: pros.slice(0, 8),
+                    fiveUsp: []
+                  }
+                : undefined,
+              evidenceSources: auditProd.url ? [{ title: auditProd.title || mp, url: auditProd.url, marketplace: mp }] : [],
+              updatedAt: auditRes.audit.updatedAt || new Date().toISOString(),
+              source: 'extension'
+            };
+          }
+        }
+      }
+
+      if (Object.keys(incomingReviewsMap).length > 0) {
+        setReviewIntelligenceMap((prev) => {
+          const merged: Record<string, ReviewIntelligenceRecord> = { ...prev };
+          for (const [k, rec] of Object.entries(incomingReviewsMap)) {
+            merged[k] = mergeReviewIntelligenceRecords(merged[k], rec);
+          }
+          saveLocalReviewIntelligence(merged);
+          return merged;
+        });
+        for (const rec of Object.values(incomingReviewsMap)) {
+          scheduleCloudUpsert(`rev:${rec.entityKey}`, async (uid) => {
+            const supabase = createSupabaseBrowserClient();
+            return upsertReviewIntelligenceToCloud(supabase, uid, rec);
+          });
+        }
       }
 
       setLastSyncedAt(new Date().toISOString());
@@ -1110,6 +1250,42 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [scheduleCloudUpsert]
   );
 
+  const refreshSubscription = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/payments/subscription', { cache: 'no-store' });
+      if (!resp.ok) {
+        setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+        return;
+      }
+      const json = (await resp.json()) as { ok?: boolean; subscription?: SubscriptionSummary };
+      if (json.ok && json.subscription) {
+        setSubscription(json.subscription);
+      } else {
+        setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+      }
+    } catch {
+      setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!authUser) {
+      setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+      return;
+    }
+    void refreshSubscription();
+  }, [authUser, refreshSubscription]);
+
+  const openUpgradeModal = useCallback((reason?: string) => {
+    setUpgradeReason(reason || null);
+    setUpgradeModalOpen(true);
+  }, []);
+
+  const closeUpgradeModal = useCallback(() => {
+    setUpgradeModalOpen(false);
+    setUpgradeReason(null);
+  }, []);
+
   const value: WorkspaceContextValue = {
     authUser,
     cloudSyncStatus,
@@ -1160,7 +1336,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     closeRoasModal,
     projectPickerTarget,
     openProjectPickerModal,
-    closeProjectPickerModal
+    closeProjectPickerModal,
+    subscription,
+    refreshSubscription,
+    upgradeModalOpen,
+    upgradeReason,
+    openUpgradeModal,
+    closeUpgradeModal
   };
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

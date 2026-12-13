@@ -128,6 +128,11 @@ export interface WebShopResearchSnapshot {
   rating?: number | null;
   totalActiveProducts: number;
   reportedTotalProducts?: number | null;
+  reportedTotalReviews?: number | null;
+  followerCount?: number | null;
+  reportedTotalSold?: number | null;
+  numericShopId?: string | null;
+  reviewTabUrl?: string | null;
   catalogComplete?: boolean;
   lastHarvestedPage?: number;
   outOfStockCount?: number;
@@ -685,4 +690,18 @@ export async function pushShopHistoryToExtension(
     history: res.data?.history,
     reason: res.ok ? undefined : res.reason
   };
+}
+
+export async function fetchReviewIntelligenceFromExtension(
+  extensionId?: string
+): Promise<{ ok: boolean; records: Record<string, Record<string, unknown>>; reason?: string }> {
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    records?: Record<string, Record<string, unknown>>;
+    error?: string;
+  }>({ action: 'GET_REVIEW_INTELLIGENCE' }, extensionId);
+  if (!res.ok || !res.data?.success) {
+    return { ok: false, records: {}, reason: res.reason || res.data?.error };
+  }
+  return { ok: true, records: res.data.records || {} };
 }

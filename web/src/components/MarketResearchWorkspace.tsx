@@ -114,7 +114,9 @@ export function MarketResearchWorkspace() {
     openRoasModal,
     openProjectPickerModal,
     openCopilotWithPrompt,
-    setActivePageContext
+    setActivePageContext,
+    subscription,
+    openUpgradeModal
   } = useWorkspace();
 
   const [compareId, setCompareId] = useState('');
@@ -551,6 +553,21 @@ export function MarketResearchWorkspace() {
             </button>
           </div>
         </div>
+
+        {!subscription.isPro && (
+          <div className="ledger-subcard px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs border-[#D44318]/25 bg-[#FFF8F5]">
+            <span className="text-[#52524C]">
+              <strong className="text-[#1A1918]">Paket Gratis:</strong> Riset Pasar hingga {subscription.quotas.maxMarketProductsPerSession} produk per sesi. Upgrade ke Pro untuk panen 200+ produk dan analisis tanpa batas.
+            </span>
+            <button
+              type="button"
+              onClick={() => openUpgradeModal('Upgrade ke Pro untuk panen Riset Pasar hingga 200+ produk per sesi.')}
+              className="font-semibold text-[#D44318] hover:underline shrink-0 text-left sm:text-right"
+            >
+              Upgrade ke Pro
+            </button>
+          </div>
+        )}
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-[#E6E6E0]">
           <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
