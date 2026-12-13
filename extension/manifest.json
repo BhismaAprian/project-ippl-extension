@@ -9,8 +9,7 @@
         "storage",
         "scripting",
         "sidePanel",
-        "alarms",
-        "notifications"
+        "alarms"
     ],
     "externally_connectable": {
         "matches": [
