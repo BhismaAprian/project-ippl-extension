@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { EditorialReveal } from '@/components/EditorialMotion';
 import { HeroInteractiveSandbox } from '@/components/HeroInteractiveSandbox';
+import { CHROME_WEB_STORE_URL } from '@/lib/extension-bridge';
 
 const MARKETPLACES = [
   { name: 'Shopee', color: '#EE4D2D' },
@@ -180,10 +181,15 @@ export default function LandingPage() {
             <Link href="/dashboard" className="btn-secondary text-xs min-h-[38px] px-4">
               Buka Dashboard
             </Link>
-            <Link href="/dashboard" className="btn-primary text-xs min-h-[38px] px-4 hidden sm:inline-flex">
+            <a
+              href={CHROME_WEB_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary text-xs min-h-[38px] px-4 hidden sm:inline-flex"
+            >
               <Chrome className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Pasang Ekstensi Chrome</span>
-            </Link>
+            </a>
           </div>
         </div>
       </header>
@@ -221,13 +227,19 @@ export default function LandingPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/dashboard" className="btn-primary text-sm min-h-[46px] px-6">
+              <a
+                href={CHROME_WEB_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary text-sm min-h-[46px] px-6"
+              >
+                <Chrome className="w-4 h-4" aria-hidden="true" />
+                <span>Pasang Ekstensi Gratis</span>
+              </a>
+              <Link href="/dashboard" className="btn-secondary text-sm min-h-[46px] px-5">
                 <span>Coba Dashboard Sekarang</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
-              <a href="#cara-kerja" className="btn-secondary text-sm min-h-[46px] px-5">
-                Lihat Simulasi Langsung
-              </a>
             </div>
 
             {/* 3 Tabular Proof Numbers */}
@@ -483,8 +495,8 @@ export default function LandingPage() {
                     ))}
                   </ul>
                 </div>
-                <Link href="/login?next=%2Fdashboard" className="btn-secondary w-full text-xs min-h-[42px]">
-                  Masuk Akun untuk Akses Awal
+                <Link href="/pricing" className="btn-secondary w-full text-xs min-h-[42px]">
+                  Lihat Paket Pro &amp; Uji Sandbox
                 </Link>
               </EditorialReveal>
             </div>
@@ -538,6 +550,18 @@ export default function LandingPage() {
             <span>· v1.13.0</span>
           </div>
           <div className="flex flex-wrap items-center gap-5 font-medium">
+            <a
+              href={CHROME_WEB_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-[#1A1918] transition-colors"
+            >
+              <Chrome className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+              <span>Chrome Web Store</span>
+            </a>
+            <Link href="/pricing" className="hover:text-[#1A1918] transition-colors">
+              Paket &amp; Harga
+            </Link>
             <Link href="/privacy" className="inline-flex items-center gap-1 hover:text-[#1A1918] transition-colors">
               <ShieldCheck className="w-3.5 h-3.5 text-[#166534]" aria-hidden="true" />
               <span>Kebijakan Privasi</span>

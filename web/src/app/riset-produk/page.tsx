@@ -37,7 +37,7 @@ import {
   type MatchedProductReviewBundle,
   type ShopAspectId
 } from '@/lib/review-intelligence-store';
-import type { WebSellerProjectProduct } from '@/lib/extension-bridge';
+import { CHROME_WEB_STORE_URL, type WebSellerProjectProduct } from '@/lib/extension-bridge';
 import { saveCompetitorLabTarget } from '@/lib/session-store';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
 import { ProductThumbnail } from '@/components/ProductThumbnail';
@@ -70,6 +70,12 @@ export default function RisetProdukPage() {
     updateProductInProject,
     deleteProject,
     reviewIntelligenceMap,
+    reviewQueueStatus,
+    startProjectReviewHarvest,
+    cancelProjectReviewHarvest,
+    harvestSingleProductReviews,
+    openProductMarketplaceToHarvest,
+    refreshExtensionData,
     openRoasModal,
     openCopilotWithPrompt,
     setActivePageContext,
@@ -109,6 +115,7 @@ export default function RisetProdukPage() {
   const [loadingArbTitle, setLoadingArbTitle] = useState<string>('');
   const [titleModalOpen, setTitleModalOpen] = useState(false);
   const [titleSeedProduct, setTitleSeedProduct] = useState<WebSellerProjectProduct | null>(null);
+  const [directHarvestNotice, setDirectHarvestNotice] = useState<string | null>(null);
 
   const availableKeywords = useMemo(() => {
     const set = new Set<string>();
@@ -280,24 +287,81 @@ export default function RisetProdukPage() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  const unharvestedProducts = useMemo(
+    () =>
+      (activeProject?.products || []).filter((p) => {
+        const b = reviewBundlesById.get(p.id);
+        return (b?.totalCount || 0) === 0 && p.reviewHarvestStatus !== 'harvested';
+      }),
+    [activeProject, reviewBundlesById]
+  );
+
+  async function handleDirectMarketplaceHarvest(item: WebSellerProjectProduct) {
+    if (!activeProject) return;
+    const res = await openProductMarketplaceToHarvest(activeProject.id, item);
+    if (res.ok) {
+      setDirectHarvestNotice(
+        `Tab marketplace dibuka untuk "${item.title.slice(0, 65)}". Ulasan akan dipanen otomatis di halaman produk, lalu status kartu ini otomatis terbarui saat Anda kembali ke tab ini.`
+      );
+    }
+  }
+
+  function handleBatchHarvestReviews() {
+    if (!activeProject) return;
+    const targets = unharvestedProducts.length > 0 ? unharvestedProducts : activeProject.products || [];
+    if (targets.length === 0) return;
+    void startProjectReviewHarvest(
+      activeProject.id,
+      targets.map((p) => ({
+        id: p.id,
+        url: p.url,
+        title: p.title,
+        marketplace: p.marketplace,
+        imageUrl: p.imageUrl || null
+      }))
+    );
+  }
+
   async function handleGenerateListing(product: WebSellerProjectProduct) {
     setGeneratingForUrl(product.url);
     setListingError(null);
     try {
+      const bundle = reviewBundlesById.get(product.id);
+      let seedLow = product.lowStarReviews || [];
+      let seedPos = product.positiveReviews || [];
+      const hasAnyReview = (bundle?.totalCount || 0) > 0 || seedLow.length > 0 || seedPos.length > 0;
+      if (!hasAnyReview && activeProject) {
+        await harvestSingleProductReviews(activeProject.id, product);
+      }
+      const combinedBundleReviews = bundle?.reviews || [];
+      const reviewsPayload =
+        combinedBundleReviews.length > 0
+          ? combinedBundleReviews.map((r) => ({
+              text: r.comment,
+              starRating: r.rating || 2,
+              variant: r.variant || null
+            }))
+          : seedLow.map((r) => ({
+              text: r.text,
+              starRating: r.starRating || 2,
+              variant: r.variant || null
+            }));
+
       const res = await fetch('/api/ai/review-auditor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           productTitle: product.title,
+          entityType: 'product',
+          sourceUrl: product.url,
+          storedImageUrl: product.storedImageUrl || product.imageUrl || null,
+          persistToDb: true,
+          autoFetchReviews: reviewsPayload.length === 0,
           marketplace: product.marketplace,
           price: product.price,
           marketMedianPrice: avgPrice || product.price,
-          reviews: (product.lowStarReviews || []).map((r) => ({
-            text: r.text,
-            starRating: r.starRating || 2,
-            variant: r.variant || null
-          })),
-          positiveReviews: (product.positiveReviews || []).map((r) => ({
+          reviews: reviewsPayload,
+          positiveReviews: seedPos.map((r) => ({
             text: r.text,
             starRating: r.starRating || 5,
             variant: r.variant || null
@@ -425,6 +489,19 @@ export default function RisetProdukPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleBatchHarvestReviews}
+              disabled={!activeProject || (activeProject.products?.length || 0) === 0 || reviewQueueStatus?.status === 'running'}
+              className="btn-secondary text-xs min-h-[40px] px-4"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+              <span>
+                {reviewQueueStatus?.status === 'running'
+                  ? `Panen ulasan (${Math.min(reviewQueueStatus.processed + 1, reviewQueueStatus.total)}/${reviewQueueStatus.total})...`
+                  : `Panen Ulasan Semua Produk${unharvestedProducts.length > 0 ? ` (${unharvestedProducts.length})` : ''}`}
+              </span>
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -577,6 +654,137 @@ export default function RisetProdukPage() {
           </div>
         )}
       </section>
+
+      {/* Direct Marketplace Harvest Notice Banner */}
+      {directHarvestNotice && (
+        <section
+          role="status"
+          aria-live="polite"
+          className="ledger-card p-4 bg-[#F9F9F7] border-[#D44318]/30 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span className="text-[#161615] font-medium">{directHarvestNotice}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void refreshExtensionData()}
+              className="btn-secondary text-[11px] min-h-[32px] px-3"
+            >
+              Segarkan Sekarang
+            </button>
+            <button
+              type="button"
+              onClick={() => setDirectHarvestNotice(null)}
+              className="text-[11px] font-semibold text-[#52524C] hover:text-[#161615]"
+            >
+              Tutup
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Live Review Harvest Queue Progress Banner (Jalur Utama Tab PDP Ekstensi) */}
+      {reviewQueueStatus && reviewQueueStatus.status !== 'idle' && (
+        <section
+          aria-live="polite"
+          className={`ledger-card p-4 space-y-2.5 text-xs ${
+            reviewQueueStatus.status === 'blocked'
+              ? 'border-red-200 bg-[#FDECEC]'
+              : reviewQueueStatus.status === 'extension_required'
+                ? 'border-amber-200 bg-[#FEF3C7]'
+                : reviewQueueStatus.status === 'completed'
+                  ? 'border-emerald-200 bg-[#EBF7EE]'
+                  : 'bg-white'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-0.5">
+              <strong className="text-[#161615] block">
+                {reviewQueueStatus.status === 'running'
+                  ? `Panen ulasan: ${Math.min(reviewQueueStatus.processed + 1, Math.max(1, reviewQueueStatus.total))}/${reviewQueueStatus.total} produk (Antrean 1-Tab PDP Ekstensi)`
+                  : reviewQueueStatus.status === 'extension_required'
+                    ? 'Ekstensi Chrome Belum Terhubung untuk Panen Tab PDP'
+                    : reviewQueueStatus.status === 'blocked'
+                      ? (reviewQueueStatus.blockedCode === 'LOGIN_REQUIRED'
+                          ? 'Antrean Panen Dihentikan (Marketplace Meminta Login)'
+                          : 'Antrean Panen Dihentikan Otomatis (CAPTCHA / Verifikasi Terdeteksi)')
+                      : reviewQueueStatus.status === 'cancelled'
+                        ? `Antrean Panen Dibatalkan (${reviewQueueStatus.processed}/${reviewQueueStatus.total} diproses)`
+                        : `Panen Ulasan Selesai (${reviewQueueStatus.succeeded} berhasil${reviewQueueStatus.skippedCache > 0 ? `, ${reviewQueueStatus.skippedCache} dari cache 24 jam` : ''})`}
+              </strong>
+              {reviewQueueStatus.status === 'running' && reviewQueueStatus.currentItem && (
+                <p className="text-[11px] text-[#52524C] truncate max-w-xl">
+                  Membuka tab PDP: {reviewQueueStatus.currentItem.title}
+                </p>
+              )}
+              {reviewQueueStatus.status === 'blocked' && reviewQueueStatus.blockedReason && (
+                <p className="text-[11px] text-[#B91C1C]">{reviewQueueStatus.blockedReason}</p>
+              )}
+              {reviewQueueStatus.status === 'extension_required' && reviewQueueStatus.blockedReason && (
+                <p className="text-[11px] text-[#92400E] leading-relaxed">{reviewQueueStatus.blockedReason}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {reviewQueueStatus.status === 'running' && (
+                <button
+                  type="button"
+                  onClick={() => void cancelProjectReviewHarvest()}
+                  className="btn-secondary text-xs min-h-[34px] px-3.5"
+                >
+                  Hentikan
+                </button>
+              )}
+              {reviewQueueStatus.status === 'extension_required' && (
+                <>
+                  <a
+                    href={CHROME_WEB_STORE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary text-xs min-h-[34px] px-3.5"
+                  >
+                    Pasang Ekstensi Gratis
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void refreshExtensionData()}
+                    className="btn-secondary text-xs min-h-[34px] px-3.5"
+                  >
+                    Coba Sambungkan Ulang Ekstensi
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          {reviewQueueStatus.status === 'extension_required' &&
+            Array.isArray(reviewQueueStatus.pendingDirectItems) &&
+            reviewQueueStatus.pendingDirectItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-amber-200/80">
+                <span className="text-[11px] font-semibold text-[#92400E]">Buka tab PDP langsung:</span>
+                {reviewQueueStatus.pendingDirectItems.slice(0, 4).map((it) => (
+                  <a
+                    key={it.id}
+                    href={it.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white border border-amber-300 text-[11px] font-semibold text-[#161615] hover:border-[#161615] max-w-[220px] truncate"
+                  >
+                    <span className="truncate">{it.title}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ))}
+              </div>
+            )}
+          {reviewQueueStatus.status === 'running' && reviewQueueStatus.total > 0 && (
+            <div className="h-2 w-full rounded-full hatch-neutral overflow-hidden">
+              <div
+                className="h-full hatch-vermilion rounded-full transition-all"
+                style={{
+                  width: `${Math.max(8, Math.round((reviewQueueStatus.processed / reviewQueueStatus.total) * 100))}%`
+                }}
+              />
+            </div>
+          )}
+        </section>
+      )}
 
       {!activeProject ? (
         <section className="ledger-card p-8 text-center space-y-3">
@@ -1056,6 +1264,8 @@ export default function RisetProdukPage() {
                         )
                       : null;
 
+                    const isReadyForReviews =
+                      (revBundle?.totalCount || 0) > 0 || item.reviewHarvestStatus === 'harvested';
                     return (
                       <article
                         key={item.id}
@@ -1081,18 +1291,27 @@ export default function RisetProdukPage() {
                               <Link
                                 href={detailReviewsHref}
                                 className={`px-2 py-0.5 rounded-[8px] border text-[10px] font-semibold tabular-nums inline-flex items-center gap-1 transition-colors ${
-                                  (revBundle?.complaintCount || 0) > 0
+                                  item.reviewHarvestStatus === 'blocked' && (revBundle?.totalCount || 0) === 0
                                     ? 'bg-[#FDECEC] text-[#B91C1C] border-red-200 hover:border-[#B91C1C]'
-                                    : (revBundle?.totalCount || 0) > 0
-                                      ? 'bg-[#F7F7F5] text-[#161615] border-[#E7E6E1] hover:border-[#161615]'
-                                      : 'bg-[#F7F7F5] text-[#787871] border-[#E7E6E1] hover:text-[#161615]'
+                                    : (revBundle?.totalCount || 0) > 0 ||
+                                        item.reviewHarvestStatus === 'harvested' ||
+                                        item.reviewHarvestStatus === 'enriched_exa' ||
+                                        item.reviewHarvestStatus === 'exa_enriched'
+                                      ? 'bg-[#EBF7EE] text-[#166534] border-emerald-200 hover:border-[#166534]'
+                                      : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0] hover:text-[#161615]'
                                 }`}
                               >
                                 <MessageSquareText className="w-3 h-3" aria-hidden="true" />
                                 <span>
-                                  {(revBundle?.totalCount || 0) > 0
-                                    ? `${revBundle?.complaintCount || 0} keluhan · ${revBundle?.totalCount || 0} ulasan`
-                                    : 'Cek ulasan'}
+                                  {item.reviewHarvestStatus === 'blocked' && (revBundle?.totalCount || 0) === 0
+                                    ? 'Ulasan: Diblokir CAPTCHA'
+                                    : (revBundle?.totalCount || 0) > 0
+                                      ? `Ulasan: Siap (${revBundle?.totalCount || 0} ulasan)`
+                                      : item.reviewHarvestStatus === 'harvested' ||
+                                          item.reviewHarvestStatus === 'enriched_exa' ||
+                                          item.reviewHarvestStatus === 'exa_enriched'
+                                        ? 'Ulasan: Siap (0 ulasan)'
+                                        : 'Ulasan: Belum dipanen'}
                                 </span>
                               </Link>
                             </div>
@@ -1149,6 +1368,23 @@ export default function RisetProdukPage() {
                               <span>Buka Detail Produk</span>
                               <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                             </Link>
+                            <button
+                              type="button"
+                              onClick={() => void handleDirectMarketplaceHarvest(item)}
+                              className={`inline-flex items-center gap-1.5 rounded-full border text-[11px] font-semibold px-3 py-1.5 min-h-[36px] transition-colors ${
+                                isReadyForReviews
+                                  ? 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0] hover:text-[#161615] hover:border-[#161615]'
+                                  : 'bg-[#FFF8F5] text-[#161615] border-[#D44318]/45 hover:border-[#D44318]'
+                              }`}
+                            >
+                              <MessageSquareText className="w-3 h-3 text-[#D44318]" aria-hidden="true" />
+                              <span>
+                                {isReadyForReviews
+                                  ? 'Perbarui Ulasan di Marketplace'
+                                  : 'Ke Marketplace & Ambil Ulasan'}
+                              </span>
+                              <ExternalLink className="w-3 h-3 opacity-75" aria-hidden="true" />
+                            </button>
                             <button
                               type="button"
                               disabled={loadingArbUrl === item.url}

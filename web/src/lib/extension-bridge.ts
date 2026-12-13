@@ -62,6 +62,8 @@ export interface WebKeywordSession {
   source?: 'extension' | 'cloud' | 'local' | 'sample';
 }
 
+export type ReviewHarvestStatus = 'pending' | 'enriched_exa' | 'exa_enriched' | 'harvested' | 'blocked';
+
 export interface WebSellerProjectProduct {
   id: string;
   url: string;
@@ -93,6 +95,9 @@ export interface WebSellerProjectProduct {
     starRating?: number;
     variant?: string | null;
   }>;
+  ratingDistribution?: Record<'1' | '2' | '3' | '4' | '5', number> | null;
+  reviewHarvestStatus?: ReviewHarvestStatus;
+  reviewHarvestedAt?: string | null;
   crossMarketSpread?: {
     checkedAt: string;
     minPrice: number;
@@ -316,8 +321,188 @@ function getChromeRuntime(): ChromeRuntimeLike | null {
   return win.chrome?.runtime?.sendMessage ? win.chrome.runtime : null;
 }
 
+export const DEFAULT_CWS_EXTENSION_ID = 'jjagejcpjgikghogaoehdnedanbjoipm';
+export const CHROME_WEB_STORE_URL = `https://chromewebstore.google.com/detail/shopping-intelligence/${DEFAULT_CWS_EXTENSION_ID}`;
+
+let windowBridgeInitialized = false;
+let windowBridgeReady = false;
+let windowBridgeExtensionId: string | null = null;
+const pendingBridgeRequests = new Map<
+  string,
+  {
+    resolve: (res: { ok: boolean; data?: unknown; reason?: string }) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+const bridgeReadyListeners = new Set<(extensionId: string) => void>();
+const bridgeAuthSyncListeners = new Set<(extensionId: string) => void>();
+
+export function initWindowExtensionBridge(): void {
+  if (typeof window === 'undefined' || windowBridgeInitialized) return;
+  windowBridgeInitialized = true;
+
+  window.addEventListener('message', (event: MessageEvent) => {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const data = event.data as Record<string, unknown> | null;
+    if (!data || data.source !== 'si-ext-bridge') return;
+
+    if (data.type === 'SI_EXT_READY') {
+      windowBridgeReady = true;
+      const extId = String(data.extensionId || '').trim();
+      if (extId) {
+        windowBridgeExtensionId = extId;
+        saveExtensionId(extId);
+      }
+      for (const listener of Array.from(bridgeReadyListeners)) {
+        try {
+          listener(extId || resolveExtensionId());
+        } catch {
+          // Abaikan error listener individual
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'SI_EXT_REQUEST_AUTH_SYNC') {
+      windowBridgeReady = true;
+      const extId = String(data.extensionId || '').trim();
+      if (extId) {
+        windowBridgeExtensionId = extId;
+        saveExtensionId(extId);
+      }
+      for (const listener of Array.from(bridgeAuthSyncListeners)) {
+        try {
+          listener(extId || resolveExtensionId());
+        } catch {
+          // Abaikan error listener individual
+        }
+      }
+      return;
+    }
+
+    if (data.type === 'SI_EXT_RESPONSE') {
+      const requestId = String(data.requestId || '');
+      const pending = pendingBridgeRequests.get(requestId);
+      if (!pending) return;
+      clearTimeout(pending.timer);
+      pendingBridgeRequests.delete(requestId);
+      pending.resolve({
+        ok: Boolean(data.ok),
+        data: data.data,
+        reason: typeof data.reason === 'string' ? data.reason : undefined
+      });
+    }
+  });
+
+  try {
+    window.postMessage(
+      { source: 'si-web-app', type: 'SI_WEB_PING_BRIDGE' },
+      window.location.origin
+    );
+  } catch {
+    // Abaikan jika postMessage tidak tersedia
+  }
+}
+
+export function subscribeExtensionBridgeEvents(handlers: {
+  onReady?: (extensionId: string) => void;
+  onAuthSyncRequested?: (extensionId: string) => void;
+}): () => void {
+  if (typeof window === 'undefined') return () => {};
+  initWindowExtensionBridge();
+  if (handlers.onReady) {
+    bridgeReadyListeners.add(handlers.onReady);
+    if (windowBridgeReady && windowBridgeExtensionId) {
+      const activeId = windowBridgeExtensionId;
+      queueMicrotask(() => {
+        try {
+          handlers.onReady?.(activeId);
+        } catch {
+          // Abaikan error callback
+        }
+      });
+    }
+  }
+  if (handlers.onAuthSyncRequested) {
+    bridgeAuthSyncListeners.add(handlers.onAuthSyncRequested);
+  }
+  try {
+    window.postMessage(
+      { source: 'si-web-app', type: 'SI_WEB_PING_BRIDGE' },
+      window.location.origin
+    );
+  } catch {
+    // Abaikan
+  }
+  return () => {
+    if (handlers.onReady) bridgeReadyListeners.delete(handlers.onReady);
+    if (handlers.onAuthSyncRequested) bridgeAuthSyncListeners.delete(handlers.onAuthSyncRequested);
+  };
+}
+
+export function notifyWebAuthSyncDone(status: {
+  synced: boolean;
+  loggedIn: boolean;
+  userId?: string | null;
+}): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.postMessage(
+      {
+        source: 'si-web-app',
+        type: 'SI_WEB_AUTH_SYNC_DONE',
+        synced: Boolean(status.synced),
+        loggedIn: Boolean(status.loggedIn),
+        userId: status.userId || null
+      },
+      window.location.origin
+    );
+  } catch {
+    // Abaikan
+  }
+}
+
+function sendViaWindowBridge<T>(
+  payload: Record<string, unknown>,
+  timeoutMs = 4500
+): Promise<{ ok: boolean; data?: T; reason?: string }> {
+  if (typeof window === 'undefined') {
+    return Promise.resolve({ ok: false, reason: 'WINDOW_UNAVAILABLE' });
+  }
+  initWindowExtensionBridge();
+
+  const requestId = `si_req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingBridgeRequests.delete(requestId);
+      resolve({ ok: false, reason: 'BRIDGE_TIMEOUT' });
+    }, timeoutMs);
+
+    pendingBridgeRequests.set(requestId, {
+      resolve: (res) => resolve(res as { ok: boolean; data?: T; reason?: string }),
+      timer
+    });
+
+    try {
+      window.postMessage(
+        {
+          source: 'si-web-app',
+          type: 'SI_WEB_REQUEST',
+          requestId,
+          payload
+        },
+        window.location.origin
+      );
+    } catch (err) {
+      clearTimeout(timer);
+      pendingBridgeRequests.delete(requestId);
+      resolve({ ok: false, reason: (err as Error).message });
+    }
+  });
+}
+
 /**
- * Menyimpan Extension ID hasil auto-discovery (?extId=) atau input manual ke localStorage.
+ * Menyimpan Extension ID hasil auto-discovery (?extId= / SI_EXT_READY) atau input manual ke localStorage.
  */
 export function saveExtensionId(extensionId: string): void {
   if (typeof window === 'undefined') return;
@@ -332,12 +517,15 @@ export function saveExtensionId(extensionId: string): void {
 
 /**
  * Menentukan Extension ID aktif secara berurutan:
- * parameter fungsi -> query URL (?extId=) -> localStorage -> NEXT_PUBLIC_EXTENSION_ID.
+ * parameter fungsi -> bridge auto-discovery -> query URL (?extId=) -> localStorage -> NEXT_PUBLIC_EXTENSION_ID -> DEFAULT_CWS_EXTENSION_ID.
  */
 export function resolveExtensionId(explicitId?: string): string {
   if (explicitId && explicitId.trim()) {
     saveExtensionId(explicitId.trim());
     return explicitId.trim();
+  }
+  if (windowBridgeExtensionId && windowBridgeExtensionId.trim()) {
+    return windowBridgeExtensionId.trim();
   }
   if (typeof window !== 'undefined') {
     try {
@@ -352,17 +540,16 @@ export function resolveExtensionId(explicitId?: string): string {
         return fromStorage.trim();
       }
     } catch {
-      // Lanjut ke env fallback
+      // Lanjut ke env / CWS default fallback
     }
   }
-  return String(process.env.NEXT_PUBLIC_EXTENSION_ID || '').trim();
+  return String(process.env.NEXT_PUBLIC_EXTENSION_ID || DEFAULT_CWS_EXTENSION_ID).trim();
 }
 
-function sendExternalMessage<T>(
+function sendViaChromeRuntime<T>(
   payload: Record<string, unknown>,
-  extensionId?: string
+  targetId: string
 ): Promise<{ ok: boolean; data?: T; reason?: string }> {
-  const targetId = resolveExtensionId(extensionId);
   if (!targetId) {
     return Promise.resolve({ ok: false, reason: 'EXTENSION_ID_NOT_SET' });
   }
@@ -386,10 +573,43 @@ function sendExternalMessage<T>(
   });
 }
 
+async function sendExternalMessage<T>(
+  payload: Record<string, unknown>,
+  extensionId?: string
+): Promise<{ ok: boolean; data?: T; reason?: string }> {
+  initWindowExtensionBridge();
+
+  if (windowBridgeReady) {
+    const bridgeRes = await sendViaWindowBridge<T>(payload, 4500);
+    if (bridgeRes.ok) return bridgeRes;
+  }
+
+  const targetId = resolveExtensionId(extensionId);
+  const runtimeRes = await sendViaChromeRuntime<T>(payload, targetId);
+  if (runtimeRes.ok) return runtimeRes;
+
+  // Fallback otomatis ke window bridge apabila ID lokal unpacked berbeda dari DEFAULT_CWS_EXTENSION_ID
+  const fallbackBridgeRes = await sendViaWindowBridge<T>(payload, 1800);
+  if (fallbackBridgeRes.ok) return fallbackBridgeRes;
+
+  return runtimeRes;
+}
+
 export async function pingExtension(
   extensionId?: string
-): Promise<{ connected: boolean; version?: string; extensionId?: string; reason?: string }> {
-  const res = await sendExternalMessage<{ success?: boolean; version?: string; extensionId?: string }>(
+): Promise<{
+  connected: boolean;
+  version?: string;
+  extensionId?: string;
+  cacheOwnerUserId?: string | null;
+  reason?: string;
+}> {
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    version?: string;
+    extensionId?: string;
+    cacheOwnerUserId?: string | null;
+  }>(
     { action: 'PING_EXTENSION' },
     extensionId
   );
@@ -399,7 +619,8 @@ export async function pingExtension(
   return {
     connected: true,
     version: res.data.version,
-    extensionId: res.data.extensionId || resolveExtensionId(extensionId)
+    extensionId: res.data.extensionId || resolveExtensionId(extensionId),
+    cacheOwnerUserId: res.data.cacheOwnerUserId ?? null
   };
 }
 
@@ -704,4 +925,171 @@ export async function fetchReviewIntelligenceFromExtension(
     return { ok: false, records: {}, reason: res.reason || res.data?.error };
   }
   return { ok: true, records: res.data.records || {} };
+}
+
+export interface ReviewQueueItemInput {
+  id: string;
+  url: string;
+  title: string;
+  marketplace: string;
+  imageUrl?: string | null;
+}
+
+export interface ExtensionReviewQueueStatus {
+  status: 'idle' | 'running' | 'completed' | 'cancelled' | 'blocked' | 'extension_required';
+  projectId: string | null;
+  total: number;
+  processed: number;
+  succeeded: number;
+  skippedCache: number;
+  failed: number;
+  currentItem: {
+    id: string;
+    url: string;
+    title: string;
+    marketplace: string;
+  } | null;
+  blockedReason: string | null;
+  blockedCode?: 'LOGIN_REQUIRED' | 'BLOCKED' | 'EXTENSION_NOT_CONNECTED' | string | null;
+  pendingDirectItems?: Array<{ id: string; url: string; title: string; marketplace: string }>;
+  startedAt: string | null;
+  updatedAt: string;
+  mode?: 'extension' | 'extension-required';
+}
+
+export async function enqueueProjectReviewsInExtension(
+  projectId: string,
+  items: ReviewQueueItemInput[],
+  extensionId?: string
+): Promise<{ ok: boolean; enqueuedCount: number; status: ExtensionReviewQueueStatus | null; reason?: string }> {
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    ok?: boolean;
+    enqueuedCount?: number;
+    status?: ExtensionReviewQueueStatus | null;
+    error?: string;
+  }>(
+    {
+      action: 'ENQUEUE_PROJECT_REVIEWS',
+      projectId,
+      items
+    },
+    extensionId
+  );
+  if (!res.ok || (!res.data?.success && !res.data?.ok)) {
+    return {
+      ok: false,
+      enqueuedCount: 0,
+      status: null,
+      reason: res.reason || res.data?.error
+    };
+  }
+  return {
+    ok: true,
+    enqueuedCount: Number(res.data?.enqueuedCount) || 0,
+    status: res.data?.status || null
+  };
+}
+
+export async function fetchReviewQueueStatusFromExtension(
+  extensionId?: string
+): Promise<{ ok: boolean; status: ExtensionReviewQueueStatus | null; reason?: string }> {
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    ok?: boolean;
+    status?: ExtensionReviewQueueStatus | null;
+    error?: string;
+  }>({ action: 'GET_REVIEW_QUEUE_STATUS' }, extensionId);
+  if (!res.ok || (!res.data?.success && !res.data?.ok)) {
+    return { ok: false, status: null, reason: res.reason || res.data?.error };
+  }
+  return { ok: true, status: res.data?.status || null };
+}
+
+export async function cancelReviewQueueInExtension(
+  extensionId?: string
+): Promise<{ ok: boolean; status: ExtensionReviewQueueStatus | null; reason?: string }> {
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    ok?: boolean;
+    status?: ExtensionReviewQueueStatus | null;
+    error?: string;
+  }>({ action: 'CANCEL_REVIEW_QUEUE' }, extensionId);
+  if (!res.ok || (!res.data?.success && !res.data?.ok)) {
+    return { ok: false, status: null, reason: res.reason || res.data?.error };
+  }
+  return { ok: true, status: res.data?.status || null };
+}
+
+export interface OpenMarketplaceHarvestPayload {
+  projectId: string;
+  productId: string;
+  url: string;
+  title: string;
+  marketplace: string;
+  dashboardOrigin?: string;
+}
+
+export function buildDirectHarvestFallbackUrl(payload: OpenMarketplaceHarvestPayload): string {
+  const base = String(payload.url || '').trim().split('#')[0];
+  if (!base) return '';
+  const hashParams = new URLSearchParams();
+  hashParams.set('si_harvest_review', '1');
+  if (payload.projectId) hashParams.set('projectId', payload.projectId);
+  if (payload.productId) hashParams.set('productId', payload.productId);
+  if (payload.dashboardOrigin) hashParams.set('dashboardOrigin', payload.dashboardOrigin);
+  return `${base}#${hashParams.toString()}`;
+}
+
+export async function openMarketplaceToHarvestReviews(
+  payload: OpenMarketplaceHarvestPayload,
+  extensionId?: string
+): Promise<{ ok: boolean; via: 'extension' | 'hash-fallback'; url: string; reason?: string }> {
+  const dashboardOrigin =
+    payload.dashboardOrigin ||
+    (typeof window !== 'undefined' ? window.location.origin : '');
+  const enrichedPayload: OpenMarketplaceHarvestPayload = {
+    ...payload,
+    dashboardOrigin
+  };
+  const fallbackUrl = buildDirectHarvestFallbackUrl(enrichedPayload);
+
+  const res = await sendExternalMessage<{
+    success?: boolean;
+    ok?: boolean;
+    url?: string;
+    error?: string;
+  }>(
+    {
+      action: 'OPEN_PDP_AND_HARVEST_REVIEWS',
+      ...enrichedPayload
+    },
+    extensionId
+  );
+
+  if (res.ok && (res.data?.success || res.data?.ok)) {
+    return {
+      ok: true,
+      via: 'extension',
+      url: res.data?.url || fallbackUrl
+    };
+  }
+
+  // Fallback aman: buka tab PDP dengan hash #si_harvest_review=1 agar pdp-action-bar.js tetap panen mandiri
+  if (typeof window !== 'undefined' && fallbackUrl) {
+    window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+    return {
+      ok: true,
+      via: 'hash-fallback',
+      url: fallbackUrl,
+      reason: res.reason || res.data?.error
+    };
+  }
+
+  return {
+    ok: false,
+    via: 'hash-fallback',
+    url: fallbackUrl,
+    reason: res.reason || 'WINDOW_UNAVAILABLE'
+  };
 }

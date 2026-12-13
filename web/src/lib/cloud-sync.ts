@@ -566,7 +566,8 @@ export async function pullAndMergeCloudWorkspace(
     keywordHistory: Record<string, KeywordHistorySnapshot[]>;
     shopHistory: Record<string, ShopHistorySnapshot[]>;
     reviewIntelligence?: Record<string, ReviewIntelligenceRecord>;
-  }
+  },
+  options: { allowLocalUpload?: boolean } = {}
 ): Promise<{
   ok: boolean;
   sessions: WebKeywordSession[];
@@ -584,8 +585,19 @@ export async function pullAndMergeCloudWorkspace(
     shopHistory: number;
   };
 }> {
-  const realLocal = filterSyncableWorkspaceState(localState);
-  const localReviewMap = localState.reviewIntelligence || loadLocalReviewIntelligence();
+  const allowLocalUpload = options.allowLocalUpload !== false;
+  const realLocal = allowLocalUpload
+    ? filterSyncableWorkspaceState(localState)
+    : {
+        sessions: [] as WebKeywordSession[],
+        projects: [] as WebSellerProject[],
+        shops: [] as WebShopResearchSnapshot[],
+        keywordHistory: {} as Record<string, KeywordHistorySnapshot[]>,
+        shopHistory: {} as Record<string, ShopHistorySnapshot[]>
+      };
+  const localReviewMap = allowLocalUpload
+    ? (localState.reviewIntelligence || loadLocalReviewIntelligence())
+    : {};
 
   if (!supabase || !userId) {
     return {
@@ -751,13 +763,17 @@ export async function pullAndMergeCloudWorkspace(
       }
     }
 
-    const mergedSessionsRes = mergeByUpdatedAt(realLocal.sessions, cloudSessions);
-    const mergedProjectsRes = mergeByUpdatedAt(realLocal.projects, cloudProjects);
-    const mergedShopsRes = mergeByUpdatedAt(realLocal.shops, cloudShops);
+    const uploadableLocalSessions = realLocal.sessions.filter((s) => s.source !== 'cloud');
+    const uploadableLocalProjects = realLocal.projects.filter((p) => p.source !== 'cloud');
+    const uploadableLocalShops = realLocal.shops.filter((sh) => sh.source !== 'cloud');
+
+    const mergedSessionsRes = mergeByUpdatedAt(uploadableLocalSessions, cloudSessions);
+    const mergedProjectsRes = mergeByUpdatedAt(uploadableLocalProjects, cloudProjects);
+    const mergedShopsRes = mergeByUpdatedAt(uploadableLocalShops, cloudShops);
     const mergedKwHistRes = mergeHistoryByCapturedAt(realLocal.keywordHistory, cloudKwHistory);
     const mergedShopHistRes = mergeHistoryByCapturedAt(realLocal.shopHistory, cloudShopHistory);
 
-    if (mergedSessionsRes.toUpload.length > 0) {
+    if (allowLocalUpload && mergedSessionsRes.toUpload.length > 0) {
       await supabase
         .from('keyword_sessions')
         .upsert(
@@ -765,7 +781,7 @@ export async function pullAndMergeCloudWorkspace(
           { onConflict: 'user_id,session_key' }
         );
     }
-    if (mergedProjectsRes.toUpload.length > 0) {
+    if (allowLocalUpload && mergedProjectsRes.toUpload.length > 0) {
       await supabase
         .from('seller_projects')
         .upsert(
@@ -773,7 +789,7 @@ export async function pullAndMergeCloudWorkspace(
           { onConflict: 'user_id,project_id' }
         );
     }
-    if (mergedShopsRes.toUpload.length > 0) {
+    if (allowLocalUpload && mergedShopsRes.toUpload.length > 0) {
       await supabase
         .from('shop_research_snapshots')
         .upsert(
@@ -781,10 +797,12 @@ export async function pullAndMergeCloudWorkspace(
           { onConflict: 'user_id,shop_id' }
         );
     }
-    const histUploads = [
-      ...mergedKwHistRes.toUpload.map((u) => toHistoryRow(userId, 'keyword', u.entityKey, u.snapshot)),
-      ...mergedShopHistRes.toUpload.map((u) => toHistoryRow(userId, 'shop', u.entityKey, u.snapshot))
-    ];
+    const histUploads = allowLocalUpload
+      ? [
+          ...mergedKwHistRes.toUpload.map((u) => toHistoryRow(userId, 'keyword', u.entityKey, u.snapshot)),
+          ...mergedShopHistRes.toUpload.map((u) => toHistoryRow(userId, 'shop', u.entityKey, u.snapshot))
+        ]
+      : [];
     if (histUploads.length > 0) {
       await supabase
         .from('market_history_snapshots')
@@ -793,25 +811,28 @@ export async function pullAndMergeCloudWorkspace(
 
     const mergedReviews: Record<string, ReviewIntelligenceRecord> = { ...cloudReviewMap };
     const reviewsToUpload: ReviewIntelligenceRecord[] = [];
-    for (const [k, localRec] of Object.entries(localReviewMap)) {
-      const cloudRec = cloudReviewMap[k];
-      if (!cloudRec) {
-        mergedReviews[k] = localRec;
-        if ((localRec.reviews?.length || 0) > 0 || localRec.aiSummary?.executiveSummary) {
-          reviewsToUpload.push(localRec);
-        }
-      } else {
-        const merged = mergeReviewIntelligenceRecords(cloudRec, localRec);
-        mergedReviews[k] = merged;
-        const localMs = Date.parse(localRec.updatedAt || '') || 0;
-        const cloudMs = Date.parse(cloudRec.updatedAt || '') || 0;
-        if (localMs > cloudMs) {
-          reviewsToUpload.push(merged);
+    if (allowLocalUpload) {
+      for (const [k, localRec] of Object.entries(localReviewMap)) {
+        if (localRec?.source === 'cloud') continue;
+        const cloudRec = cloudReviewMap[k];
+        if (!cloudRec) {
+          mergedReviews[k] = localRec;
+          if ((localRec.reviews?.length || 0) > 0 || localRec.aiSummary?.executiveSummary) {
+            reviewsToUpload.push(localRec);
+          }
+        } else {
+          const merged = mergeReviewIntelligenceRecords(cloudRec, localRec);
+          mergedReviews[k] = merged;
+          const localMs = Date.parse(localRec.updatedAt || '') || 0;
+          const cloudMs = Date.parse(cloudRec.updatedAt || '') || 0;
+          if (localMs > cloudMs) {
+            reviewsToUpload.push(merged);
+          }
         }
       }
-    }
-    for (const rec of reviewsToUpload.slice(0, 15)) {
-      await upsertReviewIntelligenceToCloud(supabase, userId, rec);
+      for (const rec of reviewsToUpload.slice(0, 15)) {
+        await upsertReviewIntelligenceToCloud(supabase, userId, rec);
+      }
     }
 
     return {

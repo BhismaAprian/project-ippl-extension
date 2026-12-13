@@ -22,8 +22,13 @@ import {
 } from '@/lib/supabase/client';
 import {
   clearExtensionAuthSession,
+  saveExtensionId,
   syncSessionToExtension
 } from '@/lib/extension-bridge';
+import {
+  clearAllWorkspaceLocalStorage,
+  setWorkspaceOwnerUserId
+} from '@/lib/session-store';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -61,7 +66,10 @@ export default function LoginPage() {
         setFromExtension(true);
       }
       urlExtId = params.get('extId') || '';
-      if (urlExtId) setExtensionId(urlExtId);
+      if (urlExtId) {
+        setExtensionId(urlExtId);
+        saveExtensionId(urlExtId);
+      }
     }
 
     if (devBypassEnabled) {
@@ -158,21 +166,40 @@ export default function LoginPage() {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    clearAllWorkspaceLocalStorage();
+    setWorkspaceOwnerUserId(null);
     await clearExtensionAuthSession(extensionId.trim() || undefined).catch(() => {});
     setUserId(null);
     setUserEmail(null);
     setUserName(null);
     setAccessToken(null);
-    setSyncMessage('Sesi keluar selesai; Chrome Extension kembali ke Mode Tamu.');
+    setSyncMessage('Sesi keluar selesai; data cache akun lokal & Chrome Extension sudah dibersihkan.');
   }
 
   async function handleSyncExtension() {
-    if (!accessToken) return;
+    const supabase = createSupabaseBrowserClient();
+    const freshSession = supabase ? (await supabase.auth.getSession()).data?.session : null;
+    const tokenToSync = freshSession?.access_token || accessToken;
+    if (!tokenToSync) return;
+    const meta = freshSession?.user?.user_metadata || {};
+    const fullName =
+      (meta.full_name as string | undefined) ||
+      (meta.name as string | undefined) ||
+      userName ||
+      undefined;
+    const avatarUrl =
+      (meta.avatar_url as string | undefined) ||
+      (meta.picture as string | undefined) ||
+      undefined;
     const res = await syncSessionToExtension(
       {
-        accessToken,
-        userEmail: userEmail || undefined,
-        userId: userId || undefined,
+        accessToken: tokenToSync,
+        refreshToken: freshSession?.refresh_token || undefined,
+        expiresAt: freshSession?.expires_at ?? null,
+        userEmail: freshSession?.user?.email || userEmail || undefined,
+        userId: freshSession?.user?.id || userId || undefined,
+        fullName,
+        avatarUrl,
         supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
         supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
       },

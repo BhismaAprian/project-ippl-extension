@@ -393,11 +393,61 @@ function normalizeComparableUrl(rawUrl: string | null | undefined): string {
     .toLowerCase();
 }
 
+export interface ShopeeProductPair {
+  shopId: string;
+  itemId: string;
+  canonicalKey: string;
+}
+
+export function extractShopeeProductPair(rawUrl: string | null | undefined): ShopeeProductPair | null {
+  const clean = normalizeComparableUrl(rawUrl);
+  if (!clean) return null;
+  const keyMatch = clean.match(/^shopee[:.](\d+)[.:](\d+)$/i);
+  if (keyMatch) {
+    return {
+      shopId: keyMatch[1],
+      itemId: keyMatch[2],
+      canonicalKey: `shopee:${keyMatch[1]}:${keyMatch[2]}`
+    };
+  }
+  if (!clean.includes('shopee.co.id')) return null;
+  const dashMatch = clean.match(/-i\.(\d+)\.(\d+)(?:$|[/?#])/i);
+  if (dashMatch) {
+    return {
+      shopId: dashMatch[1],
+      itemId: dashMatch[2],
+      canonicalKey: `shopee:${dashMatch[1]}:${dashMatch[2]}`
+    };
+  }
+  const prodMatch = clean.match(/\/product\/(\d+)\/(\d+)(?:$|[/?#])/i);
+  if (prodMatch) {
+    return {
+      shopId: prodMatch[1],
+      itemId: prodMatch[2],
+      canonicalKey: `shopee:${prodMatch[1]}:${prodMatch[2]}`
+    };
+  }
+  return null;
+}
+
+export function extractProductMatchKey(
+  rawUrl: string | null | undefined,
+  marketplace = ''
+): string {
+  const pair = extractShopeeProductPair(rawUrl);
+  if (pair) return pair.canonicalKey;
+  const clean = normalizeComparableUrl(rawUrl);
+  if (!clean) return '';
+  const mp = String(marketplace || '').toLowerCase().trim();
+  return mp ? `${mp}:${clean}` : clean;
+}
+
 export function matchProductReviewIntelligence(
   product: ProductReviewSourceLike,
   reviewIntelligenceMap: Record<string, ReviewIntelligenceRecord>
 ): MatchedProductReviewBundle {
   const cleanUrl = normalizeComparableUrl(product.url);
+  const targetMatchKey = extractProductMatchKey(product.url || product.id, product.marketplace || '');
   const cleanTitle = String(product.title || '').trim().toLowerCase();
   const primaryKey = makeReviewEntityKey(
     'product',
@@ -412,6 +462,12 @@ export function matchProductReviewIntelligence(
       records.find((rec) => {
         const recUrl = normalizeComparableUrl(rec.sourceUrl);
         if (cleanUrl && recUrl && recUrl === cleanUrl) return true;
+        if (targetMatchKey) {
+          const recMatchKey = extractProductMatchKey(rec.sourceUrl || rec.entityKey, rec.marketplace || '');
+          if (recMatchKey && recMatchKey === targetMatchKey) return true;
+          const pairInKey = extractShopeeProductPair(rec.entityKey);
+          if (pairInKey && pairInKey.canonicalKey === targetMatchKey) return true;
+        }
         const recKeyNorm = String(rec.entityKey || '').toLowerCase();
         if (cleanUrl && recKeyNorm.endsWith(cleanUrl)) return true;
         if (

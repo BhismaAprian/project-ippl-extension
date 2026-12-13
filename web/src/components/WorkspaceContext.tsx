@@ -11,21 +11,29 @@ import {
   type ReactNode
 } from 'react';
 import {
+  cancelReviewQueueInExtension,
   clearExtensionAuthSession,
+  enqueueProjectReviewsInExtension,
   fetchAllKeywordSessions,
   fetchKeywordHistoryFromExtension,
   fetchLatestPdpAudit,
   fetchReviewIntelligenceFromExtension,
+  fetchReviewQueueStatusFromExtension,
   fetchSellerProjectsFromExtension,
   fetchShopHistoryFromExtension,
   fetchShopResearchFromExtension,
+  notifyWebAuthSyncDone,
+  openMarketplaceToHarvestReviews,
   pingExtension,
   pushKeywordHistoryToExtension,
   pushShopHistoryToExtension,
   resolveExtensionId,
+  subscribeExtensionBridgeEvents,
   syncSellerProjectsToExtension,
   syncSessionToExtension,
+  type ExtensionReviewQueueStatus,
   type KeywordHistorySnapshot,
+  type ReviewQueueItemInput,
   type ShopHistorySnapshot,
   type WebKeywordSession,
   type WebPdpAuditSnapshot,
@@ -34,6 +42,8 @@ import {
   type WebShopResearchSnapshot
 } from '@/lib/extension-bridge';
 import {
+  clearAllWorkspaceLocalStorage,
+  getWorkspaceOwnerUserId,
   isSampleHistorySnapshot,
   isSampleKeywordSession,
   isSampleSellerProject,
@@ -56,7 +66,8 @@ import {
   saveLocalPdpAudit,
   saveLocalSellerProjects,
   saveLocalShopSnapshots,
-  saveShopHistoryLocal
+  saveShopHistoryLocal,
+  setWorkspaceOwnerUserId
 } from '@/lib/session-store';
 import {
   deleteKeywordSessionFromCloud,
@@ -72,6 +83,7 @@ import {
 import {
   computeRatingDistribution,
   computeSentimentScore,
+  extractProductMatchKey,
   loadLocalReviewIntelligence,
   makeReviewEntityKey,
   mergeReviewIntelligenceRecords,
@@ -82,8 +94,44 @@ import {
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import {
   DEFAULT_FREE_SUBSCRIPTION,
+  resolveSubscriptionSummary,
+  type PaymentTransactionSummary,
+  type SubscriptionPlan,
+  type SubscriptionStatus,
   type SubscriptionSummary
 } from '@/lib/subscription';
+
+const GUEST_SANDBOX_SUB_KEY = 'si_guest_sandbox_sub_v1';
+const GUEST_SANDBOX_TX_KEY = 'si_guest_sandbox_tx_v1';
+
+function loadGuestSandboxSubscription(): SubscriptionSummary {
+  if (typeof window === 'undefined') return DEFAULT_FREE_SUBSCRIPTION;
+  try {
+    const raw = window.localStorage.getItem(GUEST_SANDBOX_SUB_KEY);
+    if (!raw) return DEFAULT_FREE_SUBSCRIPTION;
+    const parsed = JSON.parse(raw) as {
+      plan?: string;
+      status?: string;
+      current_period_end?: string | null;
+      last_order_id?: string | null;
+    };
+    return resolveSubscriptionSummary(parsed);
+  } catch {
+    return DEFAULT_FREE_SUBSCRIPTION;
+  }
+}
+
+function loadGuestSandboxTransactions(): PaymentTransactionSummary[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(GUEST_SANDBOX_TX_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as PaymentTransactionSummary[]).slice(0, 10) : [];
+  } catch {
+    return [];
+  }
+}
 
 export interface WorkspaceAuthUser {
   id: string;
@@ -183,6 +231,7 @@ interface WorkspaceContextValue {
   isSyncing: boolean;
   lastSyncedAt: string | null;
   syncFromExtension: (explicitExtId?: string) => Promise<void>;
+  refreshExtensionData: (explicitExtId?: string) => Promise<void>;
   copilotOpen: boolean;
   setCopilotOpen: (open: boolean) => void;
   openCopilotWithPrompt: (prompt?: string, pageCtx?: Record<string, unknown>) => void;
@@ -197,11 +246,30 @@ interface WorkspaceContextValue {
   openProjectPickerModal: (target: ProjectPickerTarget) => void;
   closeProjectPickerModal: () => void;
   subscription: SubscriptionSummary;
+  subscriptionPlan: SubscriptionPlan;
+  subscriptionStatus: SubscriptionStatus;
+  recentPaymentTransactions: PaymentTransactionSummary[];
   refreshSubscription: () => Promise<void>;
+  applyVerifiedSandboxSubscription: (summary: SubscriptionSummary) => void;
+  recordLocalPaymentTransaction: (tx: PaymentTransactionSummary) => void;
   upgradeModalOpen: boolean;
   upgradeReason: string | null;
   openUpgradeModal: (reason?: string) => void;
   closeUpgradeModal: () => void;
+  reviewQueueStatus: ExtensionReviewQueueStatus | null;
+  startProjectReviewHarvest: (
+    projectId: string,
+    items: ReviewQueueItemInput[]
+  ) => Promise<{ ok: boolean; mode: 'extension' | 'extension-required'; status: ExtensionReviewQueueStatus | null }>;
+  cancelProjectReviewHarvest: () => Promise<void>;
+  harvestSingleProductReviews: (
+    projectId: string,
+    product: WebSellerProjectProduct
+  ) => Promise<{ ok: boolean; reviewsCount: number; source: 'extension' | 'extension-required' | 'none' }>;
+  openProductMarketplaceToHarvest: (
+    projectId: string,
+    product: Pick<WebSellerProjectProduct, 'id' | 'url' | 'title' | 'marketplace'>
+  ) => Promise<{ ok: boolean; via: 'extension' | 'hash-fallback'; url: string }>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -233,8 +301,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [authUser, setAuthUser] = useState<WorkspaceAuthUser | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('guest');
   const [subscription, setSubscription] = useState<SubscriptionSummary>(DEFAULT_FREE_SUBSCRIPTION);
+  const [recentPaymentTransactions, setRecentPaymentTransactions] = useState<PaymentTransactionSummary[]>([]);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+  const [reviewQueueStatus, setReviewQueueStatus] = useState<ExtensionReviewQueueStatus | null>(null);
+  const reviewQueuePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const lastFocusRefreshRef = useRef<number>(0);
   const debounceTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const authUserRef = useRef<WorkspaceAuthUser | null>(null);
   const syncedUserIdRef = useRef<string | null>(null);
@@ -266,27 +338,90 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }, 800);
   }, []);
 
-  const runCloudPullAndMerge = useCallback(async (uid: string) => {
+  const cancelAllDebounceTimers = useCallback(() => {
+    const timers = debounceTimersRef.current;
+    Object.keys(timers).forEach((k) => {
+      clearTimeout(timers[k]);
+      delete timers[k];
+    });
+  }, []);
+
+  const resetWorkspaceStateToEmpty = useCallback(() => {
+    setSessions([]);
+    setActiveSessionId('');
+    setProjects([]);
+    setActiveProjectId('');
+    setShops([]);
+    setActiveShopId('');
+    setKeywordHistory({});
+    setShopHistory({});
+    setReviewIntelligenceMap({});
+    setPdpAudit(null);
+  }, []);
+
+  const runCloudPullAndMerge = useCallback(async (uid: string, options?: { accountSwitched?: boolean }) => {
     const supabase = createSupabaseBrowserClient();
     if (!supabase || !uid) return;
     setCloudSyncStatus('syncing');
-    const localState = {
-      sessions: loadLocalKeywordSessions(),
-      projects: loadLocalSellerProjects(),
-      shops: loadLocalShopSnapshots(),
-      keywordHistory: loadKeywordHistoryLocal(),
-      shopHistory: loadShopHistoryLocal(),
-      reviewIntelligence: loadLocalReviewIntelligence()
-    };
-    const res = await pullAndMergeCloudWorkspace(supabase, uid, localState);
+
+    const prevOwnerId = getWorkspaceOwnerUserId();
+    const rawLocalSessions = loadLocalKeywordSessions();
+    const rawLocalProjects = loadLocalSellerProjects();
+    const rawLocalShops = loadLocalShopSnapshots();
+    const rawLocalReviews = loadLocalReviewIntelligence();
+
+    // Deteksi pergantian akun (owner berbeda) ATAU cache cloud warisan tanpa owner tag -> wajib isolasi ketat!
+    const hasLegacyCloudItems =
+      !prevOwnerId &&
+      (rawLocalSessions.some((s) => s.source === 'cloud') ||
+        rawLocalProjects.some((p) => p.source === 'cloud') ||
+        rawLocalShops.some((sh) => sh.source === 'cloud') ||
+        Object.values(rawLocalReviews).some((r) => r?.source === 'cloud'));
+    const isDifferentAccount = Boolean(
+      options?.accountSwitched || (prevOwnerId && prevOwnerId !== uid) || hasLegacyCloudItems
+    );
+
+    if (isDifferentAccount) {
+      cancelAllDebounceTimers();
+      clearAllWorkspaceLocalStorage();
+      resetWorkspaceStateToEmpty();
+    }
+
+    const localState = isDifferentAccount
+      ? {
+          sessions: [],
+          projects: [],
+          shops: [],
+          keywordHistory: {},
+          shopHistory: {},
+          reviewIntelligence: {}
+        }
+      : {
+          sessions: rawLocalSessions,
+          projects: rawLocalProjects,
+          shops: rawLocalShops,
+          keywordHistory: loadKeywordHistoryLocal(),
+          shopHistory: loadShopHistoryLocal(),
+          reviewIntelligence: rawLocalReviews
+        };
+
+    const res = await pullAndMergeCloudWorkspace(supabase, uid, localState, {
+      allowLocalUpload: !isDifferentAccount
+    });
     if (!res.ok) {
-      // Guardrail #2: meskipun offline saat login Google, bersihkan data contoh agar hanya data riil yang tampil
-      setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
-      setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
-      setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
+      if (isDifferentAccount) {
+        setWorkspaceOwnerUserId(uid);
+        resetWorkspaceStateToEmpty();
+      } else {
+        setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
+        setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
+        setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
+      }
       setCloudSyncStatus('offline');
       return;
     }
+
+    setWorkspaceOwnerUserId(uid);
 
     // Guardrail #2 (Zero Sample Data on Auth): terapkan array cloud/real secara penuh termasuk [] saat akun baru masih kosong
     saveLocalKeywordSessions(res.sessions);
@@ -319,11 +454,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (res.pdpAudit) {
       saveLocalPdpAudit(res.pdpAudit);
       setPdpAudit(res.pdpAudit);
+    } else if (isDifferentAccount) {
+      setPdpAudit(null);
     }
 
     setLastSyncedAt(new Date().toISOString());
     setCloudSyncStatus('synced');
-  }, []);
+  }, [cancelAllDebounceTimers, resetWorkspaceStateToEmpty]);
 
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
@@ -399,29 +536,41 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       };
       setAuthUser(nextUser);
 
-      // Guardrail #2: langsung bersihkan seluruh data contoh dari state tampilan begitu login terdeteksi
-      setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
-      setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
-      setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
-      setKeywordHistory((prev) => {
-        const clean: Record<string, KeywordHistorySnapshot[]> = {};
-        for (const [k, list] of Object.entries(prev || {})) {
-          const valid = (list || []).filter((snap) => !isSampleHistorySnapshot(snap));
-          if (valid.length > 0) clean[k] = valid;
-        }
-        return clean;
-      });
-      setShopHistory((prev) => {
-        const clean: Record<string, ShopHistorySnapshot[]> = {};
-        for (const [k, list] of Object.entries(prev || {})) {
-          const valid = (list || []).filter((snap) => !isSampleHistorySnapshot(snap));
-          if (valid.length > 0) clean[k] = valid;
-        }
-        return clean;
-      });
+      const prevOwnerId = getWorkspaceOwnerUserId();
+      const switchedAccount = Boolean(
+        (syncedUserIdRef.current && syncedUserIdRef.current !== nextUser.id) ||
+        (prevOwnerId && prevOwnerId !== nextUser.id)
+      );
+      if (switchedAccount) {
+        cancelAllDebounceTimers();
+        clearAllWorkspaceLocalStorage();
+        resetWorkspaceStateToEmpty();
+      } else {
+        // Guardrail #2: langsung bersihkan seluruh data contoh dari state tampilan begitu login terdeteksi
+        setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
+        setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
+        setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
+        setKeywordHistory((prev) => {
+          const clean: Record<string, KeywordHistorySnapshot[]> = {};
+          for (const [k, list] of Object.entries(prev || {})) {
+            const valid = (list || []).filter((snap) => !isSampleHistorySnapshot(snap));
+            if (valid.length > 0) clean[k] = valid;
+          }
+          return clean;
+        });
+        setShopHistory((prev) => {
+          const clean: Record<string, ShopHistorySnapshot[]> = {};
+          for (const [k, list] of Object.entries(prev || {})) {
+            const valid = (list || []).filter((snap) => !isSampleHistorySnapshot(snap));
+            if (valid.length > 0) clean[k] = valid;
+          }
+          return clean;
+        });
+      }
 
       if (session.access_token) {
-        void syncSessionToExtension({
+        // Await agar Chrome Extension menyelesaikan isolasi & ganti akun sebelum Web menarik data ekstensi
+        await syncSessionToExtension({
           accessToken: session.access_token,
           refreshToken: session.refresh_token || undefined,
           expiresAt: session.expires_at ?? null,
@@ -431,12 +580,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           avatarUrl: nextUser.avatarUrl || undefined,
           supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
           supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-        });
+        }).catch(() => {});
       }
 
       if (syncedUserIdRef.current !== nextUser.id) {
         syncedUserIdRef.current = nextUser.id;
-        await runCloudPullAndMerge(nextUser.id);
+        await runCloudPullAndMerge(nextUser.id, { accountSwitched: switchedAccount });
       }
     };
 
@@ -446,9 +595,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'SIGNED_OUT') {
+        cancelAllDebounceTimers();
         syncedUserIdRef.current = null;
         setAuthUser(null);
         setCloudSyncStatus('guest');
+        clearAllWorkspaceLocalStorage();
+        setWorkspaceOwnerUserId(null);
+        resetWorkspaceStateToEmpty();
+        setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+        setRecentPaymentTransactions([]);
         void clearExtensionAuthSession();
         return;
       }
@@ -460,9 +615,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => {
       authSub?.subscription?.unsubscribe();
     };
-  }, [runCloudPullAndMerge]);
+  }, [cancelAllDebounceTimers, resetWorkspaceStateToEmpty, runCloudPullAndMerge]);
 
   const signOutCloud = useCallback(async () => {
+    cancelAllDebounceTimers();
     const supabase = createSupabaseBrowserClient();
     if (supabase) {
       await supabase.auth.signOut().catch(() => {});
@@ -470,9 +626,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     syncedUserIdRef.current = null;
     setAuthUser(null);
     setCloudSyncStatus('guest');
+    clearAllWorkspaceLocalStorage();
+    setWorkspaceOwnerUserId(null);
+    setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+    setRecentPaymentTransactions([]);
     await clearExtensionAuthSession().catch(() => {});
 
-    // Pulihkan tampilan contoh Mode Tamu saat kembali menjadi tamu jika lokal masih kosong
+    // Setelah cache akun lama dibersihkan total, pulihkan tampilan contoh Mode Tamu bersih
     const guestSessions = loadLocalKeywordSessions();
     const guestProjects = loadLocalSellerProjects();
     const guestShops = loadLocalShopSnapshots();
@@ -481,10 +641,59 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setShops(guestShops);
     setKeywordHistory(loadKeywordHistoryLocal());
     setShopHistory(loadShopHistoryLocal());
-    if (guestSessions[0]) setActiveSessionId(guestSessions[0].id);
-    if (guestProjects[0]) setActiveProjectId(guestProjects[0].id);
-    if (guestShops[0]) setActiveShopId(guestShops[0].id);
-  }, []);
+    setReviewIntelligenceMap({});
+    setPdpAudit(null);
+    setActiveSessionId(guestSessions[0]?.id || '');
+    setActiveProjectId(guestProjects[0]?.id || '');
+    setActiveShopId(guestShops[0]?.id || '');
+  }, [cancelAllDebounceTimers]);
+
+  const pushCurrentSupabaseSessionToExtension = useCallback(
+    async (explicitExtId?: string): Promise<{ synced: boolean; loggedIn: boolean; userId: string | null }> => {
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase) {
+        return { synced: false, loggedIn: false, userId: null };
+      }
+      try {
+        const { data } = await supabase.auth.getSession();
+        const session = data?.session;
+        if (!session?.access_token || !session.user?.id) {
+          return { synced: false, loggedIn: false, userId: null };
+        }
+        const meta = session.user.user_metadata || {};
+        const fullName =
+          (meta.full_name as string | undefined) ||
+          (meta.name as string | undefined) ||
+          undefined;
+        const avatarUrl =
+          (meta.avatar_url as string | undefined) ||
+          (meta.picture as string | undefined) ||
+          undefined;
+        const res = await syncSessionToExtension(
+          {
+            accessToken: session.access_token,
+            refreshToken: session.refresh_token || undefined,
+            expiresAt: session.expires_at ?? null,
+            userEmail: session.user.email || undefined,
+            userId: session.user.id,
+            fullName,
+            avatarUrl,
+            supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+            supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+          },
+          explicitExtId
+        );
+        return {
+          synced: Boolean(res.synced),
+          loggedIn: true,
+          userId: session.user.id
+        };
+      } catch {
+        return { synced: false, loggedIn: false, userId: null };
+      }
+    },
+    []
+  );
 
   const syncFromExtension = useCallback(async (explicitExtId?: string) => {
     const extId = resolveExtensionId(explicitExtId);
@@ -497,6 +706,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const ping = await pingExtension(extId);
       setExtensionStatus(ping);
       if (!ping.connected) return;
+
+      // Guard isolasi lintas akun: jika Web login & ekstensi masih akun lain / Mode Lokal, dorong sesi aktif dulu
+      const currentAuthUid = authUserRef.current?.id || null;
+      if (currentAuthUid && ping.cacheOwnerUserId !== currentAuthUid) {
+        const pushed = await pushCurrentSupabaseSessionToExtension(extId);
+        if (pushed.synced) {
+          const rePing = await pingExtension(extId);
+          setExtensionStatus(rePing);
+          if (!rePing.connected) return;
+          if (rePing.cacheOwnerUserId && rePing.cacheOwnerUserId !== currentAuthUid) {
+            return;
+          }
+        } else if (ping.cacheOwnerUserId && ping.cacheOwnerUserId !== currentAuthUid) {
+          return;
+        }
+      }
 
       const [sessRes, projRes, shopRes, auditRes, kwHistRes, shopHistRes, revIntelRes] = await Promise.all([
         fetchAllKeywordSessions(extId),
@@ -523,7 +748,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           (requestedSessionId && sessRes.sessions.find((s) => s.id === requestedSessionId)) || sessRes.latest || sessRes.sessions[0];
         if (targetSess) setActiveSessionId(targetSess.id);
         for (const extSess of sessRes.sessions) {
-          if (!isSampleKeywordSession(extSess)) {
+          if (!isSampleKeywordSession(extSess) && extSess.source !== 'cloud') {
             scheduleCloudUpsert(`kw:${extSess.id}`, async (uid) => {
               const supabase = createSupabaseBrowserClient();
               return upsertKeywordSessionToCloud(supabase, uid, extSess);
@@ -544,7 +769,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           setActiveProjectId(projRes.activeProjectId);
         }
         for (const extProj of projRes.projects) {
-          if (!isSampleSellerProject(extProj)) {
+          if (!isSampleSellerProject(extProj) && extProj.source !== 'cloud') {
             scheduleCloudUpsert(`proj:${extProj.id}`, async (uid) => {
               const supabase = createSupabaseBrowserClient();
               return upsertSellerProjectToCloud(supabase, uid, extProj);
@@ -562,7 +787,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const targetShop = (requestedShopId && shopRes.shops.find((s) => s.id === requestedShopId)) || shopRes.latest || shopRes.shops[0];
         if (targetShop) setActiveShopId(targetShop.id);
         for (const extShop of shopRes.shops) {
-          if (!isSampleShopSnapshot(extShop)) {
+          if (!isSampleShopSnapshot(extShop) && extShop.source !== 'cloud') {
             scheduleCloudUpsert(`shop:${extShop.id}`, async (uid) => {
               const supabase = createSupabaseBrowserClient();
               return upsertShopSnapshotToCloud(supabase, uid, extShop);
@@ -741,11 +966,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsSyncing(false);
     }
-  }, [scheduleCloudUpsert]);
+  }, [pushCurrentSupabaseSessionToExtension, scheduleCloudUpsert]);
 
   useEffect(() => {
     void syncFromExtension();
   }, [syncFromExtension]);
+
+  useEffect(() => {
+    return subscribeExtensionBridgeEvents({
+      onReady: (extId) => {
+        void (async () => {
+          await pushCurrentSupabaseSessionToExtension(extId);
+          await syncFromExtension(extId);
+        })();
+      },
+      onAuthSyncRequested: (extId) => {
+        void (async () => {
+          const res = await pushCurrentSupabaseSessionToExtension(extId);
+          notifyWebAuthSyncDone(res);
+          if (res.synced) {
+            await syncFromExtension(extId);
+          }
+        })();
+      }
+    });
+  }, [pushCurrentSupabaseSessionToExtension, syncFromExtension]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0] || null,
@@ -1016,7 +1261,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         }>;
       }
     ) => {
-      const cleanUrl = raw.url.split('?')[0];
+      const cleanUrl = raw.url.split('?')[0].split('#')[0].replace(/\/+$/, '');
+      const targetMatchKey = extractProductMatchKey(cleanUrl, raw.marketplace || 'shopee');
       const now = new Date().toISOString();
       const normalized: WebSellerProjectProduct = {
         id: cleanUrl,
@@ -1039,6 +1285,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         cogsEstimate: raw.cogsEstimate ?? null,
         notes: raw.notes || '',
         lowStarReviews: raw.lowStarReviews || [],
+        positiveReviews: raw.positiveReviews || [],
+        ratingDistribution: raw.ratingDistribution ?? null,
+        reviewHarvestStatus:
+          raw.reviewHarvestStatus ||
+          ((raw.lowStarReviews?.length || 0) > 0 || (raw.reviews?.length || 0) > 0
+            ? 'harvested'
+            : 'pending'),
+        reviewHarvestedAt:
+          raw.reviewHarvestedAt ??
+          ((raw.lowStarReviews?.length || 0) > 0 || (raw.reviews?.length || 0) > 0 ? now : null),
         addedAt: now
       };
 
@@ -1060,7 +1316,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       } else {
         next = projects.map((p) => {
           if (p.id !== projectId) return p;
-          const filtered = p.products.filter((item) => item.url !== cleanUrl);
+          const filtered = p.products.filter((item) => {
+            if (item.url === cleanUrl) return false;
+            const itemKey = extractProductMatchKey(item.url || item.id, item.marketplace);
+            return !(targetMatchKey && itemKey && itemKey === targetMatchKey);
+          });
           return {
             ...p,
             storedImageUrl: p.storedImageUrl || normalized.storedImageUrl || normalized.imageUrl || null,
@@ -1139,6 +1399,63 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           .then((aud: { reviewRecord?: ReviewIntelligenceRecord } | null) => {
             if (aud?.reviewRecord) {
               saveReviewIntelligence(aud.reviewRecord);
+              const foundRevs = Array.isArray(aud.reviewRecord.reviews) ? aud.reviewRecord.reviews : [];
+              if (foundRevs.length > 0) {
+                const low = foundRevs
+                  .filter((rv) => (Number(rv.rating) || 5) <= 2)
+                  .slice(0, 15)
+                  .map((rv) => ({
+                    text: rv.comment,
+                    starRating: rv.rating || 2,
+                    variant: rv.variant || null
+                  }));
+                const pos = foundRevs
+                  .filter((rv) => (Number(rv.rating) || 0) >= 4)
+                  .slice(0, 20)
+                  .map((rv) => ({
+                    text: rv.comment,
+                    starRating: rv.rating || 5,
+                    variant: rv.variant || null
+                  }));
+                const enrichedAt = new Date().toISOString();
+                setProjects((prevProjects) => {
+                  const patched: WebSellerProject[] = prevProjects.map((p) => {
+                    if (p.id !== resolvedProjectId) return p;
+                    return {
+                      ...p,
+                      updatedAt: enrichedAt,
+                      products: p.products.map((item) => {
+                        const itemKey = extractProductMatchKey(item.url || item.id, item.marketplace);
+                        const isSame =
+                          item.id === normalized.id ||
+                          item.url === cleanUrl ||
+                          (targetMatchKey && itemKey && itemKey === targetMatchKey);
+                        return isSame
+                          ? {
+                              ...item,
+                              lowStarReviews: low.length > 0 ? low : item.lowStarReviews || [],
+                              positiveReviews: pos.length > 0 ? pos : item.positiveReviews || [],
+                              ratingDistribution: aud.reviewRecord?.ratingDistribution || item.ratingDistribution || null,
+                              reviewHarvestStatus: (item.reviewHarvestStatus === 'harvested'
+                                ? 'harvested'
+                                : 'exa_enriched') as WebSellerProjectProduct['reviewHarvestStatus'],
+                              reviewHarvestedAt: enrichedAt
+                            }
+                          : item;
+                      })
+                    };
+                  });
+                  saveLocalSellerProjects(patched);
+                  const changedProj = patched.find((p) => p.id === resolvedProjectId);
+                  if (changedProj && !isSampleSellerProject(changedProj)) {
+                    scheduleCloudUpsert(`proj:${changedProj.id}`, async (uid) => {
+                      const supabase = createSupabaseBrowserClient();
+                      return upsertSellerProjectToCloud(supabase, uid, changedProj);
+                    });
+                  }
+                  return patched;
+                });
+              }
             }
           })
           .catch(() => {
@@ -1250,27 +1567,82 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [scheduleCloudUpsert]
   );
 
+  const applyVerifiedSandboxSubscription = useCallback((summary: SubscriptionSummary) => {
+    setSubscription(summary);
+    if (typeof window !== 'undefined' && !authUserRef.current) {
+      try {
+        window.localStorage.setItem(
+          GUEST_SANDBOX_SUB_KEY,
+          JSON.stringify({
+            plan: summary.plan,
+            status: summary.status,
+            current_period_end: summary.currentPeriodEnd,
+            last_order_id: summary.lastOrderId || null
+          })
+        );
+      } catch {
+        // Abaikan bila localStorage tidak tersedia
+      }
+    }
+  }, []);
+
+  const recordLocalPaymentTransaction = useCallback((tx: PaymentTransactionSummary) => {
+    setRecentPaymentTransactions((prev) => {
+      const next = [tx, ...prev.filter((item) => item.orderId !== tx.orderId)].slice(0, 10);
+      if (typeof window !== 'undefined' && !authUserRef.current) {
+        try {
+          window.localStorage.setItem(GUEST_SANDBOX_TX_KEY, JSON.stringify(next));
+        } catch {
+          // Abaikan error kuota localStorage
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const refreshSubscription = useCallback(async () => {
     try {
       const resp = await fetch('/api/payments/subscription', { cache: 'no-store' });
       if (!resp.ok) {
-        setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+        if (!authUserRef.current) {
+          setSubscription(loadGuestSandboxSubscription());
+          setRecentPaymentTransactions(loadGuestSandboxTransactions());
+        } else {
+          setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+        }
         return;
       }
-      const json = (await resp.json()) as { ok?: boolean; subscription?: SubscriptionSummary };
-      if (json.ok && json.subscription) {
+      const json = (await resp.json()) as {
+        ok?: boolean;
+        authenticated?: boolean;
+        subscription?: SubscriptionSummary;
+        recentTransactions?: PaymentTransactionSummary[];
+      };
+      if (json.ok && json.authenticated && json.subscription) {
         setSubscription(json.subscription);
+        if (Array.isArray(json.recentTransactions)) {
+          setRecentPaymentTransactions(json.recentTransactions);
+        }
+      } else if (!authUserRef.current) {
+        setSubscription(loadGuestSandboxSubscription());
+        setRecentPaymentTransactions(loadGuestSandboxTransactions());
       } else {
         setSubscription(DEFAULT_FREE_SUBSCRIPTION);
       }
     } catch {
-      setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+      if (!authUserRef.current) {
+        setSubscription(loadGuestSandboxSubscription());
+        setRecentPaymentTransactions(loadGuestSandboxTransactions());
+      } else {
+        setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+      }
     }
   }, []);
 
   useEffect(() => {
     if (!authUser) {
-      setSubscription(DEFAULT_FREE_SUBSCRIPTION);
+      setSubscription(loadGuestSandboxSubscription());
+      setRecentPaymentTransactions(loadGuestSandboxTransactions());
       return;
     }
     void refreshSubscription();
@@ -1285,6 +1657,212 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setUpgradeModalOpen(false);
     setUpgradeReason(null);
   }, []);
+
+  const stopReviewQueuePolling = useCallback(() => {
+    if (reviewQueuePollRef.current) {
+      clearInterval(reviewQueuePollRef.current);
+      reviewQueuePollRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopReviewQueuePolling();
+    };
+  }, [stopReviewQueuePolling]);
+
+  const startProjectReviewHarvest = useCallback(
+    async (projectId: string, items: ReviewQueueItemInput[]) => {
+      if (!items || items.length === 0) {
+        return { ok: false, mode: 'extension' as const, status: reviewQueueStatus };
+      }
+      stopReviewQueuePolling();
+
+      const buildExtensionRequiredStatus = (reasonDetail?: string): ExtensionReviewQueueStatus => ({
+        status: 'extension_required',
+        projectId,
+        total: items.length,
+        processed: 0,
+        succeeded: 0,
+        skippedCache: 0,
+        failed: 0,
+        currentItem: null,
+        blockedCode: 'EXTENSION_NOT_CONNECTED',
+        blockedReason:
+          reasonDetail ||
+          'Ekstensi Chrome belum terhubung ke Dashboard. Reload ekstensi di chrome://extensions lalu klik tombol "Buka Dashboard" dari overlay atau Side Panel ekstensi agar Extension ID tersinkronisasi, atau buka tab PDP produk secara langsung di bawah.',
+        pendingDirectItems: items.slice(0, 6).map((it) => ({
+          id: it.id,
+          url: it.url,
+          title: it.title,
+          marketplace: it.marketplace
+        })),
+        startedAt: null,
+        updatedAt: new Date().toISOString(),
+        mode: 'extension-required'
+      });
+
+      // Jalur utama wajib melalui tab PDP Ekstensi Chrome (Brief Active Window ADR-04) - tanpa fallback diam-diam ke Exa
+      if (!extensionStatus.connected) {
+        const reqStatus = buildExtensionRequiredStatus();
+        setReviewQueueStatus(reqStatus);
+        return { ok: false, mode: 'extension-required' as const, status: reqStatus };
+      }
+
+      const extRes = await enqueueProjectReviewsInExtension(projectId, items);
+      if (!extRes.ok || !extRes.status) {
+        const reqStatus = buildExtensionRequiredStatus(
+          extRes.reason
+            ? `Gagal mengirim antrean panen ke ekstensi (${extRes.reason}). Reload ekstensi di chrome://extensions lalu buka Dashboard lewat tombol "Buka Dashboard" dari ekstensi.`
+            : undefined
+        );
+        setReviewQueueStatus(reqStatus);
+        return { ok: false, mode: 'extension-required' as const, status: reqStatus };
+      }
+
+      const nextStatus: ExtensionReviewQueueStatus = { ...extRes.status, mode: 'extension' };
+      setReviewQueueStatus(nextStatus);
+      if (nextStatus.status === 'running') {
+        let lastProcessed = nextStatus.processed;
+        reviewQueuePollRef.current = setInterval(() => {
+          void fetchReviewQueueStatusFromExtension().then((poll) => {
+            if (!poll.ok || !poll.status) return;
+            const cur: ExtensionReviewQueueStatus = { ...poll.status, mode: 'extension' };
+            setReviewQueueStatus(cur);
+            if (cur.processed > lastProcessed) {
+              lastProcessed = cur.processed;
+              void syncFromExtension();
+            }
+            if (cur.status !== 'running') {
+              stopReviewQueuePolling();
+              void syncFromExtension();
+            }
+          });
+        }, 1600);
+      } else {
+        await syncFromExtension();
+      }
+      return { ok: true, mode: 'extension' as const, status: nextStatus };
+    },
+    [extensionStatus.connected, reviewQueueStatus, stopReviewQueuePolling, syncFromExtension]
+  );
+
+  const cancelProjectReviewHarvest = useCallback(async () => {
+    stopReviewQueuePolling();
+    const res = await cancelReviewQueueInExtension();
+    if (res.ok && res.status) {
+      setReviewQueueStatus({ ...res.status, mode: 'extension' });
+    } else {
+      setReviewQueueStatus((prev) =>
+        prev ? { ...prev, status: 'cancelled', currentItem: null, updatedAt: new Date().toISOString() } : null
+      );
+    }
+  }, [stopReviewQueuePolling]);
+
+  const harvestSingleProductReviews = useCallback(
+    async (projectId: string, product: WebSellerProjectProduct) => {
+      if (!extensionStatus.connected) {
+        const reqStatus: ExtensionReviewQueueStatus = {
+          status: 'extension_required',
+          projectId,
+          total: 1,
+          processed: 0,
+          succeeded: 0,
+          skippedCache: 0,
+          failed: 0,
+          currentItem: null,
+          blockedCode: 'EXTENSION_NOT_CONNECTED',
+          blockedReason:
+            'Ekstensi Chrome belum terhubung. Reload ekstensi di chrome://extensions lalu klik "Buka Dashboard" dari ekstensi untuk memanen ulasan tab PDP nyata.',
+          pendingDirectItems: [
+            {
+              id: product.id,
+              url: product.url,
+              title: product.title,
+              marketplace: product.marketplace
+            }
+          ],
+          startedAt: null,
+          updatedAt: new Date().toISOString(),
+          mode: 'extension-required'
+        };
+        setReviewQueueStatus(reqStatus);
+        return { ok: false, reviewsCount: 0, source: 'extension-required' as const };
+      }
+
+      const enq = await enqueueProjectReviewsInExtension(projectId, [
+        {
+          id: product.id,
+          url: product.url,
+          title: product.title,
+          marketplace: product.marketplace,
+          imageUrl: product.imageUrl || null
+        }
+      ]);
+      if (!enq.ok) {
+        return { ok: false, reviewsCount: 0, source: 'extension-required' as const };
+      }
+      if (enq.status) setReviewQueueStatus({ ...enq.status, mode: 'extension' });
+      for (let i = 0; i < 14; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const poll = await fetchReviewQueueStatusFromExtension();
+        if (poll.ok && poll.status) {
+          setReviewQueueStatus({ ...poll.status, mode: 'extension' });
+          if (poll.status.status !== 'running') {
+            await syncFromExtension();
+            return {
+              ok: poll.status.succeeded > 0,
+              reviewsCount: poll.status.succeeded,
+              source: poll.status.succeeded > 0 ? ('extension' as const) : ('none' as const)
+            };
+          }
+        }
+      }
+      await syncFromExtension();
+      return { ok: false, reviewsCount: 0, source: 'none' as const };
+    },
+    [extensionStatus.connected, syncFromExtension]
+  );
+
+  const openProductMarketplaceToHarvest = useCallback(
+    async (
+      projectId: string,
+      product: Pick<WebSellerProjectProduct, 'id' | 'url' | 'title' | 'marketplace'>
+    ) => {
+      const res = await openMarketplaceToHarvestReviews({
+        projectId,
+        productId: product.id,
+        url: product.url,
+        title: product.title,
+        marketplace: product.marketplace,
+        dashboardOrigin: typeof window !== 'undefined' ? window.location.origin : ''
+      });
+      return { ok: res.ok, via: res.via, url: res.url };
+    },
+    []
+  );
+
+  // Auto-refresh otomatis saat pengguna selesai memanen di tab marketplace lalu kembali ke dashboard
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const handleReturnToDashboard = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 3000) return;
+      lastFocusRefreshRef.current = now;
+      void syncFromExtension();
+      const uid = authUserRef.current?.id;
+      if (uid) {
+        void runCloudPullAndMerge(uid);
+      }
+    };
+    window.addEventListener('focus', handleReturnToDashboard);
+    document.addEventListener('visibilitychange', handleReturnToDashboard);
+    return () => {
+      window.removeEventListener('focus', handleReturnToDashboard);
+      document.removeEventListener('visibilitychange', handleReturnToDashboard);
+    };
+  }, [syncFromExtension, runCloudPullAndMerge]);
 
   const value: WorkspaceContextValue = {
     authUser,
@@ -1324,6 +1902,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     isSyncing,
     lastSyncedAt,
     syncFromExtension,
+    refreshExtensionData: syncFromExtension,
     copilotOpen,
     setCopilotOpen,
     openCopilotWithPrompt,
@@ -1338,11 +1917,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     openProjectPickerModal,
     closeProjectPickerModal,
     subscription,
+    subscriptionPlan: subscription.plan,
+    subscriptionStatus: subscription.status,
+    recentPaymentTransactions,
     refreshSubscription,
+    applyVerifiedSandboxSubscription,
+    recordLocalPaymentTransaction,
     upgradeModalOpen,
     upgradeReason,
     openUpgradeModal,
-    closeUpgradeModal
+    closeUpgradeModal,
+    reviewQueueStatus,
+    startProjectReviewHarvest,
+    cancelProjectReviewHarvest,
+    harvestSingleProductReviews,
+    openProductMarketplaceToHarvest
   };
 
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;

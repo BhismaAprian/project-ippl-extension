@@ -1075,3 +1075,56 @@ export function isSampleHistorySnapshot(snap?: { snapshotId?: string } | null): 
   if (!snap || !snap.snapshotId) return true;
   return /^(kw|sh)_sample_/i.test(String(snap.snapshotId));
 }
+
+export const WORKSPACE_OWNER_STORAGE_KEY = 'si_workspace_owner_user_id_v1';
+
+const ALL_WORKSPACE_LOCAL_KEYS = [
+  SESSIONS_KEY,
+  PDP_AUDIT_KEY,
+  COMPETITOR_TARGET_KEY,
+  SELLER_PROJECTS_KEY,
+  SHOP_RESEARCH_KEY,
+  KEYWORD_HISTORY_KEY,
+  SHOP_HISTORY_KEY,
+  'si_review_intelligence_v1',
+  'si_guest_sandbox_sub_v1',
+  'si_guest_sandbox_tx_v1'
+];
+
+export function getWorkspaceOwnerUserId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(WORKSPACE_OWNER_STORAGE_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setWorkspaceOwnerUserId(userId: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (userId && userId.trim()) {
+      window.localStorage.setItem(WORKSPACE_OWNER_STORAGE_KEY, userId.trim());
+    } else {
+      window.localStorage.removeItem(WORKSPACE_OWNER_STORAGE_KEY);
+    }
+  } catch {
+    // Abaikan kuota storage penuh
+  }
+}
+
+/**
+ * Menghapus seluruh cache workspace lokal di localStorage saat logout atau berganti akun Google
+ * agar data milik akun sebelumnya tidak pernah terbaca atau terunggah ke akun lain.
+ */
+export function clearAllWorkspaceLocalStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    for (const key of ALL_WORKSPACE_LOCAL_KEYS) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Abaikan error storage
+  }
+}

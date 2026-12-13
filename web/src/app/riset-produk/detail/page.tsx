@@ -62,6 +62,8 @@ function ProductDetailContent() {
     shops,
     reviewIntelligenceMap,
     updateProductInProject,
+    harvestSingleProductReviews,
+    openProductMarketplaceToHarvest,
     openCopilotWithPrompt,
     setActivePageContext
   } = useWorkspace();
@@ -346,7 +348,10 @@ function ProductDetailContent() {
     setGeneratingDraft(true);
     setDraftError(null);
     try {
-      const allRevs = reviewBundle?.reviews || [];
+      let allRevs = reviewBundle?.reviews || [];
+      if (allRevs.length === 0 && matchedProject) {
+        await harvestSingleProductReviews(matchedProject.id, matchedProduct);
+      }
       const res = await fetch('/api/ai/review-auditor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -357,6 +362,7 @@ function ProductDetailContent() {
           sourceUrl: matchedProduct.url,
           storedImageUrl: matchedProduct.storedImageUrl || matchedProduct.imageUrl || null,
           persistToDb: true,
+          autoFetchReviews: allRevs.length === 0,
           marketplace: matchedProduct.marketplace,
           price: liveMetrics?.sellingPrice ?? matchedProduct.price,
           marketMedianPrice: medianResolution.median || matchedProduct.price,
@@ -468,6 +474,23 @@ function ProductDetailContent() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void openProductMarketplaceToHarvest(matchedProject.id, matchedProduct)}
+            className={`inline-flex items-center gap-1.5 rounded-full border text-xs font-semibold min-h-[38px] px-3.5 transition-colors ${
+              reviewBundle.totalCount > 0 || matchedProduct.reviewHarvestStatus === 'harvested'
+                ? 'bg-white text-[#1A1918] border-[#E6E6E0] hover:border-[#1A1918]'
+                : 'bg-[#FFF8F5] text-[#1A1918] border-[#D44318]/50 hover:border-[#D44318]'
+            }`}
+          >
+            <MessageSquareText className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+            <span>
+              {reviewBundle.totalCount > 0 || matchedProduct.reviewHarvestStatus === 'harvested'
+                ? 'Perbarui Ulasan di Marketplace'
+                : 'Ke Marketplace & Ambil Ulasan'}
+            </span>
+            <ExternalLink className="w-3 h-3 opacity-75" aria-hidden="true" />
+          </button>
           <a
             href={matchedProduct.url}
             target="_blank"
@@ -520,6 +543,24 @@ function ProductDetailContent() {
                     className={`px-2.5 py-0.5 rounded-full border text-[11px] font-bold tabular-nums ${verdictBadgeCls}`}
                   >
                     Verdict: {verdictRes.verdict} · Skor {verdictRes.score}/100
+                  </span>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold tabular-nums ${
+                      matchedProduct.reviewHarvestStatus === 'blocked' && reviewBundle.totalCount === 0
+                        ? 'bg-[#FDECEC] text-[#B91C1C] border-red-200'
+                        : reviewBundle.totalCount > 0 ||
+                            matchedProduct.reviewHarvestStatus === 'harvested' ||
+                            matchedProduct.reviewHarvestStatus === 'enriched_exa' ||
+                            matchedProduct.reviewHarvestStatus === 'exa_enriched'
+                          ? 'bg-[#EBF7EE] text-[#166534] border-emerald-200'
+                          : 'bg-[#F9F9F7] text-[#52524C] border-[#E6E6E0]'
+                    }`}
+                  >
+                    {matchedProduct.reviewHarvestStatus === 'blocked' && reviewBundle.totalCount === 0
+                      ? 'Ulasan: Diblokir CAPTCHA'
+                      : reviewBundle.totalCount > 0
+                        ? `Ulasan: Siap (${reviewBundle.totalCount} ulasan)`
+                        : 'Ulasan: Belum dipanen'}
                   </span>
                   {matchedProduct.isOfficial && (
                     <span className="px-2 py-0.5 rounded-full bg-[#F9F9F7] border border-[#E6E6E0] text-[10px] font-semibold text-[#1A1918]">

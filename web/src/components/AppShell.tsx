@@ -68,6 +68,12 @@ const SECONDARY_NAV_GROUPS = [
     group: 'PENDUKUNG',
     items: [
       {
+        href: '/pricing',
+        label: 'Paket & Harga Pro',
+        description: 'Bandingkan Free vs Pro dan uji Midtrans Sandbox',
+        icon: Crown
+      },
+      {
         href: '/settings/api',
         label: 'Pengaturan API',
         description: 'Kunci AI dan diagnostik koneksi cloud',
@@ -312,19 +318,21 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* Right Circular Utility Controls & Account Pill */}
           <div className="flex items-center gap-2 shrink-0">
             {subscription.isPro ? (
-              <span className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF8F5] border border-[#D44318]/35 text-[#D44318] text-[11px] font-bold">
+              <Link
+                href="/pricing"
+                className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF8F5] border border-[#D44318]/35 text-[#D44318] text-[11px] font-bold hover:border-[#D44318] transition-colors"
+              >
                 <Crown className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>PRO</span>
-              </span>
+              </Link>
             ) : (
-              <button
-                type="button"
-                onClick={() => openUpgradeModal()}
+              <Link
+                href="/pricing"
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E7E6E1] hover:border-[#D44318] text-[#161615] text-[11px] font-semibold min-h-[38px] transition-colors"
               >
                 <span className="px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[10px] font-bold text-[#52524C]">FREE</span>
                 <span className="text-[#D44318]">Upgrade Pro</span>
-              </button>
+              </Link>
             )}
 
             <button
@@ -416,18 +424,21 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <div className="flex items-center justify-between text-[11px] text-[#52524C]">
                       <span>Paket Aktif</span>
                       {subscription.isPro ? (
-                        <span className="px-2 py-0.5 rounded-[8px] font-bold bg-[#FFF8F5] text-[#D44318]">PRO</span>
+                        <Link
+                          href="/pricing"
+                          onClick={() => setAccountOpen(false)}
+                          className="px-2 py-0.5 rounded-[8px] font-bold bg-[#FFF8F5] text-[#D44318] hover:underline"
+                        >
+                          PRO
+                        </Link>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAccountOpen(false);
-                            openUpgradeModal();
-                          }}
+                        <Link
+                          href="/pricing"
+                          onClick={() => setAccountOpen(false)}
                           className="font-semibold text-[#D44318] hover:underline"
                         >
                           FREE · Upgrade ke Pro
-                        </button>
+                        </Link>
                       )}
                     </div>
                   </div>

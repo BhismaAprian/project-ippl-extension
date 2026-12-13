@@ -511,6 +511,103 @@ export function buildFourMarketSummary(
   });
 }
 
+const SEO_SPAM_STOPWORDS = new Set([
+  'cod', 'termurah', 'murah', 'promo', 'diskon', 'terlaris', 'viral', 'original', 'ori',
+  '100', 'ready', 'stock', 'stok', 'gratis', 'free', 'ongkir', 'flash', 'sale', 'bayar',
+  'ditempat', 'tempat', 'bisa', 'terbaru', 'kekinian', 'hits', 'import', 'impor', 'premium',
+  'best', 'seller', 'garansi', 'resmi', 'official', 'store', 'mall', 'realpict', 'real',
+  'pict', 'berkualitas', 'bagus', 'awet', 'super', 'mega', 'big', 'hemat', 'paket',
+  'bundling', 'bonus', 'dan', 'atau', 'untuk', 'dengan', 'yang', 'dari', 'di', 'ke',
+  'terbaik', 'lengkap', 'murmer', 'grosir', 'eceran', 'ecer', 'dropship', 'reseller',
+  'new', 'hot', 'top', 'sale', 'disc', 'off', 'cashback', 'voucher', 'bestseller'
+]);
+
+/**
+ * Menyaring judul produk panjang penuh spam SEO menjadi 4-6 kata inti produk
+ * agar pencarian ulasan nyata di Exa tidak menghasilkan 0 hasil.
+ */
+export function distillProductReviewQuery(rawTitle: string): string {
+  const cleaned = String(rawTitle || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+
+  const tokens = cleaned.split(/\s+/);
+  const seen = new Set<string>();
+  const core: string[] = [];
+
+  for (const tok of tokens) {
+    const low = tok.toLowerCase().replace(/^-+|-+$/g, '');
+    if (!low || low.length < 2) continue;
+    if (/^\d+%?$/.test(low)) continue;
+    if (SEO_SPAM_STOPWORDS.has(low)) continue;
+    if (seen.has(low)) continue;
+    seen.add(low);
+    core.push(tok.replace(/^-+|-+$/g, ''));
+    if (core.length >= 6) break;
+  }
+
+  if (core.length >= 4) {
+    return core.slice(0, 6).join(' ');
+  }
+
+  // Fallback jika judul sangat pendek atau banyak angka model (mis. "A55 5G"): ambil hingga 6 token terbersih
+  const fallback: string[] = [];
+  const seenFb = new Set<string>();
+  for (const tok of tokens) {
+    const low = tok.toLowerCase();
+    if (!low || SEO_SPAM_STOPWORDS.has(low) || seenFb.has(low)) continue;
+    seenFb.add(low);
+    fallback.push(tok);
+    if (fallback.length >= 6) break;
+  }
+  return (fallback.length > 0 ? fallback : tokens.slice(0, 5)).join(' ').trim();
+}
+
+function extractComplaintSnippetsFromHighlights(
+  results: Array<{ title?: string; url?: string; highlights?: string[]; text?: string }>,
+  marketplaceLabel: string,
+  seenIssues: Set<string>
+): ExaRealComplaintMatch[] {
+  const out: ExaRealComplaintMatch[] = [];
+  const cueRegex =
+    /\b(bahan|jahitan|kualitas|kurang|tipis|rusak|cacat|pengiriman|packing|kemasan|warna|ukuran|kekecilan|kebesaran|beda|salah|pecah|bocor|kecewa|panas|baterai|suara|lem|sobek|penyok|lama|lambat|retur|komplain|tapi|namun|sayang|minus|kekurangan|kelebihan|nyaman|bagus)\b/i;
+  const complaintToneRegex =
+    /\b(kurang|tipis|rusak|cacat|kekecilan|kebesaran|beda|salah|pecah|bocor|kecewa|sobek|penyok|lama|lambat|komplain|minus|kekurangan|panas|jelek|longgar|seret|tidak sesuai)\b/i;
+  const boilerplateRegex =
+    /\b(login|daftar|keranjang|gratis ongkir|cicilan|shopee garansi|download aplikasi|kebijakan privasi|syarat dan ketentuan|tentang kami)\b/i;
+
+  for (const r of results || []) {
+    const url = String(r?.url || '').trim();
+    const chunks = [
+      ...(Array.isArray(r?.highlights) ? r.highlights : []),
+      ...(typeof r?.text === 'string' && r.text.length > 20 ? r.text.split(/[.!?\n]+/).slice(0, 6) : [])
+    ];
+    for (const rawChunk of chunks) {
+      const sentence = String(rawChunk || '').replace(/\s+/g, ' ').trim();
+      if (sentence.length < 22 || sentence.length > 320) continue;
+      if (boilerplateRegex.test(sentence)) continue;
+      if (!cueRegex.test(sentence)) continue;
+      const normKey = sentence.toLowerCase().slice(0, 60);
+      if (seenIssues.has(normKey)) continue;
+      seenIssues.add(normKey);
+      const isNegative = complaintToneRegex.test(sentence);
+      out.push({
+        variant: null,
+        issue: sentence.slice(0, 260),
+        rating: isNegative ? 2 : 4,
+        url: /^https?:\/\//i.test(url) ? url : '',
+        marketplace: marketplaceLabel
+      });
+      if (out.length >= 6) return out;
+    }
+  }
+  return out;
+}
+
 export async function searchRealProductComplaintsExa(
   productTitle: string,
   preferredMarketplace?: string
@@ -539,6 +636,7 @@ export async function searchRealProductComplaintsExa(
     };
   }
 
+  const coreQuery = distillProductReviewQuery(cleanTitle) || cleanTitle.slice(0, 60);
   const targetKey = preferredMarketplace ? normalizeMarketplaceKey(preferredMarketplace) : 'shopee';
   const orderedKeys: MarketplaceBrandKey[] = [
     targetKey,
@@ -549,12 +647,12 @@ export async function searchRealProductComplaintsExa(
   const settled = await Promise.allSettled(
     orderedKeys.map(async (k) => {
       const brand = MARKETPLACE_BRANDS[k];
-      const objective = `Cari ulasan nyata pembeli Indonesia (bintang 1-3 atau kekurangan varian/kemasan/kualitas) untuk produk "${cleanTitle}" di ${brand.domain}. Kembalikan hanya keluhan yang benar-benar tertulis di halaman beserta URL aslinya.`;
+      const objective = `Cari ulasan nyata pembeli Indonesia (bintang 1-3 atau kekurangan varian/kemasan/kualitas) untuk produk "${coreQuery}" di ${brand.domain}. Kembalikan hanya keluhan yang benar-benar tertulis di halaman beserta URL aslinya.`;
       const payload = buildExaSearchPayload({
-        query: `ulasan review kekurangan keluhan pembeli ${cleanTitle} ${brand.label}`,
+        query: `ulasan review kekurangan keluhan ${coreQuery} ${brand.label}`,
         domain: brand.domain,
         mode: 'deep-lite',
-        numResults: 3,
+        numResults: 4,
         objective,
         systemPrompt: 'Hanya rangkum keluhan nyata dari halaman ulasan/listing produk; jangan mengarang jika tidak ditemukan.',
         outputSchema: EXA_REAL_COMPLAINTS_OUTPUT_SCHEMA
@@ -563,10 +661,10 @@ export async function searchRealProductComplaintsExa(
       let usedMode: 'deep-lite' | 'auto' = 'deep-lite';
       if (!res.ok) {
         const fallback = buildExaSearchPayload({
-          query: `review keluhan ${cleanTitle}`,
+          query: `review ulasan kekurangan ${coreQuery}`,
           domain: brand.domain,
           mode: 'auto',
-          numResults: 3,
+          numResults: 4,
           objective
         });
         res = await postExaSearch(apiKey, fallback, 8_000);
@@ -606,6 +704,12 @@ export async function searchRealProductComplaintsExa(
       });
     }
 
+    // Jika structured complaints masih kosong/sedikit (misal saat mode auto), ekstrak kutipan ulasan dari highlights
+    if (complaints.length < 3 && Array.isArray(res.data?.results) && res.data.results.length > 0) {
+      const hlMatches = extractComplaintSnippetsFromHighlights(res.data.results, brand.label, seenIssues);
+      complaints.push(...hlMatches);
+    }
+
     for (const r of res.data?.results || []) {
       const url = String(r?.url || '').trim();
       if (!url || !/^https?:\/\//i.test(url)) continue;
@@ -619,11 +723,39 @@ export async function searchRealProductComplaintsExa(
     }
   }
 
+  // Fallback terbuka lintas web ulasan Indonesia bila pencarian domain marketplace menghasilkan 0 keluhan
+  if (complaints.length === 0) {
+    const broadPayload: Record<string, unknown> = {
+      query: `review jujur kekurangan kelebihan ${coreQuery} indonesia`,
+      type: 'auto',
+      numResults: 4,
+      contents: { highlights: true }
+    };
+    const broadRes = await postExaSearch(apiKey, broadPayload, 8_000);
+    if (broadRes.ok && Array.isArray(broadRes.data?.results)) {
+      anyOk = true;
+      if (exaMode === 'none') exaMode = 'auto';
+      const hlMatches = extractComplaintSnippetsFromHighlights(broadRes.data.results, 'Web Ulasan', seenIssues);
+      complaints.push(...hlMatches);
+      for (const r of broadRes.data.results) {
+        const url = String(r?.url || '').trim();
+        if (!url || !/^https?:\/\//i.test(url)) continue;
+        if (!sources.some((s) => s.url === url)) {
+          sources.push({
+            title: String(r?.title || coreQuery).trim(),
+            url,
+            marketplace: 'Web Ulasan'
+          });
+        }
+      }
+    }
+  }
+
   return {
     ok: true,
     complaints: complaints.slice(0, 10),
     sources: sources.slice(0, 6),
-    status: anyOk ? `OK (${complaints.length} keluhan nyata)` : 'EXA_UNAVAILABLE',
+    status: anyOk ? `OK (${complaints.length} ulasan nyata · kueri "${coreQuery}")` : 'EXA_UNAVAILABLE',
     exaMode,
     latencyMs: Date.now() - t0
   };
