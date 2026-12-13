@@ -231,28 +231,34 @@
 
     function normalizeExtractedReviews(rawReviews) {
         const list = Array.isArray(rawReviews) ? rawReviews : [];
+        const normalizedAll = [];
         const lowStarReviews = [];
         const positiveReviews = [];
-        for (const r of list) {
+        for (let i = 0; i < list.length; i++) {
+            const r = list[i];
             if (!r) continue;
             const ratingNum = Number(r.rating ?? r.starRating ?? 0);
+            const cleanText = String(r.comment || r.text || '').replace(/\s+/g, ' ').trim();
+            if (!cleanText) continue;
             const item = {
-                rating: Number.isFinite(ratingNum) ? ratingNum : 0,
-                starRating: Number.isFinite(ratingNum) ? ratingNum : 0,
-                text: String(r.comment || r.text || '').trim(),
-                comment: String(r.comment || r.text || '').trim(),
+                id: r.id || r.cmtId || `pdp_rev_${i + 1}`,
+                rating: Number.isFinite(ratingNum) && ratingNum > 0 ? Math.min(5, Math.max(1, Math.round(ratingNum))) : 5,
+                starRating: Number.isFinite(ratingNum) && ratingNum > 0 ? Math.min(5, Math.max(1, Math.round(ratingNum))) : 5,
+                text: cleanText,
+                comment: cleanText,
                 variant: r.variant || r.variantName || null,
-                author: r.author || null,
-                date: r.date || null
+                author: r.author || r.username || 'Pembeli',
+                createdAt: r.createdAt || r.date || null,
+                date: r.date || r.createdAt || null
             };
-            if (!item.text) continue;
+            normalizedAll.push(item);
             if (item.rating > 0 && item.rating <= 2) {
                 lowStarReviews.push(item);
             } else if (item.rating >= 4) {
                 positiveReviews.push(item);
             }
         }
-        return { reviews: list, lowStarReviews, positiveReviews };
+        return { reviews: normalizedAll, lowStarReviews, positiveReviews };
     }
 
     async function extractProductForAction(doc, pageUrl, marketplace) {
@@ -338,12 +344,41 @@
 
     async function saveCurrentProduct(projectId, projectName) {
         const prod = await extractProductForAction(document, barState.pageUrl || location.href, barState.marketplace);
-        const emitReviewIntel = () => {
+        const emitReviewIntel = async () => {
             if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
                 try {
-                    const cleanUrl = String(prod.url || barState.pageUrl || '').split('?')[0].toLowerCase();
+                    const cleanUrl = String(prod.url || barState.pageUrl || '')
+                        .trim()
+                        .split('?')[0]
+                        .split('#')[0]
+                        .replace(/\/+$/, '')
+                        .toLowerCase();
                     const mktLow = String(prod.marketplace || barState.marketplace || 'shopee').toLowerCase();
-                    const allRevs = Array.isArray(prod.reviews) ? prod.reviews : [];
+                    let allRevs = Array.isArray(prod.reviews) ? prod.reviews : [];
+                    let cachedSummary = null;
+                    if (allRevs.length === 0 && chrome.storage?.local?.get) {
+                        try {
+                            const cached = await chrome.storage.local.get(['si_latest_pdp_audit_v1']);
+                            const audit = cached?.si_latest_pdp_audit_v1;
+                            const auditCleanUrl = String(audit?.product?.url || '')
+                                .trim()
+                                .split('?')[0]
+                                .split('#')[0]
+                                .replace(/\/+$/, '')
+                                .toLowerCase();
+                            if (audit && auditCleanUrl && auditCleanUrl === cleanUrl) {
+                                const cachedRevs = audit.product?.reviews || audit.reviewSummary?.rawReviews || [];
+                                allRevs = normalizeExtractedReviews(cachedRevs).reviews;
+                                cachedSummary = audit.reviewSummary || null;
+                            }
+                        } catch (_) { }
+                    }
+                    if (allRevs.length === 0 && !cachedSummary) return;
+                    const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+                    for (const rv of allRevs) {
+                        const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                        dist[k] = (dist[k] || 0) + 1;
+                    }
                     chrome.runtime.sendMessage({
                         action: 'UPSERT_REVIEW_INTELLIGENCE',
                         record: {
@@ -352,12 +387,24 @@
                             entityTitle: prod.title || 'Produk',
                             marketplace: mktLow,
                             sourceUrl: prod.url || barState.pageUrl || null,
-                            storedImageUrl: prod.imageUrl || null,
+                            imageUrl: prod.imageUrl || null,
+                            storedImageUrl: prod.storedImageUrl || null,
                             reviews: allRevs,
+                            ratingDistribution: dist,
                             totalReviewsCaptured: allRevs.length,
+                            aiSummary: cachedSummary ? {
+                                executiveSummary: cachedSummary.summary || '',
+                                topComplaints: Array.isArray(cachedSummary.cons)
+                                    ? cachedSummary.cons.map((c) => (typeof c === 'string' ? c : (c?.text || ''))).filter(Boolean)
+                                    : [],
+                                topPraises: Array.isArray(cachedSummary.pros)
+                                    ? cachedSummary.pros.map((p) => (typeof p === 'string' ? p : (p?.text || ''))).filter(Boolean)
+                                    : [],
+                                fiveUsp: []
+                            } : undefined,
                             updatedAt: new Date().toISOString()
                         }
-                    });
+                    }, () => {});
                 } catch (_) { }
             }
         };

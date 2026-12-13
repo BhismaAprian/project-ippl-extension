@@ -288,24 +288,101 @@ class TokopediaAdapter extends BaseClass {
         return productData.title ? productData : null;
     }
 
+    _extractJsonLdReviews(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+        const out = [];
+        const seen = new Set();
+        try {
+            const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+            for (const sc of Array.from(scripts || [])) {
+                const raw = (sc.textContent || '').trim();
+                if (!raw) continue;
+                let parsed;
+                try { parsed = JSON.parse(raw); } catch (_) { continue; }
+                const stack = Array.isArray(parsed) ? [...parsed] : [parsed];
+                while (stack.length > 0 && out.length < 25) {
+                    const node = stack.shift();
+                    if (!node || typeof node !== 'object') continue;
+                    if (Array.isArray(node['@graph'])) stack.push(...node['@graph']);
+                    const revs = Array.isArray(node.review) ? node.review : (node.review && typeof node.review === 'object' ? [node.review] : []);
+                    for (let i = 0; i < revs.length && out.length < 25; i++) {
+                        const r = revs[i];
+                        const body = String(r?.reviewBody || r?.description || '').replace(/\s+/g, ' ').trim();
+                        if (!body || body.length < 5 || seen.has(body)) continue;
+                        seen.add(body);
+                        const ratingVal = Number(r?.reviewRating?.ratingValue || r?.ratingValue || 5);
+                        const starRating = Number.isFinite(ratingVal) && ratingVal >= 1 && ratingVal <= 5 ? Math.round(ratingVal) : 5;
+                        const author = typeof r?.author === 'string' ? r.author : (r?.author?.name || 'Pembeli');
+                        out.push({
+                            id: `tokopedia-ld-${out.length + 1}`,
+                            cmtId: null,
+                            index: out.length,
+                            author,
+                            rating: starRating,
+                            starRating,
+                            starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                            variant: 'Varian Umum',
+                            text: body.slice(0, 300),
+                            comment: body.slice(0, 300),
+                            createdAt: r?.datePublished || new Date().toISOString()
+                        });
+                    }
+                }
+            }
+        } catch (_) { }
+        return out;
+    }
+
+    async ensureReviewsLoaded(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return;
+        const selector = 'article[data-testid="reviewCard"], [data-testid="lblItemUlasan"], section[data-testid="pdpReviewSection"] article, [data-e2e="review-item"]';
+        if ((doc.querySelectorAll(selector)?.length || 0) > 0) return;
+        const anchor = doc.querySelector('#pdp_comp-review, [data-testid="pdpReviewSection"], [data-testid="reviewList"], [data-e2e="pdp-review-section"]');
+        if (!anchor || typeof anchor.scrollIntoView !== 'function') return;
+        const prevY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0;
+        try {
+            anchor.scrollIntoView({ behavior: 'instant', block: 'start' });
+            if (typeof window !== 'undefined' && typeof Event === 'function') {
+                window.dispatchEvent(new Event('scroll', { bubbles: true }));
+            }
+            const started = Date.now();
+            while (Date.now() - started < 800) {
+                await new Promise((r) => setTimeout(r, 150));
+                if ((doc.querySelectorAll(selector)?.length || 0) > 0) break;
+            }
+        } catch (_) { }
+        try {
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: prevY, behavior: 'instant' });
+            }
+        } catch (_) { }
+    }
+
     /**
      * Ekstraksi ulasan pembeli DOM pasif untuk Tokopedia & TikTok Shop / Shop|Tokopedia (NFR-09, ADR-08).
      */
-    async extractReviews() {
-        if (typeof document === 'undefined') return [];
+    async extractReviews(options = {}) {
+        const doc = options?.doc || (typeof document !== 'undefined' ? document : null);
+        if (!doc) return [];
         // ADR-08: berhenti aman tanpa memaksa ekstraksi bila halaman menampilkan tantangan keamanan
-        if (document.querySelector('[data-testid="challenge-container"], [id*="captcha-verify"], [class*="secsdk-captcha"]')) {
+        if (doc.querySelector('[data-testid="challenge-container"], [id*="captcha-verify"], [class*="secsdk-captcha"]')) {
             return [];
+        }
+        if (!options?.skipEnsureLoaded) {
+            await this.ensureReviewsLoaded(doc);
         }
         const reviews = [];
         const seen = new Set();
-        const nodes = document.querySelectorAll(
+        const nodes = doc.querySelectorAll(
             'article[data-testid="reviewCard"], [data-testid="lblItemUlasan"], section[data-testid="pdpReviewSection"] article, [data-e2e="review-item"], [data-testid*="review"], [class*="ReviewItem"], [class*="review-card"]'
         );
 
-        Array.from(nodes || []).slice(0, 30).forEach((node, idx) => {
+        Array.from(nodes || []).slice(0, 35).forEach((node, idx) => {
             const textNode = node.querySelector?.('[data-testid="lblItemUlasan"], [class*="review-content"], [data-e2e="review-content"], p, span') || node;
-            const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
+            const rawText = String(textNode?.textContent || '')
+                .replace(/\b(Lihat Balasan|Membantu|Selengkapnya|Laporkan)\b/gi, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
             if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
             seen.add(rawText);
 
@@ -324,7 +401,7 @@ class TokopediaAdapter extends BaseClass {
                 id: `tokopedia-idx-${idx}`,
                 cmtId: node.getAttribute?.('data-review-id') || null,
                 index: idx,
-                author: node.querySelector?.('[data-testid="lblReviewerName"], [data-e2e="reviewer-name"], .name')?.textContent?.trim() || null,
+                author: node.querySelector?.('[data-testid="lblReviewerName"], [data-e2e="reviewer-name"], .name')?.textContent?.trim() || 'Pembeli',
                 rating: starRating,
                 starRating,
                 starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
@@ -335,6 +412,9 @@ class TokopediaAdapter extends BaseClass {
             });
         });
 
+        if (reviews.length === 0) {
+            return this._extractJsonLdReviews(doc);
+        }
         return reviews;
     }
 }

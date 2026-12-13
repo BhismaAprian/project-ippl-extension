@@ -185,7 +185,15 @@ const els = (typeof document !== 'undefined') ? {
     copilotAnswerBox: document.getElementById('copilotAnswerBox'),
     variantReviewSection: document.getElementById('variantReviewSection'),
     variantReviewBadge: document.getElementById('variantReviewBadge'),
-    variantReviewList: document.getElementById('variantReviewList')
+    variantReviewList: document.getElementById('variantReviewList'),
+    projectPickerOverlay: document.getElementById('projectPickerOverlay'),
+    projectPickerCloseBtn: document.getElementById('projectPickerCloseBtn'),
+    projectPickerProductTitle: document.getElementById('projectPickerProductTitle'),
+    projectPickerProductMeta: document.getElementById('projectPickerProductMeta'),
+    projectPickerFolderList: document.getElementById('projectPickerFolderList'),
+    projectPickerNewName: document.getElementById('projectPickerNewName'),
+    projectPickerCreateBtn: document.getElementById('projectPickerCreateBtn'),
+    projectPickerStatus: document.getElementById('projectPickerStatus')
 } : {};
 
 // Versi Manifest
@@ -1510,6 +1518,11 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
             ? `<img src="${candidate.imageUrl}" alt="${candidate.title || 'Produk'}" class="compact-card-thumb deal-card-thumb" data-fallback-thumb="1" /><div class="compact-card-thumb-placeholder deal-card-thumb-placeholder" style="display:none;">${PRODUCT_FALLBACK_SVG}</div>`
             : `<div class="compact-card-thumb-placeholder deal-card-thumb-placeholder">${PRODUCT_FALLBACK_SVG}</div>`;
 
+        const saveKey = registerSaveCandidate({
+            ...candidate,
+            marketplace: candidate.marketplace || market.label
+        });
+
         container.innerHTML = `
             <div class="deal-card-header">
                 <div class="deal-card-badges">
@@ -1521,14 +1534,17 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
             <div class="compact-product-card compact-product-card-inline">
                 ${imgHtml}
                 <div class="compact-card-body">
-                    <div class="compact-card-title deal-card-title" title="${candidate.title || ''}">${candidate.title}</div>
+                    <div class="compact-card-title deal-card-title" title="${escapeHtml(candidate.title || '')}">${escapeHtml(candidate.title || '')}</div>
                     <div class="compact-card-meta-row deal-card-price-row">
                         <span class="compact-card-price deal-card-price">${formatPrice(priceNum)}</span>
                         <span class="badge-marketplace ${market.cls}">${market.label}</span>
                     </div>
-                    ${reason ? `<div class="deal-card-reason">${reason}</div>` : ''}
+                    ${reason ? `<div class="deal-card-reason">${escapeHtml(reason)}</div>` : ''}
                 </div>
-                <a href="${candidate.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                <div class="compact-card-actions">
+                    <a href="${escapeHtml(candidate.url || '#')}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                    <button type="button" class="compact-card-save-btn" data-save-cand-key="${escapeHtml(saveKey)}">+ Riset</button>
+                </div>
             </div>
         `;
         show(container);
@@ -1603,18 +1619,26 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                             ? `<span class="compact-card-price other-deal-price">${formatPrice(o.price)}</span>`
                             : `<span class="deal-card-check-price">Cek Harga</span>`;
 
+                        const saveKey = registerSaveCandidate({
+                            ...o,
+                            marketplace: o.marketplace || m.label
+                        });
+
                         return `
                             <div class="compact-product-card other-deal-item">
                                 ${imgOtherHtml}
                                 <div class="compact-card-body">
-                                    <div class="compact-card-title other-deal-title" title="${o.title || ''}">${o.title}</div>
+                                    <div class="compact-card-title other-deal-title" title="${escapeHtml(o.title || '')}">${escapeHtml(o.title || '')}</div>
                                     <div class="compact-card-meta-row">
                                         ${priceDisplay}
                                         <span class="badge-marketplace ${m.cls}">${m.label}</span>
                                         <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                     </div>
                                 </div>
-                                <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                                <div class="compact-card-actions">
+                                    <a href="${escapeHtml(o.url || '#')}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                                    <button type="button" class="compact-card-save-btn" data-save-cand-key="${escapeHtml(saveKey)}">+ Riset</button>
+                                </div>
                             </div>
                         `;
                     }).join('')}
@@ -1699,18 +1723,26 @@ function renderCrossMarketDeals(evaluation, searchResults = [], originalPrice = 
                             ? `<span class="compact-card-price other-deal-price">${formatPrice(o.price)}</span>`
                             : `<span class="deal-card-check-price">Cek Harga</span>`;
 
+                        const saveKey = registerSaveCandidate({
+                            ...o,
+                            marketplace: o.marketplace || m.label
+                        });
+
                         return `
                             <div class="compact-product-card other-deal-item">
                                 ${imgOtherHtml}
                                 <div class="compact-card-body">
-                                    <div class="compact-card-title other-deal-title" title="${o.title || ''}">${o.title}</div>
+                                    <div class="compact-card-title other-deal-title" title="${escapeHtml(o.title || '')}">${escapeHtml(o.title || '')}</div>
                                     <div class="compact-card-meta-row">
                                         ${priceDisplay}
                                         <span class="badge-marketplace ${m.cls}">${m.label}</span>
                                         <span class="status-badge ${sInfo.cls}">${sInfo.text}</span>
                                     </div>
                                 </div>
-                                <a href="${o.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                                <div class="compact-card-actions">
+                                    <a href="${escapeHtml(o.url || '#')}" target="_blank" rel="noopener noreferrer" class="compact-card-cta">Lihat</a>
+                                    <button type="button" class="compact-card-save-btn" data-save-cand-key="${escapeHtml(saveKey)}">+ Riset</button>
+                                </div>
                             </div>
                         `;
                     }).join('')}
@@ -2885,12 +2917,16 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
 
     const badgeHtml = `<span class="badge-marketplace ${market.cls}">${market.label}</span>`;
     const ratingHtml = ratingBadge ? `<span class="marketplace-candidate-rating">${ratingBadge}</span>` : '';
+    const saveKey = registerSaveCandidate({
+        ...cand,
+        marketplace: rawMarket
+    });
 
     item.innerHTML = `
         ${imgHtml}
         <div class="compact-card-body marketplace-candidate-info">
-            <div class="compact-card-title marketplace-candidate-title" title="${cand.title || ''}">
-                ${cand.title || 'Tanpa Judul'}
+            <div class="compact-card-title marketplace-candidate-title" title="${escapeHtml(cand.title || '')}">
+                ${escapeHtml(cand.title || 'Tanpa Judul')}
             </div>
             <div class="compact-card-meta-row marketplace-candidate-bottom-row">
                 <span class="compact-card-price marketplace-candidate-price">${formattedPrice}</span>
@@ -2898,9 +2934,12 @@ function createCandidateCard(cand, showMarketplaceBadge = false) {
                 ${ratingHtml}
             </div>
         </div>
-        <a href="${cand.url || '#'}" target="_blank" rel="noopener noreferrer" class="compact-card-cta marketplace-candidate-link">
-            Lihat
-        </a>
+        <div class="compact-card-actions">
+            <a href="${escapeHtml(cand.url || '#')}" target="_blank" rel="noopener noreferrer" class="compact-card-cta marketplace-candidate-link">
+                Lihat
+            </a>
+            <button type="button" class="compact-card-save-btn" data-save-cand-key="${escapeHtml(saveKey)}">+ Riset</button>
+        </div>
     `;
     return item;
 }
@@ -4695,6 +4734,323 @@ async function onCopilotAsk(customQuestion = null) {
     }
 }
 
+// Registry kandidat aman CSP untuk tombol "+ Riset" di kartu alternatif & produk utama
+const sidepanelCandidateSaveMap = new Map();
+let sidepanelSaveSeq = 0;
+let activeProjectPickerTarget = null;
+let activeProjectPickerTriggerBtn = null;
+
+function normalizeMarketplaceKey(raw, url) {
+    const src = String(raw || '').toLowerCase();
+    const u = String(url || '').toLowerCase();
+    if (src.includes('shopee') || u.includes('shopee.co.id')) return 'shopee';
+    if (src.includes('tiktok') || u.includes('tiktok.com')) return 'tiktok';
+    if (src.includes('tokopedia') || u.includes('tokopedia.com')) return 'tokopedia';
+    if (src.includes('lazada') || u.includes('lazada.co.id')) return 'lazada';
+    if (src.includes('blibli') || u.includes('blibli.com')) return 'blibli';
+    return (src.replace(/[^a-z0-9_-]/g, '') || 'shopee');
+}
+
+function makeCanonicalReviewEntityKey(entityType, urlOrTitle, marketplace) {
+    const mp = normalizeMarketplaceKey(marketplace, urlOrTitle);
+    const cleaned = String(urlOrTitle || '')
+        .trim()
+        .split('?')[0]
+        .split('#')[0]
+        .replace(/\/+$/, '')
+        .toLowerCase();
+    return `${entityType || 'product'}:${mp}:${cleaned || 'unknown'}`;
+}
+
+function normalizeSidepanelProductPayload(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const url = String(raw.url || raw.sourceUrl || '').trim();
+    const title = String(raw.title || raw.name || 'Produk Tanpa Judul').trim();
+    const marketplace = normalizeMarketplaceKey(raw.marketplace || raw.source, url);
+    const price = Number(raw.price || 0) || 0;
+    const shopName = typeof raw.seller === 'object' && raw.seller
+        ? (raw.seller.name || null)
+        : (raw.shopName || raw.seller || null);
+    return {
+        title,
+        price,
+        originalPrice: Number(raw.originalPrice || 0) || null,
+        rating: Number(raw.rating || 0) || null,
+        soldCount: Number(raw.soldCount || raw.sold || 0) || 0,
+        reviewCount: Number(raw.reviewCount || 0) || 0,
+        url,
+        imageUrl: raw.imageUrl || raw.image || null,
+        marketplace,
+        shopName,
+        reviews: Array.isArray(raw.reviews) ? raw.reviews.slice(0, 60) : [],
+        reviewSummary: raw.reviewSummary || null
+    };
+}
+
+function registerSaveCandidate(raw) {
+    const payload = normalizeSidepanelProductPayload(raw);
+    if (!payload) return '';
+    const key = payload.url
+        ? `cand_${payload.marketplace}_${payload.url.slice(-36).replace(/[^a-zA-Z0-9]/g, '')}_${++sidepanelSaveSeq}`
+        : `cand_${++sidepanelSaveSeq}`;
+    if (sidepanelCandidateSaveMap.size > 200) {
+        const firstKey = sidepanelCandidateSaveMap.keys().next().value;
+        if (firstKey) sidepanelCandidateSaveMap.delete(firstKey);
+    }
+    sidepanelCandidateSaveMap.set(key, payload);
+    return key;
+}
+
+function buildReviewIntelligencePayloadFromAnalysis(data, rawReviews) {
+    const product = data?.product;
+    if (!product) return null;
+    const reviewsInput = Array.isArray(rawReviews) && rawReviews.length > 0
+        ? rawReviews
+        : (Array.isArray(product.reviews) ? product.reviews : (Array.isArray(data?.reviewSummary?.rawReviews) ? data.reviewSummary.rawReviews : []));
+    const rs = data?.reviewSummary || null;
+    if (reviewsInput.length === 0 && !rs) return null;
+
+    const mp = normalizeMarketplaceKey(data?.marketplace || product.source, product.url);
+    const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+    const seenComments = new Set();
+    const normalizedReviews = [];
+
+    for (let i = 0; i < reviewsInput.length && normalizedReviews.length < 80; i++) {
+        const r = reviewsInput[i] || {};
+        const comment = String(r.comment || r.text || r.content || '').replace(/\s+/g, ' ').trim();
+        if (!comment || comment.length < 2) continue;
+        const dedupeKey = comment.toLowerCase().slice(0, 90);
+        if (seenComments.has(dedupeKey)) continue;
+        seenComments.add(dedupeKey);
+        const ratingNum = Math.min(5, Math.max(1, Math.round(Number(r.rating ?? r.starRating ?? 5) || 5)));
+        dist[String(ratingNum)] = (dist[String(ratingNum)] || 0) + 1;
+        normalizedReviews.push({
+            id: r.id || r.cmtId || `sp_rev_${i + 1}`,
+            author: r.author || r.username || 'Pembeli',
+            rating: ratingNum,
+            starRating: ratingNum,
+            variant: r.variant || null,
+            text: comment,
+            comment,
+            createdAt: r.createdAt || r.date || null,
+            source: r.source || `sidepanel-${mp}`
+        });
+    }
+
+    const totalDist = dist['1'] + dist['2'] + dist['3'] + dist['4'] + dist['5'];
+    const sentimentScore = totalDist > 0
+        ? Math.round(((dist['4'] + dist['5']) / totalDist) * 100)
+        : (typeof data?.ultimateDeal?.reviewScore === 'number' ? Math.round(data.ultimateDeal.reviewScore) : 0);
+
+    const topComplaints = [];
+    if (Array.isArray(rs?.cons)) {
+        rs.cons.forEach((c) => {
+            const label = typeof c === 'string' ? c : (c?.text || c?.point || c?.title || '');
+            if (label && label.trim()) topComplaints.push(label.trim());
+        });
+    }
+    if (Array.isArray(rs?.risks)) {
+        rs.risks.forEach((c) => {
+            const label = typeof c === 'string' ? c : (c?.text || c?.point || c?.title || '');
+            if (label && label.trim()) topComplaints.push(label.trim());
+        });
+    }
+
+    const topPraises = [];
+    if (Array.isArray(rs?.pros)) {
+        rs.pros.forEach((p) => {
+            const label = typeof p === 'string' ? p : (p?.text || p?.point || p?.title || '');
+            if (label && label.trim()) topPraises.push(label.trim());
+        });
+    }
+
+    const execSummary = String(rs?.summary || rs?.verdict || '').trim()
+        || (topPraises.length || topComplaints.length
+            ? `Ringkasan ulasan pembeli: ${topPraises.slice(0, 2).join('; ')}${topComplaints.length ? `. Perhatian: ${topComplaints.slice(0, 2).join('; ')}` : ''}`
+            : `Terkumpul ${normalizedReviews.length} ulasan pembeli nyata dari halaman produk ${mp}.`);
+
+    const aiSummary = (rs || normalizedReviews.length > 0)
+        ? {
+            executiveSummary: execSummary,
+            sentimentScore,
+            topComplaints: topComplaints.slice(0, 8),
+            topPraises: topPraises.slice(0, 8),
+            fiveUsp: []
+        }
+        : undefined;
+
+    return {
+        entityType: 'product',
+        entityKey: makeCanonicalReviewEntityKey('product', product.url || product.title, mp),
+        entityTitle: product.title || 'Produk Marketplace',
+        marketplace: mp,
+        sourceUrl: product.url || null,
+        imageUrl: product.imageUrl || null,
+        storedImageUrl: product.storedImageUrl || null,
+        reviews: normalizedReviews,
+        ratingDistribution: dist,
+        totalReviewsCaptured: normalizedReviews.length,
+        aiSummary,
+        evidenceSources: product.url ? [{ title: product.title || mp, url: product.url }] : [],
+        updatedAt: new Date().toISOString()
+    };
+}
+
+function sendRuntimeMessagePromise(msg) {
+    return new Promise((resolve) => {
+        if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+            resolve({ ok: false, error: 'Runtime ekstensi tidak tersedia' });
+            return;
+        }
+        try {
+            chrome.runtime.sendMessage(msg, (res) => {
+                if (chrome.runtime?.lastError) {
+                    resolve({ ok: false, error: chrome.runtime.lastError.message });
+                    return;
+                }
+                resolve(res || { ok: false, error: 'Tidak ada respons dari service worker' });
+            });
+        } catch (err) {
+            resolve({ ok: false, error: String(err?.message || err) });
+        }
+    });
+}
+
+function closeSidepanelProjectPicker() {
+    if (els.projectPickerOverlay) hide(els.projectPickerOverlay);
+    activeProjectPickerTarget = null;
+    activeProjectPickerTriggerBtn = null;
+}
+
+async function openSidepanelProjectPicker(rawProduct, triggerBtn) {
+    const payload = normalizeSidepanelProductPayload(rawProduct);
+    if (!payload) return;
+    activeProjectPickerTarget = payload;
+    activeProjectPickerTriggerBtn = triggerBtn || null;
+
+    if (!els.projectPickerOverlay) {
+        // Fallback jika DOM modal tidak tersedia (lingkungan test minimal)
+        await saveProductViaSidepanelPicker({ createNewName: 'Riset Produk' });
+        return;
+    }
+
+    if (els.projectPickerProductTitle) els.projectPickerProductTitle.textContent = payload.title;
+    if (els.projectPickerProductMeta) {
+        const priceLabel = payload.price >= 100 ? formatPrice(payload.price) : 'Cek Harga';
+        const mpBadge = getMarketplaceBadge(payload.marketplace);
+        els.projectPickerProductMeta.textContent = `${mpBadge.label} · ${priceLabel}`;
+    }
+    if (els.projectPickerStatus) {
+        els.projectPickerStatus.className = 'project-picker-status';
+        els.projectPickerStatus.textContent = '';
+    }
+    if (els.projectPickerNewName) els.projectPickerNewName.value = '';
+    if (els.projectPickerFolderList) {
+        els.projectPickerFolderList.innerHTML = '<div class="project-picker-status">Memuat daftar folder project...</div>';
+    }
+    show(els.projectPickerOverlay);
+
+    // Tarik daftar folder terbaru dari Cloud/Local via service worker
+    let res = await sendRuntimeMessagePromise({ action: 'CLOUD_PULL_SELLER_PROJECTS' });
+    if (!res?.ok || !Array.isArray(res.projects)) {
+        res = await sendRuntimeMessagePromise({ action: 'GET_SELLER_PROJECTS' });
+    }
+    const projects = Array.isArray(res?.projects) ? res.projects : [];
+
+    if (!els.projectPickerFolderList) return;
+    if (projects.length === 0) {
+        els.projectPickerFolderList.innerHTML = '<div class="project-picker-status">Belum ada folder project. Buat folder baru di bawah.</div>';
+        return;
+    }
+
+    els.projectPickerFolderList.innerHTML = projects.map((p) => {
+        const count = Array.isArray(p.products) ? p.products.length : 0;
+        return `
+            <button type="button" class="project-picker-folder-btn" data-picker-project-id="${escapeHtml(p.id)}">
+                <span>${escapeHtml(p.name || 'Folder Project')}</span>
+                <span class="project-picker-folder-count">${count} SKU</span>
+            </button>
+        `;
+    }).join('');
+}
+
+async function saveProductViaSidepanelPicker({ projectId, createNewName }) {
+    const product = activeProjectPickerTarget;
+    if (!product) return;
+
+    if (els.projectPickerStatus) {
+        els.projectPickerStatus.className = 'project-picker-status';
+        els.projectPickerStatus.textContent = 'Menyimpan produk ke Riset Produk...';
+    }
+
+    // Tetap cerminkan ke ProjectBasket lokal jika tersedia untuk kompatibilitas
+    if (window.ProjectBasket && typeof window.ProjectBasket.addItem === 'function') {
+        try {
+            await window.ProjectBasket.addItem({
+                projectName: createNewName || 'Riset Produk',
+                url: product.url,
+                title: product.title,
+                marketplace: product.marketplace,
+                price: product.price,
+                rating: product.rating,
+                seller: product.shopName || null
+            });
+        } catch (_) { }
+    }
+
+    const res = await sendRuntimeMessagePromise({
+        action: 'SAVE_PRODUCT_TO_PROJECT',
+        projectId: projectId || null,
+        createNewName: createNewName || null,
+        product
+    });
+
+    // Jika produk membawa ulasan atau ringkasan ulasan, simpan juga ke review_intelligence
+    if (res?.ok && (product.reviews?.length > 0 || product.reviewSummary)) {
+        const revPayload = buildReviewIntelligencePayloadFromAnalysis(
+            {
+                marketplace: product.marketplace,
+                product,
+                reviewSummary: product.reviewSummary
+            },
+            product.reviews
+        );
+        if (revPayload) {
+            sendRuntimeMessagePromise({
+                action: 'UPSERT_REVIEW_INTELLIGENCE',
+                record: revPayload
+            }).catch(() => {});
+        }
+    }
+
+    if (res?.ok) {
+        const folderLabel = res.project?.name || createNewName || 'Riset Produk';
+        const syncLabel = res.cloudSynced
+            ? 'Tersimpan & sinkron ke Cloud'
+            : (res.queued ? 'Tersimpan lokal (antrean sync Cloud)' : 'Tersimpan lokal');
+        if (els.projectPickerStatus) {
+            els.projectPickerStatus.className = 'project-picker-status is-ok';
+            els.projectPickerStatus.textContent = `Berhasil ke "${folderLabel}" · ${syncLabel}`;
+        }
+        if (activeProjectPickerTriggerBtn) {
+            const btn = activeProjectPickerTriggerBtn;
+            const prevText = btn.textContent;
+            btn.classList.add('is-saved');
+            btn.textContent = 'Tersimpan';
+            setTimeout(() => {
+                btn.classList.remove('is-saved');
+                btn.textContent = prevText === 'Tersimpan' ? '+ Riset' : prevText;
+            }, 2200);
+        }
+        setTimeout(() => closeSidepanelProjectPicker(), 700);
+    } else {
+        if (els.projectPickerStatus) {
+            els.projectPickerStatus.className = 'project-picker-status is-err';
+            els.projectPickerStatus.textContent = `Gagal menyimpan: ${res?.error || 'Kesalahan tidak dikenal'}`;
+        }
+    }
+}
+
 function updateBuyerWorkspaceFromAnalysis(data, tabId) {
     if (!data) return;
     const product = data.product;
@@ -4717,7 +5073,7 @@ function updateBuyerWorkspaceFromAnalysis(data, tabId) {
                 imageUrl: product.imageUrl || null,
                 seller: product.seller?.name || product.seller || null,
                 badges: Array.isArray(product.badges) ? product.badges : [],
-                reviews: reviews.slice(0, 25)
+                reviews: reviews.slice(0, 40)
             },
             deal: data.ultimateDeal || null,
             reviewSummary: data.reviewSummary || null,
@@ -4734,8 +5090,18 @@ function updateBuyerWorkspaceFromAnalysis(data, tabId) {
         }
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
             try {
-                chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_PDP_AUDIT', audit: pdpAuditPayload });
+                chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_PDP_AUDIT', audit: pdpAuditPayload }, () => {});
             } catch (_) { }
+            // Auto-save seluruh ulasan & ringkasan AI ke review_intelligence (lokal + Supabase Cloud)
+            const reviewRecord = buildReviewIntelligencePayloadFromAnalysis(data, reviews);
+            if (reviewRecord) {
+                try {
+                    chrome.runtime.sendMessage({
+                        action: 'UPSERT_REVIEW_INTELLIGENCE',
+                        record: reviewRecord
+                    }, () => {});
+                } catch (_) { }
+            }
         }
     }
 }
@@ -4769,40 +5135,77 @@ function initThreePillarsControls() {
         });
     }
 
-    // Quick Action (+ Riset Produk)
+    // Quick Action (+ Riset Produk) -> buka Project Picker & simpan via SAVE_PRODUCT_TO_PROJECT
     if (els.quickProjectBtn) {
-        els.quickProjectBtn.addEventListener('click', async () => {
+        els.quickProjectBtn.addEventListener('click', () => {
             const product = currentAnalysisData?.product;
             if (!product || !product.url) return;
-            if (window.ProjectBasket) {
-                await window.ProjectBasket.addItem({
-                    projectName: 'Riset Produk',
-                    url: product.url,
-                    title: product.title,
-                    marketplace: currentAnalysisData?.marketplace || product.source,
-                    price: product.price,
-                    rating: product.rating,
-                    seller: product.seller?.name || product.seller || null
-                });
+            openSidepanelProjectPicker({
+                ...product,
+                marketplace: currentAnalysisData?.marketplace || product.source,
+                reviews: product.reviews || currentAnalysisData?.reviewSummary?.rawReviews || [],
+                reviewSummary: currentAnalysisData?.reviewSummary || null
+            }, els.quickProjectBtn);
+        });
+    }
+
+    // Delegasi CSP-safe untuk tombol "+ Riset" di semua kartu alternatif lintas marketplace
+    if (typeof document !== 'undefined') {
+        document.addEventListener('click', (ev) => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-save-cand-key]') : null;
+            if (!btn) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const key = btn.getAttribute('data-save-cand-key') || '';
+            const cand = sidepanelCandidateSaveMap.get(key);
+            if (cand) {
+                openSidepanelProjectPicker(cand, btn);
             }
-            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-                chrome.runtime.sendMessage({
-                    action: 'UPSERT_SELLER_PROJECT_CLOUD',
-                    product: {
-                        url: product.url,
-                        title: product.title,
-                        marketplace: currentAnalysisData?.marketplace || product.source,
-                        price: product.price,
-                        rating: product.rating,
-                        shopName: product.seller?.name || product.seller || null
-                    }
-                }, () => {});
+        });
+    }
+
+    // Kontrol Modal Project Picker Side Panel
+    if (els.projectPickerCloseBtn) {
+        els.projectPickerCloseBtn.addEventListener('click', () => closeSidepanelProjectPicker());
+    }
+    if (els.projectPickerOverlay) {
+        els.projectPickerOverlay.addEventListener('click', (ev) => {
+            if (ev.target === els.projectPickerOverlay) closeSidepanelProjectPicker();
+        });
+    }
+    if (els.projectPickerFolderList) {
+        els.projectPickerFolderList.addEventListener('click', (ev) => {
+            const folderBtn = ev.target && ev.target.closest ? ev.target.closest('button[data-picker-project-id]') : null;
+            if (!folderBtn) return;
+            const pid = folderBtn.getAttribute('data-picker-project-id');
+            if (pid) saveProductViaSidepanelPicker({ projectId: pid });
+        });
+    }
+    if (els.projectPickerCreateBtn) {
+        els.projectPickerCreateBtn.addEventListener('click', () => {
+            const name = String(els.projectPickerNewName?.value || '').trim();
+            if (!name) {
+                if (els.projectPickerStatus) {
+                    els.projectPickerStatus.className = 'project-picker-status is-err';
+                    els.projectPickerStatus.textContent = 'Masukkan nama folder project terlebih dahulu.';
+                }
+                return;
             }
-            if (els.quickProjectBtn) {
-                els.quickProjectBtn.textContent = 'Tersimpan';
-                setTimeout(() => {
-                    if (els.quickProjectBtn) els.quickProjectBtn.textContent = '+ Riset Produk';
-                }, 2000);
+            saveProductViaSidepanelPicker({ createNewName: name });
+        });
+    }
+    if (els.projectPickerNewName) {
+        els.projectPickerNewName.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                if (els.projectPickerCreateBtn) els.projectPickerCreateBtn.click();
+            }
+        });
+    }
+    if (typeof document !== 'undefined') {
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape' && els.projectPickerOverlay && !els.projectPickerOverlay.classList.contains('hidden')) {
+                closeSidepanelProjectPicker();
             }
         });
     }
@@ -4861,6 +5264,10 @@ if (typeof module !== 'undefined' && module.exports) {
         withTimeout,
         isSupportedMarketplaceUrl,
         renderCompactPagination,
+        normalizeSidepanelProductPayload,
+        buildReviewIntelligencePayloadFromAnalysis,
+        registerSaveCandidate,
+        makeCanonicalReviewEntityKey,
         getAnalyzeDebugState: () => ({
             runCount: analyzeRunCount,
             isAnalyzing,

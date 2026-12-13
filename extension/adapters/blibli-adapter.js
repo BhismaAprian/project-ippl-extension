@@ -308,19 +308,96 @@ class BlibliAdapter extends BaseClass {
         return productData.title ? productData : null;
     }
 
+    _extractJsonLdReviews(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+        const out = [];
+        const seen = new Set();
+        try {
+            const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+            for (const sc of Array.from(scripts || [])) {
+                const raw = (sc.textContent || '').trim();
+                if (!raw) continue;
+                let parsed;
+                try { parsed = JSON.parse(raw); } catch (_) { continue; }
+                const stack = Array.isArray(parsed) ? [...parsed] : [parsed];
+                while (stack.length > 0 && out.length < 25) {
+                    const node = stack.shift();
+                    if (!node || typeof node !== 'object') continue;
+                    if (Array.isArray(node['@graph'])) stack.push(...node['@graph']);
+                    const revs = Array.isArray(node.review) ? node.review : (node.review && typeof node.review === 'object' ? [node.review] : []);
+                    for (let i = 0; i < revs.length && out.length < 25; i++) {
+                        const r = revs[i];
+                        const body = String(r?.reviewBody || r?.description || r?.name || '').replace(/\s+/g, ' ').trim();
+                        if (!body || body.length < 5 || seen.has(body)) continue;
+                        seen.add(body);
+                        const ratingVal = Number(r?.reviewRating?.ratingValue || r?.ratingValue || 5);
+                        const starRating = Number.isFinite(ratingVal) && ratingVal >= 1 && ratingVal <= 5 ? Math.round(ratingVal) : 5;
+                        const author = typeof r?.author === 'string' ? r.author : (r?.author?.name || 'Pembeli');
+                        out.push({
+                            id: `blibli-ld-${out.length + 1}`,
+                            cmtId: null,
+                            index: out.length,
+                            author,
+                            rating: starRating,
+                            starRating,
+                            starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
+                            variant: 'Varian Umum',
+                            text: body.slice(0, 280),
+                            comment: body.slice(0, 280),
+                            createdAt: r?.datePublished || new Date().toISOString()
+                        });
+                    }
+                }
+            }
+        } catch (_) { }
+        return out;
+    }
+
+    async ensureReviewsLoaded(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return;
+        const selector = '[data-testid="pdp-review-item"], [data-testid="review-item"], .review__card, .review__item, .b-review-item, .review-card';
+        if ((doc.querySelectorAll(selector)?.length || 0) > 0) return;
+        const anchor = doc.querySelector('#product-review, .review-section, [data-testid="pdp-review-section"]');
+        if (!anchor || typeof anchor.scrollIntoView !== 'function') return;
+        const prevY = typeof window !== 'undefined' && typeof window.scrollY === 'number' ? window.scrollY : 0;
+        try {
+            anchor.scrollIntoView({ behavior: 'instant', block: 'start' });
+            if (typeof window !== 'undefined' && typeof Event === 'function') {
+                window.dispatchEvent(new Event('scroll', { bubbles: true }));
+            }
+            const started = Date.now();
+            while (Date.now() - started < 800) {
+                await new Promise((r) => setTimeout(r, 150));
+                if ((doc.querySelectorAll(selector)?.length || 0) > 0) break;
+            }
+        } catch (_) { }
+        try {
+            if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+                window.scrollTo({ top: prevY, behavior: 'instant' });
+            }
+        } catch (_) { }
+    }
+
     /**
-     * Ekstraksi ulasan pembeli DOM pasif untuk Blibli (NFR-09, non-blocking).
+     * Ekstraksi ulasan pembeli DOM pasif untuk Blibli (NFR-09, ADR-08, non-blocking).
      */
-    async extractReviews() {
-        if (typeof document === 'undefined') return [];
+    async extractReviews(options = {}) {
+        const doc = options?.doc || (typeof document !== 'undefined' ? document : null);
+        if (!doc) return [];
+        if (doc.querySelector('.cf-turnstile, [id*="captcha"], [class*="captcha"]')) {
+            return [];
+        }
+        if (!options?.skipEnsureLoaded) {
+            await this.ensureReviewsLoaded(doc);
+        }
         const reviews = [];
         const seen = new Set();
-        const nodes = document.querySelectorAll(
-            '[data-testid="review-item"], .review__item, .review-card, [class*="review-item"]'
+        const nodes = doc.querySelectorAll(
+            '[data-testid="pdp-review-item"], [data-testid="review-item"], .review__card, .review__item, .b-review-item, .review-card, [class*="review-item"]'
         );
 
-        Array.from(nodes || []).slice(0, 25).forEach((node, idx) => {
-            const textNode = node.querySelector?.('.review__content, [data-testid="review-content"], p') || node;
+        Array.from(nodes || []).slice(0, 30).forEach((node, idx) => {
+            const textNode = node.querySelector?.('.review__content, [data-testid="review-content"], .review-content, p') || node;
             const rawText = String(textNode?.textContent || '').replace(/\s+/g, ' ').trim();
             if (!rawText || rawText.length < 8 || seen.has(rawText)) return;
             seen.add(rawText);
@@ -334,15 +411,20 @@ class BlibliAdapter extends BaseClass {
                 id: `blibli-idx-${idx}`,
                 cmtId: node.getAttribute?.('data-review-id') || null,
                 index: idx,
-                author: node.querySelector?.('.review__author, [class*="author"]')?.textContent?.trim() || null,
+                author: node.querySelector?.('.review__author, [class*="author"]')?.textContent?.trim() || 'Pembeli',
                 rating: starRating,
                 starRating,
                 starBucket: starRating <= 2 ? `${starRating}_star` : 'all',
                 variant,
-                text: rawText.slice(0, 250)
+                text: rawText.slice(0, 280),
+                comment: rawText.slice(0, 280),
+                createdAt: new Date().toISOString()
             });
         });
 
+        if (reviews.length === 0) {
+            return this._extractJsonLdReviews(doc);
+        }
         return reviews;
     }
 }
