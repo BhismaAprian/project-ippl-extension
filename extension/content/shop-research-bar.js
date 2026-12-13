@@ -152,6 +152,14 @@
         statusError: false,
         lastShopId: '',
         reportedTotalProducts: null,
+        reportedTotalReviews: null,
+        followerCount: null,
+        reportedTotalSold: null,
+        numericShopId: null,
+        reviewTabUrl: null,
+        includeDeepReviews: true,
+        harvestingReviews: false,
+        capturedReviewsCount: 0,
         collectedCount: 0,
         outOfStockCount: 0,
         includeOutOfStock: false,
@@ -364,6 +372,11 @@
         }
 
         let reportedTotalProducts = null;
+        let reportedTotalReviews = null;
+        let followerCount = null;
+        let reportedTotalSold = null;
+        let numericShopId = null;
+        let reviewTabUrl = null;
         let totalPages = null;
         let location = null;
         let shopRating = null;
@@ -377,9 +390,26 @@
                 if (prodMatch && prodMatch[1]) {
                     reportedTotalProducts = parseShopStatNumber(prodMatch[1]);
                 }
+                const follMatch = txt.match(/pengikut\s*:\s*([\d.,]+(?:\s*(?:rb|k|jt|m))?)/i);
+                if (follMatch && follMatch[1]) {
+                    followerCount = parseShopStatNumber(follMatch[1]);
+                }
                 const rateMatch = txt.match(/penilaian\s*:\s*([1-5][.,]\d)/i);
                 if (rateMatch && rateMatch[1]) {
                     shopRating = parseFloat(rateMatch[1].replace(',', '.'));
+                }
+                const revCountMatch = txt.match(/penilaian\s*:[^(]*\(\s*([\d.,]+\s*(?:rb|k|jt|m)?)\s*penilaian/i);
+                if (revCountMatch && revCountMatch[1]) {
+                    reportedTotalReviews = parseShopStatNumber(revCountMatch[1]);
+                }
+            }
+            const prodLinks = Array.from(doc.querySelectorAll('a[href*="-i."], a[href*="/product/"]'));
+            for (const a of prodLinks) {
+                const href = a.getAttribute?.('href') || '';
+                const m = href.match(/-i\.(\d+)\.(\d+)/i) || href.match(/\/product\/(\d+)\/(\d+)/i);
+                if (m && m[1]) {
+                    numericShopId = m[1];
+                    break;
                 }
             }
             const totalPageEl = doc.querySelector?.('.shopee-mini-page-controller__total');
@@ -397,9 +427,29 @@
                 location = (locEl.textContent || '').replace(/\s+/g, ' ').trim();
             }
             const rateEl = doc.querySelector?.('[data-testid="shopRatingDetailHeader"]');
-            const rateMatch = (rateEl?.textContent || '').match(/([1-5][.,]\d)/);
+            const rateText = (rateEl?.textContent || '').replace(/\s+/g, ' ').trim();
+            const rateMatch = rateText.match(/([1-5][.,]\d)/);
             if (rateMatch && rateMatch[1]) {
                 shopRating = parseFloat(rateMatch[1].replace(',', '.'));
+            }
+            const revParenMatch = rateText.match(/\(\s*([\d.,]+\s*(?:rb|k|jt|m)?)\s*\)/i);
+            if (revParenMatch && revParenMatch[1]) {
+                reportedTotalReviews = parseShopStatNumber(revParenMatch[1]);
+            }
+            const soldHeaderMatch = rateText.match(/([\d.,]+\s*(?:rb|k|jt|m)?)\s*terjual/i);
+            if (soldHeaderMatch && soldHeaderMatch[1]) {
+                reportedTotalSold = parseShopStatNumber(soldHeaderMatch[1]);
+            }
+            const ulasanAnchor = doc.querySelector?.('[data-testid="Ulasan"] a[href], a[href$="/review"]');
+            const rawReviewHref = ulasanAnchor?.getAttribute?.('href') || '';
+            if (rawReviewHref) {
+                try {
+                    reviewTabUrl = new URL(rawReviewHref, pageUrl || 'https://www.tokopedia.com').href;
+                } catch (_) {
+                    reviewTabUrl = rawReviewHref;
+                }
+            } else if (slug) {
+                reviewTabUrl = `https://www.tokopedia.com/${slug}/review`;
             }
             const headerEls = Array.from(doc.querySelectorAll?.('[data-testid="cardHeader"], aside a, aside button, [data-testid*="showcase" i]') || []);
             for (const hEl of headerEls) {
@@ -434,6 +484,11 @@
             location,
             rating: shopRating,
             reportedTotalProducts,
+            reportedTotalReviews,
+            followerCount,
+            reportedTotalSold,
+            numericShopId,
+            reviewTabUrl,
             totalPages,
             badge
         };
@@ -766,44 +821,117 @@
         render();
     }
 
+    function extractTokopediaShopReviewsFromDom(docRef) {
+        if (!docRef || typeof docRef.querySelectorAll !== 'function' || isShopBlocked(docRef)) {
+            return [];
+        }
+        const results = [];
+        const seen = new Set();
+        const cards = docRef.querySelectorAll(
+            'article[data-testid="reviewCard"], [data-testid="reviewCard"], section[data-testid="review-list"] article, [data-testid*="shopReview"] article, [class*="review-card"]'
+        );
+        for (const node of Array.from(cards || [])) {
+            if (results.length >= 60) break;
+            const textEl = node.querySelector?.('[data-testid="lblItemUlasan"], [data-testid*="reviewContent"], p, span[data-testid*="ulasan" i]');
+            const comment = String(textEl?.textContent || '')
+                .replace(/\b(Lihat Balasan|Membantu|Selengkapnya|Laporkan)\b/gi, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+            if (comment.length < 6) continue;
+            const key = comment.toLowerCase().slice(0, 80);
+            if (seen.has(key)) continue;
+            seen.add(key);
+
+            const starEl = node.querySelector?.('[data-testid="icnStarRating"], [aria-label*="bintang"], [aria-label*="star" i]');
+            const aria = starEl?.getAttribute?.('aria-label') || '';
+            const sm = aria.match(/([1-5])/);
+            let rating = sm ? parseInt(sm[1], 10) : 0;
+            if (!rating) {
+                const filled = node.querySelectorAll?.('svg[fill="#FFC400"], svg[fill="#FFB400"], .star-active, [class*="star-fill"]')?.length || 0;
+                rating = filled >= 1 && filled <= 5 ? filled : 5;
+            }
+
+            const prodLink = node.querySelector?.('[data-testid="lblProductName"], a[data-testid*="product" i], a[href*="tokopedia.com/"]');
+            let productTitle = null;
+            let sourceUrl = null;
+            if (prodLink) {
+                const href = prodLink.getAttribute?.('href') || '';
+                if (!/\/(review|info|feed|etalase|product)$/i.test(href)) {
+                    const pt = String(prodLink.textContent || '').replace(/\s+/g, ' ').trim();
+                    if (pt && pt.length >= 4 && !/^(lihat|balas|ulasan|membantu)$/i.test(pt)) {
+                        productTitle = pt.slice(0, 140);
+                    }
+                    if (href && /^https?:\/\//i.test(href)) {
+                        sourceUrl = href.split('?')[0];
+                    }
+                }
+            }
+            const varText = node.querySelector?.('[data-testid="lblVarian"], [class*="variant"]')?.textContent?.trim() || '';
+            const variant = varText ? varText.replace(/^(?:varian|variasi)\s*:\s*/i, '').trim().slice(0, 64) : null;
+            const author = node.querySelector?.('[data-testid="lblReviewerName"], .name, [class*="reviewer"]')?.textContent?.trim() || 'Pembeli';
+
+            results.push({
+                author,
+                rating,
+                starRating: rating,
+                text: comment.slice(0, 320),
+                comment: comment.slice(0, 320),
+                variant,
+                productTitle,
+                sourceUrl,
+                source: 'tokopedia-shop-review',
+                createdAt: new Date().toISOString()
+            });
+        }
+        return results;
+    }
+
     async function collectShopReviewsAllStars(docRef, products, meta) {
         const allReviews = [];
         const seen = new Set();
         const pushReview = (entry) => {
             const comment = String(entry?.comment || entry?.text || '').replace(/\s+/g, ' ').trim();
-            if (comment.length < 8) return;
-            const key = comment.toLowerCase().slice(0, 72);
+            if (comment.length < 6) return;
+            const key = comment.toLowerCase().slice(0, 80);
             if (seen.has(key)) return;
             seen.add(key);
             const ratingNum = Number(entry?.rating ?? entry?.starRating ?? 5);
             const rating = Number.isFinite(ratingNum) ? Math.max(1, Math.min(5, Math.round(ratingNum))) : 5;
             allReviews.push({
-                author: entry?.author ? String(entry.author).slice(0, 60) : null,
+                author: entry?.author ? String(entry.author).slice(0, 60) : 'Pembeli',
                 rating,
                 starRating: rating,
-                text: comment.slice(0, 300),
-                comment: comment.slice(0, 300),
+                text: comment.slice(0, 320),
+                comment: comment.slice(0, 320),
                 variant: entry?.variant ? String(entry.variant).trim() : null,
-                productTitle: entry?.productTitle ? String(entry.productTitle).trim() : null,
+                productTitle: entry?.productTitle ? String(entry.productTitle).trim().slice(0, 140) : null,
+                sourceUrl: entry?.sourceUrl || null,
+                source: entry?.source || 'shop-dom',
                 createdAt: entry?.createdAt || new Date().toISOString()
             });
         };
 
-        // 1. Ekstrak ulasan bintang 1-5 dari DOM toko Shopee, Tokopedia, TikTok Shop, Lazada, Blibli
+        // 1a. Ekstraktor khusus halaman Ulasan Toko Tokopedia (/<slug>/review)
+        if (String(meta?.marketplace || '').toLowerCase() === 'tokopedia' && docRef) {
+            const tpShopReviews = extractTokopediaShopReviewsFromDom(docRef);
+            for (const rv of tpShopReviews) pushReview(rv);
+        }
+
+        // 1b. Ekstrak ulasan bintang 1-5 dari DOM toko Shopee, Tokopedia, TikTok Shop, Lazada, Blibli
         if (docRef && typeof docRef.querySelectorAll === 'function' && !isShopBlocked(docRef)) {
             const reviewNodes = docRef.querySelectorAll(
                 '.shopee-product-rating, [data-testid="review-item"], [data-e2e="review-item"], article[data-testid="reviewCard"], .mod-reviews .item, [class*="ReviewItem"]'
             );
             for (const node of reviewNodes) {
-                if (allReviews.length >= 40) break;
+                if (allReviews.length >= 60) break;
                 const filledStars = node.querySelectorAll('.icon-rating-solid--active, svg[fill="#FFC400"], svg[fill="#FFB400"], .star-active').length;
                 const ariaRate = node.querySelector?.('[aria-label*="bintang"], [aria-label*="star" i]')?.getAttribute?.('aria-label') || '';
                 const ariaMatch = ariaRate.match(/([1-5])/);
                 const detectedStar = filledStars >= 1 && filledStars <= 5 ? filledStars : (ariaMatch ? parseInt(ariaMatch[1], 10) : 5);
                 const txtEl = node.querySelector('.shopee-product-rating__content, [data-testid="lblItemUlasan"], [data-e2e="review-content"], .content, p');
                 const txt = txtEl ? (txtEl.textContent || '').trim() : '';
-                if (txt.length >= 8) {
-                    const prodEl = node.querySelector('a[href*="-i."], a[href*="/product/"], a[href*="/pdp/"]');
+                if (txt.length >= 6) {
+                    const prodEl = node.querySelector('a[href*="-i."], a[href*="/product/"], a[href*="/pdp/"], [data-testid="lblProductName"]');
                     const varEl = node.querySelector('[data-testid="lblVarian"], [class*="variation"], [class*="variant"]');
                     pushReview({
                         author: node.querySelector('.shopee-product-rating__author-name, [data-testid="lblReviewerName"], [data-e2e="reviewer-name"]')?.textContent?.trim() || null,
@@ -816,20 +944,60 @@
             }
         }
 
-        // 2. Gabungkan ulasan produk milik toko ini yang tersimpan di proyek / audit PDP lokal
+        // 2. Gabungkan ulasan produk milik toko ini yang tersimpan di review_intelligence, proyek, & audit PDP lokal
         if (typeof chrome !== 'undefined' && chrome.storage?.local) {
             try {
-                const stored = await chrome.storage.local.get(['si_seller_projects_v1', 'si_latest_pdp_audit_v1']);
-                const productUrlSet = new Set((products || []).map((p) => String(p.url || '').split('?')[0]));
+                const stored = await chrome.storage.local.get([
+                    'si_seller_projects_v1',
+                    'si_latest_pdp_audit_v1',
+                    'si_review_intelligence_v1'
+                ]);
+                const cleanUrlFn = (u) => String(u || '').trim().split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+                const productUrlSet = new Set((products || []).map((p) => cleanUrlFn(p.url)).filter(Boolean));
                 const shopNameLow = String(meta?.shopName || '').toLowerCase();
+                const shopSlugLow = String(meta?.shopSlug || '').toLowerCase();
+                const numericShopId = String(meta?.numericShopId || '');
 
+                // 2a. Dari si_review_intelligence_v1 (ulasan produk/toko tersimpan sebelumnya)
+                const revMap = stored?.si_review_intelligence_v1;
+                if (revMap && typeof revMap === 'object') {
+                    for (const rec of Object.values(revMap)) {
+                        if (!rec || !Array.isArray(rec.reviews)) continue;
+                        const recUrl = cleanUrlFn(rec.sourceUrl);
+                        const matchesShopKey = rec.entityType === 'shop'
+                            && (String(rec.entityKey || '').toLowerCase().includes(shopSlugLow)
+                                || (shopNameLow && String(rec.entityTitle || '').toLowerCase() === shopNameLow));
+                        const matchesProduct = Boolean(
+                            (recUrl && productUrlSet.has(recUrl))
+                            || (numericShopId && recUrl.includes(`-i.${numericShopId}.`))
+                            || (numericShopId && recUrl.includes(`/product/${numericShopId}/`))
+                            || (shopSlugLow && recUrl.includes(`tokopedia.com/${shopSlugLow}/`))
+                        );
+                        if (!matchesShopKey && !matchesProduct) continue;
+                        for (const rev of rec.reviews) {
+                            pushReview({
+                                author: rev.author || null,
+                                text: rev.comment || rev.text,
+                                rating: rev.rating || rev.starRating || 5,
+                                variant: rev.variant || null,
+                                productTitle: rev.productTitle || (rec.entityType === 'product' ? rec.entityTitle : null),
+                                sourceUrl: rev.sourceUrl || rec.sourceUrl || null,
+                                source: rev.source || 'review-intelligence-cache',
+                                createdAt: rev.createdAt || null
+                            });
+                        }
+                    }
+                }
+
+                // 2b. Dari si_seller_projects_v1
                 const projState = stored?.si_seller_projects_v1;
                 const projList = Array.isArray(projState?.projects) ? projState.projects : [];
                 for (const proj of projList) {
                     for (const prod of proj.products || []) {
-                        const cleanUrl = String(prod.url || '').split('?')[0];
+                        const cleanUrl = cleanUrlFn(prod.url);
                         const sameShop = (shopNameLow && String(prod.shopName || '').toLowerCase() === shopNameLow)
-                            || (cleanUrl && productUrlSet.has(cleanUrl));
+                            || (cleanUrl && productUrlSet.has(cleanUrl))
+                            || (numericShopId && cleanUrl.includes(`-i.${numericShopId}.`));
                         if (!sameShop) continue;
                         for (const rev of [...(prod.reviews || []), ...(prod.lowStarReviews || []), ...(prod.positiveReviews || [])]) {
                             pushReview({
@@ -837,24 +1005,44 @@
                                 text: rev.comment || rev.text,
                                 rating: rev.rating || rev.starRating || 2,
                                 variant: rev.variant || null,
-                                productTitle: prod.title || null
+                                productTitle: prod.title || null,
+                                sourceUrl: prod.url || null
                             });
                         }
                     }
                 }
 
+                // 2c. Dari si_latest_pdp_audit_v1 (ambil seluruh product.reviews + cons)
                 const latestAudit = stored?.si_latest_pdp_audit_v1;
                 if (latestAudit?.product) {
-                    const cleanAuditUrl = String(latestAudit.product.url || '').split('?')[0];
+                    const cleanAuditUrl = cleanUrlFn(latestAudit.product.url);
                     const sellerLow = String(latestAudit.product.seller || '').toLowerCase();
-                    if ((shopNameLow && sellerLow === shopNameLow) || (cleanAuditUrl && productUrlSet.has(cleanAuditUrl))) {
-                        const cons = latestAudit.reviewSummary?.cons || [];
-                        for (const c of cons) {
+                    if (
+                        (shopNameLow && sellerLow === shopNameLow)
+                        || (cleanAuditUrl && productUrlSet.has(cleanAuditUrl))
+                        || (numericShopId && cleanAuditUrl.includes(`-i.${numericShopId}.`))
+                    ) {
+                        const auditReviews = Array.isArray(latestAudit.product.reviews) ? latestAudit.product.reviews : [];
+                        for (const ar of auditReviews) {
                             pushReview({
-                                text: typeof c === 'string' ? c : (c?.text || ''),
-                                rating: 2,
-                                productTitle: latestAudit.product.title || null
+                                author: ar.author || null,
+                                text: ar.comment || ar.text || '',
+                                rating: ar.rating || ar.starRating || 5,
+                                variant: ar.variant || null,
+                                productTitle: latestAudit.product.title || null,
+                                sourceUrl: latestAudit.product.url || null
                             });
+                        }
+                        if (auditReviews.length === 0) {
+                            const cons = latestAudit.reviewSummary?.cons || [];
+                            for (const c of cons) {
+                                pushReview({
+                                    text: typeof c === 'string' ? c : (c?.text || ''),
+                                    rating: 2,
+                                    productTitle: latestAudit.product.title || null,
+                                    sourceUrl: latestAudit.product.url || null
+                                });
+                            }
                         }
                     }
                 }
@@ -863,7 +1051,7 @@
             }
         }
 
-        return allReviews.slice(0, 40);
+        return allReviews.slice(0, 80);
     }
 
     async function collectRealShopComplaints(docRef, products, meta) {
@@ -882,6 +1070,11 @@
         const rawMeta = {
             ...meta,
             reportedTotalProducts: shopState.reportedTotalProducts,
+            reportedTotalReviews: meta.reportedTotalReviews ?? shopState.reportedTotalReviews,
+            followerCount: meta.followerCount ?? shopState.followerCount,
+            reportedTotalSold: meta.reportedTotalSold ?? shopState.reportedTotalSold,
+            numericShopId: meta.numericShopId ?? shopState.numericShopId,
+            reviewTabUrl: meta.reviewTabUrl ?? shopState.reviewTabUrl,
             catalogComplete,
             lastHarvestedPage: currentPage,
             includeOutOfStock: shopState.includeOutOfStock
@@ -920,20 +1113,31 @@
             });
             try {
                 const topImg = products.find((p) => p && p.imageUrl)?.imageUrl || null;
-                chrome.runtime.sendMessage({
-                    action: 'UPSERT_REVIEW_INTELLIGENCE',
-                    record: {
-                        entityType: 'shop',
-                        entityKey: `shop:${String(snapshot.marketplace || 'shopee').toLowerCase()}:${String(snapshot.id || snapshot.shopSlug || '').toLowerCase()}`,
-                        entityTitle: snapshot.shopName || snapshot.shopSlug || 'Toko Kompetitor',
-                        marketplace: String(snapshot.marketplace || 'shopee').toLowerCase(),
-                        sourceUrl: snapshot.shopUrl || meta.shopUrl || null,
-                        storedImageUrl: topImg,
-                        reviews: allShopReviews,
-                        totalReviewsCaptured: allShopReviews.length,
-                        updatedAt: new Date().toISOString()
-                    }
-                });
+                const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+                for (const rv of allShopReviews) {
+                    const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                    dist[k] = (dist[k] || 0) + 1;
+                }
+                if (allShopReviews.length > 0) {
+                    shopState.capturedReviewsCount = allShopReviews.length;
+                    await new Promise((resolve) => {
+                        chrome.runtime.sendMessage({
+                            action: 'UPSERT_REVIEW_INTELLIGENCE',
+                            record: {
+                                entityType: 'shop',
+                                entityKey: `shop:${String(snapshot.marketplace || 'shopee').toLowerCase()}:${String(snapshot.id || snapshot.shopSlug || '').toLowerCase()}`,
+                                entityTitle: snapshot.shopName || snapshot.shopSlug || 'Toko Kompetitor',
+                                marketplace: String(snapshot.marketplace || 'shopee').toLowerCase(),
+                                sourceUrl: snapshot.shopUrl || meta.shopUrl || null,
+                                storedImageUrl: topImg,
+                                reviews: allShopReviews,
+                                ratingDistribution: dist,
+                                totalReviewsCaptured: allShopReviews.length,
+                                updatedAt: new Date().toISOString()
+                            }
+                        }, () => resolve());
+                    });
+                }
             } catch (_) { }
             if (openDash) {
                 chrome.runtime.sendMessage({
@@ -944,6 +1148,86 @@
             }
         }
         return snapshot;
+    }
+
+    async function runShopReviewHarvest(options = {}) {
+        if (shopState.harvestingReviews) return null;
+        const docRef = options.doc || (typeof document !== 'undefined' ? document : null);
+        const pageUrl = options.url || shopState.shopUrl || (typeof location !== 'undefined' ? location.href : '');
+        const mkt = String(shopState.marketplace || 'shopee').toLowerCase();
+        if (isShopBlocked(docRef)) {
+            shopState.statusText = 'Tantangan keamanan terdeteksi. Panen ulasan dihentikan sesuai ADR-08.';
+            shopState.statusError = true;
+            render();
+            return { ok: false, blocked: true };
+        }
+
+        shopState.harvestingReviews = true;
+        shopState.statusError = false;
+        shopState.statusText = mkt === 'tokopedia'
+            ? 'Memanen ulasan toko dari tab /review Tokopedia...'
+            : 'Memanen ulasan multi-bintang dari produk terlaris toko...';
+        render();
+
+        try {
+            const meta = detectShopMeta(docRef || {}, pageUrl, {
+                marketplace: mkt,
+                shopSlug: shopState.shopSlug
+            });
+            const products = Array.isArray(options.products) && options.products.length > 0
+                ? options.products
+                : (Array.isArray(shopState.collectedProducts) && shopState.collectedProducts.length > 0
+                    ? shopState.collectedProducts
+                    : (docRef ? extractShopProducts(docRef, mkt, pageUrl) : []));
+            const shopId = shopState.lastShopId || `${mkt}::${String(meta.shopSlug || 'toko').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'toko'}`;
+            const localReviews = await collectShopReviewsAllStars(docRef, products, meta);
+
+            let res = null;
+            if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                res = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({
+                        action: 'HARVEST_SHOP_REVIEWS',
+                        marketplace: mkt,
+                        shopId,
+                        shopSlug: meta.shopSlug,
+                        shopName: meta.shopName || shopState.shopName,
+                        shopUrl: pageUrl,
+                        reviewTabUrl: meta.reviewTabUrl || shopState.reviewTabUrl,
+                        numericShopId: meta.numericShopId || shopState.numericShopId,
+                        reportedTotalReviews: meta.reportedTotalReviews || shopState.reportedTotalReviews,
+                        topProducts: products.slice(0, 12),
+                        existingReviews: localReviews
+                    }, (reply) => resolve(reply || { ok: false }));
+                });
+            }
+
+            if (res && res.ok) {
+                shopState.capturedReviewsCount = Number(res.totalCaptured) || localReviews.length;
+                const syncText = res.cloudSynced ? 'tersimpan ke Cloud' : 'tersimpan lokal';
+                shopState.statusText = res.blocked
+                    ? `Dihentikan (ADR-08): ${shopState.capturedReviewsCount} ulasan toko ${syncText}.`
+                    : `${shopState.capturedReviewsCount} ulasan toko (${res.lowStarCount || 0} keluhan ★1-2) ${syncText}.`;
+                if (options.openDashboard && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                    chrome.runtime.sendMessage({
+                        action: 'OPEN_DASHBOARD_WITH_SESSION',
+                        target: 'riset-toko',
+                        shopId
+                    });
+                }
+                return res;
+            }
+            shopState.statusText = localReviews.length > 0
+                ? `${localReviews.length} ulasan toko tersimpan dari halaman aktif.`
+                : 'Belum ada ulasan toko ditemukan pada halaman ini.';
+            return res || { ok: localReviews.length > 0, totalCaptured: localReviews.length };
+        } catch (err) {
+            shopState.statusError = true;
+            shopState.statusText = `Gagal memanen ulasan toko: ${err?.message || 'Kesalahan jaringan'}`;
+            return { ok: false, error: err?.message };
+        } finally {
+            shopState.harvestingReviews = false;
+            render();
+        }
     }
 
     async function runShopAnalysis(options = {}) {
@@ -1093,15 +1377,33 @@
             if (!shopState.stopRequested && !shopState.statusError) {
                 await clearShopJob();
             }
+            const shouldHarvestDeepReviews = Boolean(
+                shopState.includeDeepReviews
+                && !options.skipDeepReviews
+                && !shopState.stopRequested
+                && !shopState.statusError
+                && ['shopee', 'tokopedia'].includes(shopState.marketplace)
+                && typeof chrome !== 'undefined'
+                && chrome.runtime?.sendMessage
+            );
+            const openDashAtEnd = options.openDashboard !== false && !shopState.stopRequested;
+
             await persistAndSyncSnapshot(
                 products,
                 meta,
                 catalogComplete && !shopState.stopRequested,
                 currentPage,
-                options.openDashboard !== false && !shopState.stopRequested
+                openDashAtEnd && !shouldHarvestDeepReviews
             );
 
-            if (!shopState.statusError && !shopState.stopRequested) {
+            if (shouldHarvestDeepReviews) {
+                await runShopReviewHarvest({
+                    doc: docRef,
+                    url: pageUrl,
+                    products,
+                    openDashboard: openDashAtEnd
+                });
+            } else if (!shopState.statusError && !shopState.stopRequested) {
                 shopState.statusText = shopState.reportedTotalProducts
                     ? `${products.length} dari ${shopState.reportedTotalProducts} Produk dianalisis.`
                     : `${products.length} Produk dianalisis.`;
@@ -1133,6 +1435,11 @@
         const showParetoBadge = typeof shopState.healthScore === 'number' && typeof shopState.paretoTop3Pct === 'number';
         const showLoadMore = !shopState.analyzing && shopState.collectedCount > 0 && !shopState.catalogComplete;
         const showOosToggle = shopState.outOfStockCount > 0;
+        const supportsDeepReviews = shopState.marketplace === 'shopee' || shopState.marketplace === 'tokopedia';
+        const isTokopediaReviewTab = shopState.marketplace === 'tokopedia' && /\/review(?:[/?#]|$)/i.test(shopState.shopUrl || '');
+        const reviewMetaHint = shopState.reportedTotalReviews
+            ? ` · ${shopState.rating ? `★${shopState.rating} ` : ''}(${shopState.reportedTotalReviews.toLocaleString('id-ID')} penilaian)`
+            : '';
 
         shadowRef.innerHTML = `
             <style>${SHOP_BAR_STYLES}</style>
@@ -1141,9 +1448,10 @@
                     <span class="mkt-chip ${escapeHtml(shopState.marketplace)}">${escapeHtml(mktLabel)}</span>
                     <div>
                         <div class="shop-title">Riset Toko: ${escapeHtml(shopState.shopName || shopState.shopSlug || 'Toko Kompetitor')}</div>
-                        <div class="shop-sub">${escapeHtml(progressLabel)}</div>
+                        <div class="shop-sub">${escapeHtml(progressLabel + reviewMetaHint)}</div>
                     </div>
                     ${showParetoBadge ? `<span class="health-pill ${shopState.paretoTop3Pct > 75 ? 'high-dep' : ''}" id="siShopHealthBadge">Health Score: ${shopState.healthScore}/100 · Top-3: ${shopState.paretoTop3Pct}%</span>` : ''}
+                    ${shopState.capturedReviewsCount > 0 ? `<span class="health-pill" id="siShopReviewsBadge">Ulasan Tersimpan: ${shopState.capturedReviewsCount}</span>` : ''}
                     ${shopState.statusText ? `<span class="status-pill ${shopState.statusError ? 'warn' : ''}">${escapeHtml(shopState.statusText)}</span>` : ''}
                 </div>
                 <div class="shop-actions">
@@ -1151,6 +1459,12 @@
                         <label class="oos-toggle">
                             <input type="checkbox" data-role="toggle-include-oos" ${shopState.includeOutOfStock ? 'checked' : ''} />
                             <span>Sertakan produk habis (${shopState.outOfStockCount})</span>
+                        </label>
+                    ` : ''}
+                    ${supportsDeepReviews ? `
+                        <label class="oos-toggle">
+                            <input type="checkbox" data-role="toggle-include-reviews" ${shopState.includeDeepReviews ? 'checked' : ''} />
+                            <span>Sertakan ulasan toko</span>
                         </label>
                     ` : ''}
                     ${shopState.analyzing ? `
@@ -1162,6 +1476,11 @@
                             Analisa Toko Ini &amp; Kirim ke Dashboard
                         </button>
                     `}
+                    ${supportsDeepReviews && !shopState.analyzing ? `
+                        <button type="button" class="btn" data-action="harvest-shop-reviews" ${shopState.harvestingReviews ? 'disabled' : ''}>
+                            ${shopState.harvestingReviews ? 'Memanen Ulasan...' : (isTokopediaReviewTab ? 'Panen Ulasan Halaman Ini' : 'Panen Ulasan Toko')}
+                        </button>
+                    ` : ''}
                     ${showLoadMore ? `
                         <button type="button" class="btn" data-action="load-more-shop">
                             + Muat lebih banyak
@@ -1193,12 +1512,21 @@
             }
             if (action === 'load-more-shop') {
                 void runShopAnalysis({ loadMore: true });
+                return;
+            }
+            if (action === 'harvest-shop-reviews') {
+                void runShopReviewHarvest({ openDashboard: false });
             }
         });
 
         shadow.addEventListener('change', async (e) => {
             const target = e.target;
-            if (!target || target.getAttribute?.('data-role') !== 'toggle-include-oos') return;
+            const role = target?.getAttribute?.('data-role');
+            if (role === 'toggle-include-reviews') {
+                shopState.includeDeepReviews = Boolean(target.checked);
+                return;
+            }
+            if (!target || role !== 'toggle-include-oos') return;
             shopState.includeOutOfStock = Boolean(target.checked);
             if (Array.isArray(shopState.collectedProducts) && shopState.collectedProducts.length > 0) {
                 const meta = {
@@ -1254,6 +1582,11 @@
         shopState.badge = meta.badge || null;
         shopState.rating = meta.rating || null;
         shopState.reportedTotalProducts = meta.reportedTotalProducts || null;
+        shopState.reportedTotalReviews = meta.reportedTotalReviews || null;
+        shopState.followerCount = meta.followerCount || null;
+        shopState.reportedTotalSold = meta.reportedTotalSold || null;
+        shopState.numericShopId = meta.numericShopId || null;
+        shopState.reviewTabUrl = meta.reviewTabUrl || null;
         shopState.hidden = false;
 
         let host = doc.getElementById(HOST_ID);
@@ -1338,7 +1671,9 @@
         detectOutOfStockCard,
         findShopNextPageButton,
         extractShopProducts,
+        extractTokopediaShopReviewsFromDom,
         collectShopReviewsAllStars,
+        runShopReviewHarvest,
         mountShopResearchBar,
         runShopAnalysis,
         stopShopAnalysis,

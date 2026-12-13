@@ -1292,7 +1292,13 @@ async function getSellerProjectsForWeb(deps = {}) {
     try {
         const raw = await storage.get([SELLER_PROJECTS_STORAGE_KEY]);
         const data = raw?.[SELLER_PROJECTS_STORAGE_KEY];
-        const projects = (data && Array.isArray(data.projects)) ? data.projects : [];
+        let projects = [];
+        if (data && Array.isArray(data.projects)) {
+            projects = data.projects;
+        } else if (data && typeof data === 'object' && !Array.isArray(data)) {
+            // Self-heal jika storage lama berbentuk flat map { [id]: project }
+            projects = Object.values(data).filter((p) => p && typeof p === 'object' && p.id && Array.isArray(p.products));
+        }
         return {
             success: true,
             activeProjectId: data?.activeProjectId || projects[0]?.id || null,
@@ -1320,7 +1326,7 @@ async function saveProductToProject(payload = {}, deps = {}) {
     let target = requestedId ? projects.find((p) => p.id === requestedId) : null;
 
     if (!target) {
-        const folderName = String(payload.projectName || 'Riset Utama').replace(/\s+/g, ' ').trim() || 'Riset Utama';
+        const folderName = String(payload.createNewName || payload.projectName || 'Riset Utama').replace(/\s+/g, ' ').trim() || 'Riset Utama';
         target = projects.find((p) => p.name.toLowerCase() === folderName.toLowerCase()) || null;
         if (!target) {
             const baseSlug = folderName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'riset_utama';
@@ -1372,12 +1378,23 @@ async function saveProductToProject(payload = {}, deps = {}) {
     });
 
     const cloud = getSupabaseCloudClient();
+    let cloudSynced = false;
+    let queued = false;
     if (cloud && typeof cloud.upsertSellerProject === 'function') {
-        void cloud.upsertSellerProject(updatedTarget, { storage, fetchFn: deps.fetchFn });
+        try {
+            const cRes = await cloud.upsertSellerProject(updatedTarget, { storage, fetchFn: deps.fetchFn });
+            cloudSynced = Boolean(cRes?.ok);
+            queued = Boolean(!cRes?.ok && !cRes?.needsAuth && !cRes?.skipped);
+        } catch (_) {
+            queued = true;
+        }
     }
 
     return {
+        ok: true,
         success: true,
+        cloudSynced,
+        queued,
         activeProjectId: updatedTarget.id,
         project: updatedTarget,
         projects,
@@ -1565,11 +1582,15 @@ async function saveShopResearchSnapshot(payload = {}, deps = {}) {
     } catch (_) { }
 
     const cloud = getSupabaseCloudClient();
+    let cloudSynced = false;
     if (cloud && typeof cloud.upsertShopSnapshot === 'function') {
-        void cloud.upsertShopSnapshot(saved, { storage, fetchFn: deps.fetchFn });
+        try {
+            const cRes = await cloud.upsertShopSnapshot(saved, { storage, fetchFn: deps.fetchFn });
+            cloudSynced = Boolean(cRes?.ok);
+        } catch (_) { }
     }
 
-    return { success: true, snapshot: saved, shops: sorted };
+    return { success: true, cloudSynced, snapshot: saved, shops: sorted };
 }
 
 async function getShopResearchForWeb(deps = {}) {
@@ -1589,20 +1610,60 @@ async function getShopResearchForWeb(deps = {}) {
     }
 }
 
+function normalizeReviewEntityKeyForStorage(rawKey) {
+    return String(rawKey || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .slice(0, 180);
+}
+
+function dedupeReviewItemsList(items = []) {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < items.length && out.length < 80; i++) {
+        const r = items[i];
+        if (!r) continue;
+        const comment = String(r.comment || r.text || '').replace(/\s+/g, ' ').trim();
+        if (!comment) continue;
+        const key = String(r.id || r.cmtId || comment.toLowerCase().slice(0, 90));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ratingNum = Number(r.rating ?? r.starRating ?? 5);
+        const rating = Number.isFinite(ratingNum) && ratingNum > 0 ? Math.min(5, Math.max(1, Math.round(ratingNum))) : 5;
+        out.push({
+            id: r.id || r.cmtId || `rev_${i + 1}`,
+            author: r.author || r.username || 'Pembeli',
+            rating,
+            starRating: rating,
+            variant: r.variant || r.variantName || null,
+            productTitle: r.productTitle ? String(r.productTitle).trim().slice(0, 140) : null,
+            sourceUrl: r.sourceUrl || null,
+            text: comment,
+            comment,
+            createdAt: r.createdAt || r.date || null,
+            source: r.source || 'extension'
+        });
+    }
+    return out;
+}
+
 async function upsertReviewIntelligenceForExtension(record = {}, deps = {}) {
     if (!record || !record.entityKey) {
         return { ok: false, error: 'ENTITY_KEY_REQUIRED' };
     }
     const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const cleanReviews = dedupeReviewItemsList(Array.isArray(record.reviews) ? record.reviews : []);
     const normalized = {
         entityType: record.entityType === 'shop' ? 'shop' : 'product',
-        entityKey: String(record.entityKey).slice(0, 180),
+        entityKey: normalizeReviewEntityKeyForStorage(record.entityKey),
         entityTitle: String(record.entityTitle || 'Produk Marketplace').slice(0, 200),
         marketplace: String(record.marketplace || 'shopee').toLowerCase(),
         sourceUrl: record.sourceUrl || null,
+        imageUrl: record.imageUrl || null,
         storedImageUrl: record.storedImageUrl || null,
-        reviews: Array.isArray(record.reviews) ? record.reviews.slice(0, 60) : [],
-        totalReviewsCaptured: Number(record.totalReviewsCaptured) || (Array.isArray(record.reviews) ? record.reviews.length : 0),
+        reviews: cleanReviews,
+        ratingDistribution: record.ratingDistribution || undefined,
+        totalReviewsCaptured: Math.max(Number(record.totalReviewsCaptured) || 0, cleanReviews.length),
         aiSummary: record.aiSummary || undefined,
         evidenceSources: Array.isArray(record.evidenceSources) ? record.evidenceSources : [],
         updatedAt: record.updatedAt || new Date().toISOString()
@@ -1615,28 +1676,349 @@ async function upsertReviewIntelligenceForExtension(record = {}, deps = {}) {
                 ? { ...raw[REVIEW_INTEL_STORAGE_KEY] }
                 : {};
             const existing = map[normalized.entityKey];
-            const mergedReviews = [
+            const mergedReviews = dedupeReviewItemsList([
                 ...normalized.reviews,
                 ...(Array.isArray(existing?.reviews) ? existing.reviews : [])
-            ].slice(0, 60);
+            ]);
+            const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+            for (const rv of mergedReviews) {
+                const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                dist[k] = (dist[k] || 0) + 1;
+            }
             const merged = {
                 ...existing,
                 ...normalized,
+                aiSummary: normalized.aiSummary || existing?.aiSummary || undefined,
                 reviews: mergedReviews,
+                ratingDistribution: mergedReviews.length > 0 ? dist : (normalized.ratingDistribution || existing?.ratingDistribution || dist),
                 totalReviewsCaptured: Math.max(mergedReviews.length, normalized.totalReviewsCaptured, existing?.totalReviewsCaptured || 0)
             };
             map[normalized.entityKey] = merged;
             await storage.set({ [REVIEW_INTEL_STORAGE_KEY]: map });
-            const cloud = getSupabaseCloudClient();
+            const cloud = deps.cloudClient || getSupabaseCloudClient();
+            let cloudSynced = false;
             if (cloud && typeof cloud.upsertReviewIntelligence === 'function') {
-                void cloud.upsertReviewIntelligence(merged, { storage, fetchFn: deps.fetchFn });
+                try {
+                    const cRes = await cloud.upsertReviewIntelligence(merged, { storage, fetchFn: deps.fetchFn });
+                    cloudSynced = Boolean(cRes?.ok);
+                } catch (_) { }
             }
-            return { ok: true, record: merged };
+            return { ok: true, cloudSynced, record: merged };
         } catch (err) {
             return { ok: false, error: err?.message || 'STORAGE_WRITE_FAILED' };
         }
     }
-    return { ok: true, record: normalized };
+    return { ok: true, cloudSynced: false, record: normalized };
+}
+
+async function waitForTabCompleteForShopHarvest(tabId, timeoutMs = 12000) {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.onUpdated) return false;
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => {
+            if (done) return;
+            done = true;
+            try { chrome.tabs.onUpdated.removeListener(onUpd); } catch (_) { }
+            clearTimeout(timer);
+            resolve(ok);
+        };
+        const onUpd = (id, info) => {
+            if (id === tabId && info.status === 'complete') finish(true);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        chrome.tabs.onUpdated.addListener(onUpd);
+        try {
+            chrome.tabs.get(tabId, (t) => {
+                if (t && t.status === 'complete') finish(true);
+            });
+        } catch (_) { }
+    });
+}
+
+async function harvestReviewsFromBackgroundTab(url, mode) {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.create || !chrome.scripting?.executeScript) {
+        return { blocked: false, reviews: [] };
+    }
+    let tabId = null;
+    markEphemeralUrlPending(url);
+    try {
+        const created = await chrome.tabs.create({ url, active: false });
+        tabId = created?.id ?? null;
+        if (!tabId) return { blocked: false, reviews: [] };
+        registerActiveTab(tabId);
+        await waitForTabCompleteForShopHarvest(tabId, 12000);
+        await new Promise((r) => setTimeout(r, 1200));
+
+        const execRes = await chrome.scripting.executeScript({
+            target: { tabId },
+            args: [mode],
+            func: async (harvestMode) => {
+                const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+                // ADR-08: Hentikan segera jika tantangan keamanan / CAPTCHA / login wall muncul
+                const blockedSelectors = [
+                    '.shopee-captcha',
+                    '.geetest_holder',
+                    '[class*="verify-wrap"]',
+                    'form[action*="login"]',
+                    '[data-testid="challenge-container"]',
+                    '[id*="captcha-verify"]',
+                    '[class*="secsdk-captcha"]'
+                ];
+                for (const sel of blockedSelectors) {
+                    try {
+                        if (document.querySelector(sel)) return { blocked: true, reviews: [] };
+                    } catch (_) { }
+                }
+
+                if (harvestMode === 'shopee-pdp') {
+                    if (typeof window.ShopeeAdapter === 'function') {
+                        const adapter = new window.ShopeeAdapter();
+                        const res = await adapter.harvestMultiStarReviews({ totalBudgetMs: 3200, maxReviews: 25 });
+                        return { blocked: Boolean(res?.meta?.blocked), reviews: Array.isArray(res?.reviews) ? res.reviews : [] };
+                    }
+                    return { blocked: false, reviews: [] };
+                }
+
+                if (harvestMode === 'tokopedia-pdp') {
+                    if (typeof window.TokopediaAdapter === 'function') {
+                        const adapter = new window.TokopediaAdapter();
+                        const revs = await adapter.extractReviews();
+                        return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                    }
+                    return { blocked: false, reviews: [] };
+                }
+
+                if (harvestMode === 'tokopedia-shop-review') {
+                    const collectFromCurrent = () => {
+                        if (window.ShopResearchBar && typeof window.ShopResearchBar.extractTokopediaShopReviewsFromDom === 'function') {
+                            return window.ShopResearchBar.extractTokopediaShopReviewsFromDom(document);
+                        }
+                        const out = [];
+                        const cards = document.querySelectorAll('article[data-testid="reviewCard"], [data-testid="reviewCard"]');
+                        for (const node of Array.from(cards || []).slice(0, 40)) {
+                            const txt = String(node.querySelector?.('[data-testid="lblItemUlasan"], p')?.textContent || '')
+                                .replace(/\b(Lihat Balasan|Membantu|Selengkapnya|Laporkan)\b/gi, ' ')
+                                .replace(/\s+/g, ' ')
+                                .trim();
+                            if (txt.length < 6) continue;
+                            const aria = node.querySelector?.('[data-testid="icnStarRating"], [aria-label*="bintang"]')?.getAttribute?.('aria-label') || '';
+                            const m = aria.match(/([1-5])/);
+                            const rating = m ? parseInt(m[1], 10) : 5;
+                            const prodEl = node.querySelector?.('[data-testid="lblProductName"], a[href*="tokopedia.com/"]');
+                            out.push({
+                                author: node.querySelector?.('[data-testid="lblReviewerName"]')?.textContent?.trim() || 'Pembeli',
+                                rating,
+                                starRating: rating,
+                                text: txt.slice(0, 320),
+                                comment: txt.slice(0, 320),
+                                variant: node.querySelector?.('[data-testid="lblVarian"]')?.textContent?.replace(/^varian\s*:\s*/i, '').trim() || null,
+                                productTitle: prodEl ? String(prodEl.textContent || '').trim().slice(0, 140) : null,
+                                source: 'tokopedia-shop-review'
+                            });
+                        }
+                        return out;
+                    };
+
+                    const collected = [];
+                    for (let s = 0; s < 3; s++) {
+                        try { window.scrollBy({ top: 650, behavior: 'instant' }); } catch (_) { }
+                        await wait(450);
+                        collected.push(...collectFromCurrent());
+                    }
+
+                    // Coba filter bintang 1 & 2 secara sopan jika tombol filter tersedia di halaman /review
+                    const starTargets = [1, 2];
+                    for (const starNum of starTargets) {
+                        const candidates = Array.from(document.querySelectorAll('button, label, input[type="checkbox"]'));
+                        const filterEl = candidates.find((el) => {
+                            const t = String(el.textContent || el.getAttribute?.('aria-label') || '').trim();
+                            return new RegExp(`^(?:bintang\\s*)?${starNum}(?:\\s*\\(|$)`, 'i').test(t);
+                        });
+                        if (filterEl && typeof filterEl.click === 'function') {
+                            try {
+                                filterEl.click();
+                                await wait(700);
+                                for (const sel of blockedSelectors) {
+                                    if (document.querySelector(sel)) return { blocked: true, reviews: collected };
+                                }
+                                const lowBatch = collectFromCurrent().map((r) => ({ ...r, rating: r.rating <= 2 ? r.rating : starNum, starRating: r.rating <= 2 ? r.rating : starNum }));
+                                collected.push(...lowBatch);
+                                // Uncheck bila checkbox agar kembali ke Semua
+                                if (filterEl.tagName === 'INPUT' || filterEl.getAttribute?.('aria-checked') === 'true') {
+                                    filterEl.click();
+                                    await wait(350);
+                                }
+                            } catch (_) { }
+                        }
+                    }
+
+                    return { blocked: false, reviews: collected };
+                }
+
+                return { blocked: false, reviews: [] };
+            }
+        });
+        const first = Array.isArray(execRes) && execRes[0]?.result ? execRes[0].result : { blocked: false, reviews: [] };
+        return first;
+    } catch (_) {
+        return { blocked: false, reviews: [] };
+    } finally {
+        if (tabId !== null) {
+            try { await chrome.tabs.remove(tabId); } catch (_) { }
+            unregisterActiveTab(tabId);
+        }
+        clearEphemeralUrlPending(url);
+    }
+}
+
+async function harvestShopReviewsInBackground(payload = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const marketplace = String(payload.marketplace || 'shopee').toLowerCase();
+    const shopSlug = String(payload.shopSlug || 'toko').trim();
+    const shopName = String(payload.shopName || shopSlug || 'Toko Kompetitor').trim();
+    const shopId = String(payload.shopId || `${marketplace}::${shopSlug.toLowerCase()}`);
+    const shopUrl = payload.shopUrl || null;
+    const harvestUrlFn = deps.harvestUrlFn || harvestReviewsFromBackgroundTab;
+    const maxBudgetMs = Number(deps.totalBudgetMs) || 35000;
+    const startedAt = Date.now();
+
+    const collected = Array.isArray(payload.existingReviews) ? [...payload.existingReviews] : [];
+    const evidenceSources = [];
+    if (shopUrl) evidenceSources.push({ title: shopName, url: shopUrl, marketplace });
+
+    let blocked = false;
+    let productsScanned = 0;
+
+    const topProducts = Array.isArray(payload.topProducts)
+        ? [...payload.topProducts]
+            .filter((p) => p && p.url && /^https?:\/\//i.test(String(p.url)))
+            .sort((a, b) => (Number(b.soldCount || b.monthlySoldEst || 0)) - (Number(a.soldCount || a.monthlySoldEst || 0)))
+        : [];
+
+    if (marketplace === 'tokopedia') {
+        const reviewUrl = payload.reviewTabUrl || (shopSlug ? `https://www.tokopedia.com/${shopSlug}/review` : null);
+        if (reviewUrl) {
+            const tpRes = await harvestUrlFn(reviewUrl, 'tokopedia-shop-review');
+            if (tpRes?.blocked) blocked = true;
+            if (Array.isArray(tpRes?.reviews) && tpRes.reviews.length > 0) {
+                collected.push(...tpRes.reviews);
+                evidenceSources.push({ title: `Ulasan Toko ${shopName}`, url: reviewUrl, marketplace: 'tokopedia' });
+            }
+        }
+        // Fallback sopan ke maks 3 produk terlaris jika tab /review sedikit/kosong dan tidak diblokir
+        if (!blocked && collected.length < 5) {
+            for (const prod of topProducts.slice(0, 3)) {
+                if (Date.now() - startedAt > maxBudgetMs) break;
+                const pRes = await harvestUrlFn(prod.url, 'tokopedia-pdp');
+                productsScanned += 1;
+                if (pRes?.blocked) {
+                    blocked = true;
+                    break;
+                }
+                for (const rv of (Array.isArray(pRes?.reviews) ? pRes.reviews : [])) {
+                    collected.push({
+                        ...rv,
+                        productTitle: rv.productTitle || prod.title || null,
+                        sourceUrl: rv.sourceUrl || prod.url
+                    });
+                }
+                evidenceSources.push({ title: prod.title || shopName, url: prod.url, marketplace: 'tokopedia' });
+            }
+        }
+    } else if (marketplace === 'shopee') {
+        const targets = topProducts.slice(0, 4);
+        for (const prod of targets) {
+            if (Date.now() - startedAt > maxBudgetMs) break;
+            const pRes = await harvestUrlFn(prod.url, 'shopee-pdp');
+            productsScanned += 1;
+            if (pRes?.blocked) {
+                blocked = true;
+                break;
+            }
+            for (const rv of (Array.isArray(pRes?.reviews) ? pRes.reviews : [])) {
+                collected.push({
+                    ...rv,
+                    productTitle: rv.productTitle || prod.title || null,
+                    sourceUrl: rv.sourceUrl || prod.url,
+                    source: rv.source || 'shopee-shop-pdp'
+                });
+            }
+            evidenceSources.push({ title: prod.title || shopName, url: prod.url, marketplace: 'shopee' });
+        }
+    }
+
+    // Prioritaskan sebaran seimbang agar keluhan bintang 1-2 & pujian bintang 4-5 keduanya masuk top-80
+    const lowStar = collected.filter((r) => (Number(r?.rating ?? r?.starRating ?? 5)) <= 2);
+    const otherStar = collected.filter((r) => (Number(r?.rating ?? r?.starRating ?? 5)) > 2);
+    const deduped = dedupeReviewItemsList([...lowStar, ...otherStar]);
+    const lowStarCount = deduped.filter((r) => (Number(r.rating) || 5) <= 2).length;
+    const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+    for (const rv of deduped) {
+        const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+        dist[k] = (dist[k] || 0) + 1;
+    }
+
+    const entityKey = `shop:${marketplace}:${shopId.toLowerCase()}`;
+    const topImg = topProducts.find((p) => p && p.imageUrl)?.imageUrl || null;
+
+    const saveRes = await upsertReviewIntelligenceForExtension(
+        {
+            entityType: 'shop',
+            entityKey,
+            entityTitle: shopName,
+            marketplace,
+            sourceUrl: shopUrl,
+            storedImageUrl: topImg,
+            reviews: deduped,
+            ratingDistribution: dist,
+            totalReviewsCaptured: deduped.length,
+            evidenceSources: evidenceSources.slice(0, 12),
+            updatedAt: new Date().toISOString()
+        },
+        deps
+    );
+
+    // Sinkronkan juga lowStarComplaints & reportedTotalReviews ke si_shop_research_v1 + cloud
+    if (storage?.get && storage?.set) {
+        try {
+            const raw = await storage.get([SHOP_RESEARCH_STORAGE_KEY]);
+            const map = (raw?.[SHOP_RESEARCH_STORAGE_KEY] && typeof raw[SHOP_RESEARCH_STORAGE_KEY] === 'object')
+                ? { ...raw[SHOP_RESEARCH_STORAGE_KEY] }
+                : {};
+            if (map[shopId]) {
+                const updatedShop = {
+                    ...map[shopId],
+                    reportedTotalReviews: payload.reportedTotalReviews || map[shopId].reportedTotalReviews || null,
+                    lowStarComplaints: deduped
+                        .filter((r) => (Number(r.rating) || 5) <= 2)
+                        .slice(0, 20)
+                        .map((r) => ({
+                            text: r.comment,
+                            starRating: r.rating,
+                            variant: r.variant || null,
+                            productTitle: r.productTitle || undefined
+                        })),
+                    updatedAt: new Date().toISOString()
+                };
+                map[shopId] = updatedShop;
+                await storage.set({ [SHOP_RESEARCH_STORAGE_KEY]: map });
+                const cloud = deps.cloudClient || getSupabaseCloudClient();
+                if (cloud && typeof cloud.upsertShopSnapshot === 'function') {
+                    await cloud.upsertShopSnapshot(updatedShop, { storage, fetchFn: deps.fetchFn }).catch(() => {});
+                }
+            }
+        } catch (_) { }
+    }
+
+    return {
+        ok: Boolean(saveRes?.ok),
+        totalCaptured: deduped.length,
+        lowStarCount,
+        productsScanned,
+        blocked,
+        cloudSynced: Boolean(saveRes?.cloudSynced),
+        record: saveRes?.record || null
+    };
 }
 
 async function getReviewIntelligenceForWeb(deps = {}) {
@@ -1680,9 +2062,9 @@ async function openDashboardWithSession(payload = {}, deps = {}) {
         'settings-api': '/settings/api',
         'competitor-lab': '/seller/competitor-lab',
         'assistant': '/assistant',
-        'dashboard': '/'
+        'dashboard': '/dashboard'
     };
-    const targetPath = routeMap[payload.target] || '/seller/market-research';
+    const targetPath = payload.target ? (routeMap[payload.target] || '/dashboard') : (payload.sessionId ? '/seller/market-research' : '/dashboard');
 
     const params = new URLSearchParams();
     params.set('source', 'extension');
@@ -2004,10 +2386,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
-        if (request.action === 'SAVE_PRODUCT_TO_PROJECT') {
+        if (request.action === 'SAVE_PRODUCT_TO_PROJECT' || request.action === 'UPSERT_SELLER_PROJECT_CLOUD') {
             saveProductToProject(request)
                 .then(sendResponse)
-                .catch(err => sendResponse({ success: false, error: err.message }));
+                .catch(err => sendResponse({ ok: false, success: false, error: err.message }));
             return true;
         }
 
@@ -2177,6 +2559,13 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
+        if (request.action === 'HARVEST_SHOP_REVIEWS') {
+            harvestShopReviewsInBackground(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, totalCaptured: 0, error: err.message }));
+            return true;
+        }
+
         if (request.action === 'TRIGGER_PDP_DEEP_COMPARE') {
             (async () => {
                 try {
@@ -2251,6 +2640,7 @@ if (typeof module !== 'undefined' && module.exports) {
         upsertShopHistoryFromWeb,
         upsertReviewIntelligenceForExtension,
         getReviewIntelligenceForWeb,
+        harvestShopReviewsInBackground,
         openDashboardWithSession
     };
 }

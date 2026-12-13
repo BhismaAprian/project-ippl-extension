@@ -316,6 +316,11 @@
                 location: shop.location ?? null,
                 badge: shop.badge ?? null,
                 rating: shop.rating ?? null,
+                reportedTotalReviews: shop.reportedTotalReviews ?? null,
+                followerCount: shop.followerCount ?? null,
+                reportedTotalSold: shop.reportedTotalSold ?? null,
+                numericShopId: shop.numericShopId ?? null,
+                reviewTabUrl: shop.reviewTabUrl ?? null,
                 totalActiveProducts: Number(shop.totalActiveProducts) || 0,
                 catalogComplete: Boolean(shop.catalogComplete),
                 lastHarvestedPage: shop.lastHarvestedPage ?? 1,
@@ -614,6 +619,11 @@
                 location: s.location ?? null,
                 badge: s.badge ?? null,
                 rating: s.rating ?? null,
+                reportedTotalReviews: typeof s.reportedTotalReviews === 'number' ? s.reportedTotalReviews : null,
+                followerCount: typeof s.followerCount === 'number' ? s.followerCount : null,
+                reportedTotalSold: typeof s.reportedTotalSold === 'number' ? s.reportedTotalSold : null,
+                numericShopId: typeof s.numericShopId === 'string' ? s.numericShopId : null,
+                reviewTabUrl: typeof s.reviewTabUrl === 'string' ? s.reviewTabUrl : null,
                 totalActiveProducts: Number(s.totalActiveProducts) || 0,
                 reportedTotalProducts: row.reported_total_products ?? null,
                 catalogComplete: Boolean(s.catalogComplete),
@@ -851,8 +861,13 @@
                 await upsertKeywordSession(sess, { ...deps, session });
             }
         }
-        const projMap = localRaw?.si_seller_projects_v1 || {};
-        for (const proj of Object.values(projMap)) {
+        const rawProjStore = localRaw?.si_seller_projects_v1 || null;
+        const localProjectsList = Array.isArray(rawProjStore?.projects)
+            ? rawProjStore.projects
+            : (rawProjStore && typeof rawProjStore === 'object' && !Array.isArray(rawProjStore)
+                ? Object.values(rawProjStore).filter((p) => p && typeof p === 'object' && p.id && Array.isArray(p.products))
+                : []);
+        for (const proj of localProjectsList) {
             if (proj && !isSampleRecord(proj)) {
                 await upsertSellerProject(proj, { ...deps, session });
             }
@@ -909,10 +924,17 @@
             updates.si_keyword_research_v1 = nextKwMap;
         }
         if (cProj.ok) {
-            const mergedProj = mergeRecordMapsByTimestamp(Object.values(projMap), cProj.projects);
-            const nextProjMap = {};
-            for (const p of mergedProj) nextProjMap[p.id] = p;
-            updates.si_seller_projects_v1 = nextProjMap;
+            const mergedProj = mergeRecordMapsByTimestamp(localProjectsList, cProj.projects);
+            const existingActive = rawProjStore && typeof rawProjStore.activeProjectId === 'string'
+                ? rawProjStore.activeProjectId
+                : null;
+            const activeProjectId = (existingActive && mergedProj.some((p) => p.id === existingActive))
+                ? existingActive
+                : (mergedProj[0]?.id || null);
+            updates.si_seller_projects_v1 = {
+                activeProjectId,
+                projects: mergedProj
+            };
         }
         if (cShop.ok) {
             const mergedShops = mergeRecordMapsByTimestamp(Object.values(shopMap), cShop.shops);
