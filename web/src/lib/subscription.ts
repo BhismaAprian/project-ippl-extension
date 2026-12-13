@@ -1,5 +1,16 @@
 export type SubscriptionPlan = 'free' | 'pro';
-export type SubscriptionStatus = 'active' | 'expired' | 'pending';
+export type SubscriptionStatus = 'active' | 'expired' | 'pending' | 'cancelled';
+
+export interface PaymentTransactionSummary {
+  orderId: string;
+  grossAmount: number;
+  paymentType: string | null;
+  transactionStatus: string;
+  snapToken?: string | null;
+  redirectUrl?: string | null;
+  createdAt: string;
+  updatedAt?: string;
+}
 
 export interface PlanQuotas {
   maxMarketProductsPerSession: number;
@@ -13,6 +24,8 @@ export interface SubscriptionSummary {
   plan: SubscriptionPlan;
   status: SubscriptionStatus;
   currentPeriodEnd: string | null;
+  lastOrderId?: string | null;
+  isSandbox?: boolean;
   quotas: PlanQuotas;
   isPro: boolean;
 }
@@ -41,12 +54,15 @@ export function resolveSubscriptionSummary(row?: {
   plan?: string | null;
   status?: string | null;
   current_period_end?: string | null;
+  last_order_id?: string | null;
 } | null): SubscriptionSummary {
   if (!row) {
     return {
       plan: 'free',
       status: 'active',
       currentPeriodEnd: null,
+      lastOrderId: null,
+      isSandbox: true,
       quotas: FREE_QUOTAS,
       isPro: false
     };
@@ -55,6 +71,7 @@ export function resolveSubscriptionSummary(row?: {
   const rawPlan = String(row.plan || 'free').toLowerCase() === 'pro' ? 'pro' : 'free';
   const rawStatus = String(row.status || 'active').toLowerCase();
   const periodEnd = row.current_period_end || null;
+  const lastOrderId = row.last_order_id || null;
   const periodEndMs = periodEnd ? Date.parse(periodEnd) : NaN;
   const isExpired = rawPlan === 'pro' && Number.isFinite(periodEndMs) && periodEndMs < Date.now();
 
@@ -63,15 +80,27 @@ export function resolveSubscriptionSummary(row?: {
       plan: 'pro',
       status: 'active',
       currentPeriodEnd: periodEnd,
+      lastOrderId,
+      isSandbox: true,
       quotas: PRO_QUOTAS,
       isPro: true
     };
   }
 
+  const fallbackStatus: SubscriptionStatus = isExpired
+    ? 'expired'
+    : rawStatus === 'pending'
+      ? 'pending'
+      : rawStatus === 'cancelled'
+        ? 'cancelled'
+        : 'active';
+
   return {
     plan: 'free',
-    status: isExpired ? 'expired' : (rawStatus === 'pending' ? 'pending' : 'active'),
+    status: fallbackStatus,
     currentPeriodEnd: periodEnd,
+    lastOrderId,
+    isSandbox: true,
     quotas: FREE_QUOTAS,
     isPro: false
   };

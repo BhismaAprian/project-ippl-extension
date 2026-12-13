@@ -4,16 +4,43 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, Crown, ExternalLink, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { useWorkspace } from '@/components/WorkspaceContext';
+import type { SubscriptionSummary } from '@/lib/subscription';
+
+interface SnapCallbacks {
+  onSuccess?: (result: Record<string, unknown>) => void;
+  onPending?: (result: Record<string, unknown>) => void;
+  onError?: (result: Record<string, unknown>) => void;
+  onClose?: () => void;
+}
+
+declare global {
+  interface Window {
+    snap?: {
+      pay: (snapToken: string, callbacks?: SnapCallbacks) => void;
+    };
+  }
+}
 
 interface CheckoutApiResponse {
   ok?: boolean;
   code?: string;
-  mode?: 'midtrans_sandbox' | 'sandbox_simulation';
+  mode?: 'midtrans_sandbox' | 'midtrans_production' | 'sandbox_simulation';
+  isGuest?: boolean;
   orderId?: string;
   grossAmount?: number;
   snapToken?: string;
   redirectUrl?: string | null;
   note?: string;
+  error?: string;
+}
+
+interface VerifyStatusApiResponse {
+  ok?: boolean;
+  orderId?: string;
+  transactionStatus?: string;
+  paymentType?: string | null;
+  activatedPro?: boolean;
+  subscription?: SubscriptionSummary;
   error?: string;
 }
 
@@ -30,6 +57,8 @@ export function UpgradeProModal() {
     authUser,
     subscription,
     refreshSubscription,
+    applyVerifiedSandboxSubscription,
+    recordLocalPaymentTransaction,
     upgradeModalOpen,
     upgradeReason,
     closeUpgradeModal
@@ -38,11 +67,13 @@ export function UpgradeProModal() {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [checkoutInfo, setCheckoutInfo] = useState<CheckoutApiResponse | null>(null);
 
   useEffect(() => {
     if (!upgradeModalOpen) return;
     setErrorMsg(null);
+    setStatusMsg(null);
     setCheckoutInfo(null);
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') closeUpgradeModal();
@@ -53,9 +84,43 @@ export function UpgradeProModal() {
 
   if (!upgradeModalOpen) return null;
 
+  async function verifyOrder(orderId: string) {
+    setRefreshing(true);
+    setErrorMsg(null);
+    try {
+      const resp = await fetch('/api/payments/verify-status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ orderId })
+      });
+      const json = (await resp.json()) as VerifyStatusApiResponse;
+      if (json.ok && json.activatedPro && json.subscription) {
+        applyVerifiedSandboxSubscription(json.subscription);
+        recordLocalPaymentTransaction({
+          orderId,
+          grossAmount: checkoutInfo?.grossAmount || 49000,
+          paymentType: json.paymentType || null,
+          transactionStatus: json.transactionStatus || 'settlement',
+          createdAt: new Date().toISOString()
+        });
+        await refreshSubscription();
+        setStatusMsg('Pembayaran terverifikasi. Paket Pro aktif selama 30 hari.');
+      } else if (json.ok) {
+        setStatusMsg(`Status transaksi saat ini: ${json.transactionStatus || 'pending'}.`);
+      } else {
+        setErrorMsg(json.error || 'Status transaksi belum terkonfirmasi di Midtrans Sandbox.');
+      }
+    } catch (err) {
+      setErrorMsg((err as Error).message || 'Gagal memeriksa status pembayaran.');
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function handleStartCheckout() {
     setLoading(true);
     setErrorMsg(null);
+    setStatusMsg(null);
     setCheckoutInfo(null);
     try {
       const resp = await fetch('/api/payments/create-checkout', {
@@ -64,12 +129,37 @@ export function UpgradeProModal() {
         body: JSON.stringify({ plan: 'pro' })
       });
       const json = (await resp.json()) as CheckoutApiResponse;
-      if (!resp.ok || !json.ok) {
+      if (!resp.ok || !json.ok || !json.orderId) {
         setErrorMsg(json.error || 'Gagal membuat sesi pembayaran Midtrans Sandbox.');
         return;
       }
       setCheckoutInfo(json);
-      if (json.redirectUrl) {
+      recordLocalPaymentTransaction({
+        orderId: json.orderId,
+        grossAmount: json.grossAmount || 49000,
+        paymentType: null,
+        transactionStatus: 'pending',
+        snapToken: json.snapToken || null,
+        redirectUrl: json.redirectUrl || null,
+        createdAt: new Date().toISOString()
+      });
+
+      if (json.snapToken && json.mode !== 'sandbox_simulation' && typeof window !== 'undefined' && window.snap?.pay) {
+        window.snap.pay(json.snapToken, {
+          onSuccess: () => {
+            void verifyOrder(json.orderId!);
+          },
+          onPending: () => {
+            void verifyOrder(json.orderId!);
+          },
+          onError: () => {
+            setErrorMsg('Pembayaran Midtrans Sandbox mengalami kendala. Silakan coba ulang.');
+          },
+          onClose: () => {
+            setStatusMsg('Popup ditutup. Klik Cek Status Pembayaran bila Anda sudah menyelesaikan pembayaran.');
+          }
+        });
+      } else if (json.redirectUrl) {
         window.open(json.redirectUrl, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
@@ -80,6 +170,10 @@ export function UpgradeProModal() {
   }
 
   async function handleCheckStatus() {
+    if (checkoutInfo?.orderId) {
+      await verifyOrder(checkoutInfo.orderId);
+      return;
+    }
     setRefreshing(true);
     try {
       await refreshSubscription();
@@ -154,6 +248,12 @@ export function UpgradeProModal() {
             ))}
           </ul>
 
+          {statusMsg && (
+            <div role="status" className="p-3 rounded-[12px] bg-[#EBF7EE] border border-[#BBE5C8] text-[#166534]">
+              {statusMsg}
+            </div>
+          )}
+
           {errorMsg && (
             <div role="alert" className="p-3 rounded-[12px] bg-[#FDECEC] border border-red-200 text-[#B91C1C]">
               {errorMsg}
@@ -185,7 +285,7 @@ export function UpgradeProModal() {
                   className="btn-secondary text-xs min-h-[36px]"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-                  <span>{refreshing ? 'Memeriksa...' : 'Cek Status Langganan'}</span>
+                  <span>{refreshing ? 'Memeriksa...' : 'Cek Status Pembayaran'}</span>
                 </button>
               </div>
             </div>
@@ -197,36 +297,29 @@ export function UpgradeProModal() {
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                 <span>Akun Anda sudah aktif pada Paket Pro.</span>
               </div>
-            ) : !authUser ? (
-              <>
-                <p className="text-[#52524C]">
-                  Login Google diperlukan agar status Pro tersimpan ke akun Supabase Anda.
-                </p>
-                <Link
-                  href="/login?next=%2Fdashboard"
-                  onClick={closeUpgradeModal}
-                  className="btn-primary text-xs min-h-[40px] shrink-0"
-                >
-                  Masuk Google untuk Upgrade
-                </Link>
-              </>
             ) : (
               <>
-                <button
-                  type="button"
+                <Link
+                  href="/pricing"
                   onClick={closeUpgradeModal}
-                  className="btn-secondary text-xs min-h-[40px]"
+                  className="btn-secondary text-xs min-h-[40px] justify-center"
                 >
-                  Nanti Saja
-                </button>
+                  Buka Halaman /pricing
+                </Link>
                 <button
                   type="button"
                   disabled={loading}
                   onClick={() => void handleStartCheckout()}
-                  className="btn-primary text-xs min-h-[40px]"
+                  className="btn-primary text-xs min-h-[40px] justify-center"
                 >
                   <Crown className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{loading ? 'Menyiapkan Snap Sandbox...' : 'Lanjut Bayar Midtrans Sandbox'}</span>
+                  <span>
+                    {loading
+                      ? 'Menyiapkan Snap Sandbox...'
+                      : authUser
+                        ? 'Lanjut Bayar Midtrans Sandbox'
+                        : 'Uji Bayar Sandbox (Mode Tamu)'}
+                  </span>
                 </button>
               </>
             )}

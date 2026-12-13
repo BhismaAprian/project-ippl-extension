@@ -1,10 +1,11 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseAdminClient } from '@/lib/supabase/server';
 import {
+  isMidtransCancelledOrExpiredStatus,
   isMidtransSettlementStatus,
   PRO_PLAN_DURATION_DAYS,
   verifyMidtransSignature
-} from '@/lib/midtrans';
+} from '@/lib/server/midtrans';
 
 interface MidtransWebhookPayload {
   order_id?: string;
@@ -65,18 +66,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'ORDER_NOT_FOUND' }, { status: 404 });
     }
 
+    const nowIso = new Date().toISOString();
     await admin
       .from('payment_transactions')
       .update({
         payment_type: paymentType,
         transaction_status: transactionStatus,
         raw_payload: body as Record<string, unknown>,
-        updated_at: new Date().toISOString()
+        updated_at: nowIso
       })
       .eq('order_id', orderId);
 
     const activatedPro = isMidtransSettlementStatus(transactionStatus, fraudStatus);
-    if (activatedPro) {
+    const terminalFailure = isMidtransCancelledOrExpiredStatus(transactionStatus);
+
+    if (activatedPro && txRow.user_id) {
       const periodEnd = new Date(Date.now() + PRO_PLAN_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString();
       await admin
         .from('user_subscriptions')
@@ -86,17 +90,40 @@ export async function POST(request: Request) {
             plan: 'pro',
             status: 'active',
             current_period_end: periodEnd,
-            updated_at: new Date().toISOString()
+            last_order_id: orderId,
+            updated_at: nowIso
           },
           { onConflict: 'user_id' }
         );
+    } else if (terminalFailure && txRow.user_id) {
+      const { data: existingSub } = await admin
+        .from('user_subscriptions')
+        .select('plan, status, last_order_id')
+        .eq('user_id', txRow.user_id)
+        .maybeSingle();
+
+      if (!existingSub || existingSub.plan !== 'pro' || existingSub.last_order_id === orderId) {
+        await admin
+          .from('user_subscriptions')
+          .upsert(
+            {
+              user_id: txRow.user_id,
+              plan: 'free',
+              status: terminalFailure,
+              last_order_id: orderId,
+              updated_at: nowIso
+            },
+            { onConflict: 'user_id' }
+          );
+      }
     }
 
     return NextResponse.json({
       ok: true,
       orderId,
       transactionStatus,
-      activatedPro
+      activatedPro,
+      subscriptionStatus: activatedPro ? 'active' : terminalFailure || 'pending'
     });
   } catch (err) {
     return NextResponse.json(
