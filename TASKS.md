@@ -295,6 +295,52 @@ Setiap task dilengkapi kolom **Proof Command**, yaitu instruksi eksekusi termina
 | **T18.5** | F17 | FR-54 | Upgrade `web/src/app/riset-produk/page.tsx`: perbaikan KPI Catatan Keluhan Nyata, sub-tab `Catatan Keluhan & Ulasan Nyata` tingkat folder, badge ulasan per kartu SKU, dan tombol `Buka Detail Produk`. | **DONE** | `npm --prefix web run build` |
 | **T18.6** | F17 | FR-54, NFR-04 | Pembuatan `test/v1-14-product-detail-hpp-ai-reviews.test.js` dan verifikasi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
 
+### Phase 18 (F18 — `CR-20261214-srp-review-queue`): SRP `+ Riset Produk` Auto-Review Enrichment & Sequential Brief Active Window Review Queue
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T19.1** | F18 | FR-55, ADR-35 | Pembuatan `docs/changes/CR-20261214-srp-review-queue.md` serta pembaruan `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, dan `TASKS.md`. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T19.2** | F18 | FR-55, ADR-02, ADR-35 | Penambahan field `reviewHarvestStatus`/`reviewHarvestedAt`/`ratingDistribution` di `seller-project-store.js` dan pembangunan mesin antrean UMD-Lite `extension/shared/review-harvest-queue.js` (cache 24 jam, 1-tab sekuensial, jeda 1.500-2.500 ms, stop `BLOCKED`). | **DONE** | `node --test test/v1-14-srp-review-queue.test.js` |
+| **T19.3** | F18 | FR-55, ADR-04, ADR-08 | Integrasi orkestrator antrean (`ENQUEUE_PROJECT_REVIEWS`, `GET_REVIEW_QUEUE_STATUS`, `CANCEL_REVIEW_QUEUE`, `ENRICH_PROJECT_PRODUCT_SILENT`) di `service-worker.js` dengan `originTabId` restore di `finally`, origin Web App dinamis (0 `localhost` baru), dan sinkronisasi `supabase-cloud-client.js`. | **DONE** | `node scripts/build-cws-zip.js` |
+| **T19.4** | F18 | FR-55, NFR-09 | Penambahan toggle opsional `Auto-panen ulasan saat simpan` (default nonaktif, 0 inline handler) dan bilah progres/henti antrean pada `#si-srp-floating-pill` di `srp-inpage-overlay.js`. | **DONE** | `node scripts/verify-chrome-e2e.js` |
+| **T19.5** | F18 | FR-55 | Penambahan kontrak `ENQUEUE_PROJECT_REVIEWS` / `GET_REVIEW_QUEUE_STATUS` / `CANCEL_REVIEW_QUEUE` di `extension-bridge.ts` serta integrasi Lapis 1 & status antrean di `WorkspaceContext.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T19.6** | F18 | FR-55 | Penambahan lencana `Ulasan: Siap (N ulasan)` / `Ulasan: Belum dipanen`, tombol `Panen Ulasan Semua Produk`, bilah progres, serta *on-demand harvest* di `/riset-produk/page.tsx` dan `/riset-produk/detail/page.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T19.7** | F18 | FR-55, NFR-04 | Pembuatan `test/v1-14-srp-review-queue.test.js` dan verifikasi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+### Phase 19 (F19 — `CR-20261214-pdp-direct-review-harvest`): Direct Marketplace PDP Review Harvest Button & Automatic Database Sync
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T20.1** | F19 | FR-56, ADR-36 | Pembuatan `docs/changes/CR-20261214-pdp-direct-review-harvest.md` serta pembaruan `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, dan `TASKS.md`. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T20.2** | F19 | FR-56, ADR-02 | Penambahan `extractCanonicalProductKey()` dan `attachHarvestedReviewsToProject()` di `extension/shared/seller-project-store.js`. | **DONE** | `node --test test/v1-15-pdp-direct-review-harvest.test.js` |
+| **T20.3** | F19 | FR-56, ADR-36 | Penambahan state `si_pending_pdp_harvest_v1` (TTL 15 menit) dan handler `OPEN_PDP_AND_HARVEST_REVIEWS`, `GET_PENDING_PDP_HARVEST_STATUS`, `SYNC_HARVESTED_PDP_REVIEWS`, `FOCUS_OR_OPEN_DASHBOARD_RISET_PRODUK` di `extension/background/service-worker.js`. | **DONE** | `node scripts/build-cws-zip.js` |
+| **T20.4** | F19 | FR-56, ADR-08 | Implementasi deteksi intent/hash otomatis, Progressive Deep Scroll (maks 4.500 ms), panen multi-bintang, pemulihan manual `Panen Ulasan Sekarang` (login/CAPTCHA), dan banner sukses + tombol `← Kembali ke Riset Produk` di `extension/content/pdp-action-bar.js`. | **DONE** | `node scripts/verify-chrome-e2e.js` |
+| **T20.5** | F19 | FR-56 | Penambahan `openMarketplaceToHarvestReviews()` (dengan fallback hash `#si_harvest_review=1`) di `extension-bridge.ts`, penyelarasan `review-intelligence-store.ts`, dan auto-refresh `focus` / `visibilitychange` di `WorkspaceContext.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T20.6** | F19 | FR-56 | Penambahan tombol `Ke Marketplace & Ambil Ulasan` dan `Perbarui Ulasan di Marketplace` pada `web/src/app/riset-produk/page.tsx` dan `web/src/app/riset-produk/detail/page.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T20.7** | F19 | FR-56, NFR-04 | Pembuatan `test/v1-15-pdp-direct-review-harvest.test.js` dan verifikasi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+### Phase 20 — In-Page "Simpan Ulasan" Button & Instant Audit Deal Review Auto-Save (`CR-20261214-pdp-save-reviews-and-audit-sync`)
+
+| Task ID | Phase | Ref | Deskripsi Unit Kerja Atomik | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T21.1** | F20 | FR-56, ADR-36 | Pembuatan `docs/changes/CR-20261214-pdp-save-reviews-and-audit-sync.md` dan pembaruan `TASKS.md`. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T21.2** | F20 | FR-56, ADR-08 | Penambahan tombol injeksi `Simpan Ulasan` tepat di samping kanan `Audit Deal & Ulasan` pada `#si-pdp-seller-bar`, single-flight lock lintas skrip, dan auto-save paralel saat `Audit Deal & Ulasan` diklik di `extension/content/pdp-action-bar.js`. | **DONE** | `node scripts/verify-chrome-e2e.js` |
+| **T21.3** | F20 | FR-56, ADR-02 | Peningkatan `EXTRACT_REVIEWS` di `extension/content/marketplace-detector.js` (reuse single-flight lock, Progressive Deep Scroll, timeout 5.500 ms), perluasan `syncHarvestedPdpReviews()` (`aiSummary` + `evidenceSources`) di `service-worker.js`, serta perbaikan `shopName` objek di `seller-project-store.js`. | **DONE** | `node --test test/v1-16-pdp-save-reviews-and-audit-sync.test.js` |
+| **T21.4** | F20 | FR-56, NFR-15 | Penyimpanan instan `persistAuditReviewsToDashboard()` di dalam `reviewPromise` (tanpa menunggu 30 detik DeepSearch) dan tombol manual `Simpan Ulasan ke Dashboard` + status sinkronisasi di `extension/sidepanel/sidepanel.{js,html,css}`. | **DONE** | `node --test test/v1-16-pdp-save-reviews-and-audit-sync.test.js` |
+| **T21.5** | F20 | FR-56, NFR-04 | Pembuatan `test/v1-16-pdp-save-reviews-and-audit-sync.test.js` dan verifikasi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+### Phase 21 — Midtrans Snap Sandbox Subscription & Local Testing Flow (`CR-20261214-midtrans-sandbox`)
+
+| Task ID | Phase | Ref | Deskripsi Unit Kerja Atomik | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T22.1** | F21 | FR-57, ADR-37 | Pembuatan `docs/changes/CR-20261214-midtrans-sandbox.md` serta pembaruan `SPEC.md` (tetap 14 heading `##`), `ARCHITECTURE.md`, dan `TASKS.md`. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T22.2** | F21 | FR-57, ADR-37 | Pembuatan dan penerapan migrasi SQL idempoten `web/supabase/migrations/008_midtrans_sandbox_verify_and_guest.sql` via Supabase MCP (`apply_migration`). | **DONE** | `node --test test/v1-16-midtrans-sandbox.test.js` |
+| **T22.3** | F21 | FR-57, NFR-11 | Pembuatan helper server-only `web/src/lib/server/midtrans.ts` (`createMidtransSnapTransaction`, `getMidtransTransactionStatus`, `verifyMidtransSignature` SHA-512) & pembaruan `web/src/lib/midtrans.ts` + `subscription.ts`. | **DONE** | `node --test test/v1-16-midtrans-sandbox.test.js` |
+| **T22.4** | F21 | FR-57, NFR-15 | Implementasi & peningkatan 4 rute API (`/api/payments/subscription`, `/api/payments/create-checkout`, `/api/payments/verify-status`, `/api/payments/webhook`). | **DONE** | `npm --prefix web run build` |
+| **T22.5** | F21 | FR-57, DESIGN.md | Pembangunan halaman `/pricing` (`web/src/app/pricing/page.tsx`) dengan `next/script` `snap.js`, popup `window.snap.pay(...)`, riwayat transaksi uji coba, dan tombol `Cek Status Pembayaran`. | **DONE** | `npm --prefix web run build` |
+| **T22.6** | F21 | FR-57, NFR-15 | Pembaruan `WorkspaceContext.tsx` (`subscriptionPlan`, `subscriptionStatus`, `refreshSubscription`), `AppShell.tsx` (lencana `FREE`/`PRO` & tautan `/pricing`), dan `UpgradeProModal.tsx` (popup Snap + `verify-status`). | **DONE** | `npm --prefix web run build` |
+| **T22.7** | F21 | FR-57, NFR-04 | Pembuatan `test/v1-16-midtrans-sandbox.test.js` dan eksekusi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
 ---
 
 ## 7. Master Test Verification Summary
