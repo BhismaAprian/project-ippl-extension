@@ -2,9 +2,12 @@ import { NextResponse } from 'next/server';
 import { searchRealProductComplaintsExa } from '@/lib/exa-marketplace-search';
 import { callGeminiJson, callGroqJson } from '@/lib/server/ai-providers';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+
+export const maxDuration = 60;
 import {
   computeRatingDistribution,
   computeSentimentScore,
+  computeShopReviewBreakdown,
   makeReviewEntityKey,
   normalizeReviewItems,
   type ReviewAiSummary,
@@ -35,6 +38,7 @@ interface ReviewAuditorRequest {
     rating?: number;
     starRating?: number;
     variant?: string | null;
+    productTitle?: string | null;
     sourceUrl?: string | null;
     createdAt?: string | null;
     source?: string;
@@ -162,14 +166,28 @@ export async function POST(request: Request) {
 
     const deterministicReport = analyzeVariantComplaintsDeterministic(reviews);
     const variantDemandVsComplaint = analyzeVariantDemandAndComplaints(positiveReviews, lowStarReviews);
+    const preNormalized = normalizeReviewItems([
+      ...reviews,
+      ...explicitPos.map((p) => ({ ...p, rating: Number(p?.starRating ?? p?.rating ?? 5) }))
+    ] as Array<Record<string, unknown>>);
+    const shopBreakdown = computeShopReviewBreakdown(preNormalized);
 
     const safeTitle = productTitle || sampleProducts[0] || 'Produk Kompetitor';
+    const shopFocusLine =
+      entityType === 'shop'
+        ? `Mode Analisis: ULASAN TOKO KOMPETITOR.
+Bedah Aspek Operasional Toko: ${JSON.stringify(shopBreakdown.aspects.filter((a) => a.totalMentions > 0))}
+Performa Ulasan per Produk Toko: ${JSON.stringify(shopBreakdown.products.slice(0, 6))}
+Fokuskan executiveSummary & improvementOpportunities pada kelemahan operasional toko kompetitor, produk toko yang paling banyak dikeluhkan, dan cara mengalahkan layanan/kualitas toko ini.`
+        : '';
+
     const prompt = `Analisis keluhan & pujian nyata pembeli dan susun draf optimasi listing faktual (Bahasa Indonesia baku, tanpa kata promosi subjektif).
 Produk/Toko: "${safeTitle}" (${marketplace})
 Harga Kompetitor: ${formatRp(price)} | Median Pasar: ${marketMedianPrice ? formatRp(marketMedianPrice) : 'tidak tersedia'}
+${shopFocusLine}
 Ringkasan Keluhan Deterministik: ${JSON.stringify(deterministicReport)}
 Sinyal Minat vs Keluhan Varian: ${variantDemandVsComplaint.summary}
-Sampel Ulasan Nyata (maks 15): ${JSON.stringify(reviews.slice(0, 15))}
+Sampel Ulasan Nyata (maks 20): ${JSON.stringify(preNormalized.slice(0, 20))}
 
 Kembalikan HANYA JSON valid:
 {

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { callGeminiJson, callGroqJson } from '@/lib/server/ai-providers';
 import { formatRp } from '@/lib/market-analytics';
 
+export const maxDuration = 60;
+
 interface CopilotMessage {
   role: 'user' | 'assistant';
   content: string;

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { callGeminiJson, callGroqJson, searchExaCrossMarket } from '@/lib/server/ai-providers';
 import { computeCrossMarketArbitrageSummary, formatRp } from '@/lib/market-analytics';
 
+export const maxDuration = 60;
+
 interface ArbitrageRequest {
   query?: string;
   mode?: 'seller' | 'buyer';
