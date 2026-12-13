@@ -421,6 +421,12 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
 
 #### FR-52: Tahap 1 Single-Server Deployment Readiness, Layperson Market Opportunity Diagnostics, Interactive SEO Title & P25-Median Pricing Builder, dan Head-to-Head Entity Comparison VS (`v1.12.0`)
 - **Deskripsi:** Menyiapkan kesiapan deploy satu server penuh tanpa ketergantungan server Express port `3000` serta menyederhanakan bacaan riset bagi pengguna awam pada `v1.12.0`: (1) Pengisian konfigurasi Supabase Web App, fallback unggah bucket `product-images` terautentikasi per user (`${user.id}/${scope}/${sha256}.${ext}`, `upsert: true`) saat `SUPABASE_SERVICE_ROLE_KEY` kosong, rute same-origin Next.js `/api/gear` & `/api/tryon/*`, URL Web App dinamis di ekstensi (`si_web_app_base_url_v1`), serta migrasi `006_rls_initplan_optimization.sql`; (2) Peningkatan chart & kartu diagnostik pasar di `srp-inpage-overlay.js` dan `MarketResearchWorkspace.tsx` (`DESIGN.md`) dengan gauge semi-lingkaran `0–100`, 4 zona skala, 1 kalimat kesimpulan awam, 4 kartu diagnostik ramah awam (Besar Pasar, Tingkat Monopoli, Peluang Toko Baru, Sebaran Harga Laku) beserta patokan praktis & bar mini, accordion panduan, 6 KPI strip, serta label nilai nominal di atas tiap batang; (3) Modal interaktif **`<TitleGeneratorModal />`** (*"Pengaturan Generate Judul"*) beserta `web/src/lib/title-builder.ts` & `POST /api/ai/title-builder` (preview `HASIL GENERATE JUDUL`, tombol `Analisis dengan AI` & `Tulis dengan Gemini`, tabel `Daftar Kata Kunci` dengan `PAKAI`, `FREQ`, pill `UTAMA` posisi terdepan, penghitung `95 - 255`, `Kata Awalan`/`Kata Sisipan`/`Kata Akhiran`, serta rekomendasi harga P25 - Median); (4) Sub-tab **`Bandingkan 2 Toko (VS)`** di `/riset-toko` dan komponen **`<EntityComparisonVsPanel />`** untuk duel 2 toko maupun 2 kata kunci dengan kartu duel `VS` dan matriks 7 baris adil.
+
+#### FR-53: Public Landing Page (`/`), Pemisahan Rute Executive Dashboard (`/dashboard`), Halaman Kebijakan Privasi (`/privacy`), Tactile Motion System & Paket Free vs Pro (`v1.13.0`)
+- **Deskripsi:** Menyiapkan 1 deployment Vercel yang melayani publik, workspace, kepatuhan Chrome Web Store, dan sistem gerak editorial ringan: (1) Memindahkan Executive Dashboard ke `/dashboard` (`web/src/app/dashboard/page.tsx`) dengan Greeting & Quick-Action Strip (status Ekstensi + Cloud, 3 aksi cepat, panduan alur lipat), 4 kartu KPI beranimasi dengan kartu fokus `border-l-[3px] border-l-[#D44318]`, dan menyembunyikan navigasi workspace di `AppShell.tsx` pada rute publik `/` & `/privacy`, serta mengarahkan default redirect autentikasi dan tautan dashboard ekstensi ke `/dashboard`; (2) Membangun Tactile Motion System zero-dependency (`EditorialMotion.tsx`: `<EditorialReveal />`, `<AnimatedMetricNumber />`, `<AnimatedOpportunityArc />`) yang menghormati `prefers-reduced-motion: reduce`; (3) Membangun Landing Page publik `/` bergaya `DESIGN.md` dengan ritme Bento asimetris (`7:5` Hero + `<HeroInteractiveSandbox />` 3 skenario & sakelar Mode Penjual/Pembeli, `4:8` Cara Kerja 3 Langkah Interaktif, `7:5` Kapabilitas Nyata Penjual vs Pembeli, Paket Gratis vs Pro Preview, FAQ, Footer) serta Kebijakan Privasi `/privacy` dengan 0 kartu full-oranye dan 0 em-dash; (4) Menyiapkan migrasi `007_subscriptions_and_payments.sql`, endpoint pembayaran Midtrans Snap Sandbox (`/api/payments/*`), dan `export const maxDuration = 60;` di seluruh rute API AI.
+
+#### FR-54: Halaman Detail Produk Terpadu (`/riset-produk/detail`) dengan Kalkulator HPP + Evaluasi AI & Panel Catatan Keluhan Ulasan Nyata di Riset Produk (`v1.14.0`)
+- **Deskripsi:** Menghadirkan pengalaman bedah produk end-to-end langsung dari folder Riset Produk bergaya `DESIGN.md` (0 kartu full-oranye, 0 em-dash): (1) Menambahkan rute statis aman `/riset-produk/detail?project=<id>&product=<encodedId>&tab=<hpp|reviews|compare>` (bebas error `%2F` pada `product.id` berbentuk URL penuh) yang menampilkan Hero Produk, catatan pemasok auto-save, 4 KPI teranimasi, dan 3 tab terfokus: **HPP, Profit & Evaluasi AI** (`<ProductHppAiPanel />` + preset 4 marketplace + Stacked Cost Breakdown Bar + Simpan HPP ke Project + `POST /api/ai/margin-advisor`), **Ulasan Nyata & Audit AI** (`<ReviewAuditStudio entityType="product" />` + peta 5 aspek + sinyal varian + daftar ulasan berpaginasi), serta **Banding 4 Marketplace & Judul SEO** (`<FourMarketResultsGrid />` + `<TitleGeneratorModal />`); (2) Menambahkan helper `matchProductReviewIntelligence()` dan `collectProjectFolderReviews()` di `review-intelligence-store.ts` agar ulasan dari `public.review_intelligence` (Supabase + ekstensi) dan ulasan SKU lokal selalu tergabung dan terdeduplikasi; (3) Menambahkan sub-tab **`Catatan Keluhan & Ulasan Nyata`** langsung di `/riset-produk` beserta KPI interaktif, ringkasan 5 aspek keluhan folder, filter bintang/produk, serta badge ulasan & tombol `Buka Detail Produk` pada tiap kartu SKU.
 - **Acceptance Test:**
   - Given user login Supabase saat `SUPABASE_SERVICE_ROLE_KEY` kosong, memanggil API same-origin Web, membuka overlay SRP Shopee, menyusun judul SEO di `<TitleGeneratorModal />`, atau membandingkan 2 toko (`VS`) di `/riset-toko`,
   - When alur upload gambar, pembacaan chart in-page, klik `UTAMA`/`PAKAI`/input judul, dan duel `VS` dijalankan,
@@ -693,6 +699,11 @@ Shopping Intelligence adalah ekstensi peramban Google Chrome berbasis Manifest V
 - **Context:** Audit menjelang Tahap 1 Deployment menunjukkan `/api/media/persist-image` mengembalikan `STORAGE_UNAVAILABLE` bila `SUPABASE_SERVICE_ROLE_KEY` tidak diatur pada deployment Web, rute `/gear` dan `/try-on` masih menunjuk `localhost:3000`, ekstensi masih memakai URL Web App statis `localhost:3001`, 20 policy RLS migrasi `001`–`004` memicu warning `auth_rls_initplan`, dan antarmuka riset pasar/judul/toko membutuhkan penyederhanaan visual serta perbandingan adil bagi penjual pemula.
 - **Decision:** (1) Menerapkan **dual-mode storage upload** di `/api/media/persist-image`: memakai path global terdeduplikasi `shared/${scope}/${sha256}.${ext}` saat `SUPABASE_SERVICE_ROLE_KEY` aktif, dan jatuh ke sesi user terautentikasi (`${user.id}/${scope}/${sha256}.${ext}`, opsi `{ contentType, upsert: true }`) saat hanya kredensial publik + sesi user yang tersedia; (2) Mengonsolidasikan `getBackendApiUrl()` ke same-origin `''` dengan route `/api/gear` dan `/api/tryon/*`, menyimpan `si_web_app_base_url_v1` dinamis di ekstensi, dan mengoptimalkan seluruh policy `001`–`004` melalui migrasi `006_rls_initplan_optimization.sql` (`(SELECT auth.uid())`); (3) Merilis visualisasi market layperson (`computeMarketOpportunity` + SVG semi-gauge + label nilai di atas batang), builder judul SEO (`title-builder.ts` + `/api/ai/title-builder` + `<TitleGeneratorModal />`), serta perbandingan adil 7 baris (`buildStoreHeadToHeadComparison` + `<EntityComparisonVsPanel />`).
 - **Consequences:** Aplikasi berjalan mandiri pada 1 server Next.js + Supabase Cloud tanpa ketergantungan port `3000`, upload `product-images` & `review_intelligence` berfungsi penuh dengan proteksi RLS ketat, dan penjual awam memperoleh diagnostik pasar, builder judul-harga, serta perbandingan `VS` yang langsung siap pakai.
+
+### ADR-34: Single-Vercel Public/Workspace Route Split, Zero-Dependency Tactile Motion System & Midtrans Snap Sandbox Readiness (`CR-20261213-v1-13-0`)
+- **Context:** Deployment satu proyek Vercel membutuhkan halaman depan publik (`/`) yang anti-AI-slop dengan simulasi produk nyata dan gerak editorial ringan tanpa bloat dependensi eksternal, Kebijakan Privasi Chrome Web Store (`/privacy`), pemisahan workspace di `/dashboard` yang terasa hidup, kesiapan langganan Free vs Pro Sandbox, serta batas waktu eksekusi serverless 60 detik untuk rute AI.
+- **Decision:** (1) Memisahkan `/` dan `/privacy` sebagai rute publik full-width pada `AppShell.tsx` sementara Executive Dashboard berada di `/dashboard` dan menjadi target default redirect `/auth/callback`, `/login`, serta ekstensi; (2) Membangun `EditorialMotion.tsx` (`<EditorialReveal />`, `<AnimatedMetricNumber />`, `<AnimatedOpportunityArc />`) murni berbasis CSS transitions, `IntersectionObserver`, dan `requestAnimationFrame` dengan kepatuhan penuh `@media (prefers-reduced-motion: reduce)`, serta `<HeroInteractiveSandbox />` dengan 3 skenario nyata & sakelar geser `Mode Penjual`/`Mode Pembeli`; (3) Menyiapkan tabel `public.user_subscriptions` dan `public.payment_transactions` (migrasi `007`, RLS `(SELECT auth.uid()) = user_id`), verifikasi SHA-512 webhook Midtrans server-only (`NFR-11`), Mode Tamu bebas hambatan (`NFR-15`), dan `maxDuration = 60` di seluruh 7 rute AI.
+- **Consequences:** Satu proyek Vercel menyajikan pengalaman editorial berkarakter tinggi tanpa dependensi animasi berat, aksesibel bagi pengguna reduced-motion, siap untuk Chrome Web Store, dan siap mengaktifkan pembayaran Sandbox kapan pun dibutuhkan.
 
 ## 7. Data Contracts
 
@@ -1325,6 +1336,25 @@ export interface HeadToHeadComparisonRow {
   valueB: string;
   winner: 'A' | 'B' | 'tie';
 }
+
+export interface UserSubscriptionContract {
+  userId: string;
+  plan: 'free' | 'pro';
+  status: 'active' | 'expired' | 'pending';
+  currentPeriodEnd: string | null;
+  updatedAt: string;
+}
+
+export interface PaymentTransactionContract {
+  orderId: string;
+  userId: string;
+  snapToken: string | null;
+  snapRedirectUrl: string | null;
+  grossAmount: number;
+  paymentType: string | null;
+  transactionStatus: string;
+  updatedAt: string;
+}
 ```
 
 ## 8. Core Invariants
@@ -1496,6 +1526,15 @@ export interface HeadToHeadComparisonRow {
   3. `node --test backend/test/*.test.js` lulus 100%.
   4. `npm --prefix web run build` berhasil dengan exit code `0`.
   5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100% (`v1.12.0`).
+
+### Phase 16: Public Landing Page (`/`), Dashboard Route (`/dashboard`), Privacy Policy (`/privacy`) & Midtrans Snap Sandbox Subscription (`CR-20261213-v1-13-0`)
+- **Lingkup:** Pemisahan rute publik (`/` Landing Page, `/privacy` Kebijakan Privasi CWS) dari workspace `/dashboard`, migrasi `007_subscriptions_and_payments.sql` (`user_subscriptions`, `payment_transactions` ber-RLS), rute API pembayaran Midtrans Snap Sandbox (`/api/payments/subscription`, `/api/payments/create-checkout`, `/api/payments/webhook` SHA-512), `<UpgradeProModal />`, pembatasan kuota wajar Free vs Pro, pembaruan default rute dashboard ekstensi ke `/dashboard`, dan `maxDuration = 60` di 7 rute API AI.
+- **Falsifiable Exit Gate:**
+  1. `grep -c '^## ' SPEC.md` bernilai tepat `14`.
+  2. `node test/verify-fixes.test.js && node --test test/*.test.js` (termasuk `test/v1-13-landing-dashboard-privacy-and-midtrans.test.js`) lulus 100%.
+  3. `node --test backend/test/*.test.js` lulus 100%.
+  4. `npm --prefix web run build` berhasil dengan exit code `0`.
+  5. `node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` lulus 100%.
 
 ## 11. Evaluation Plan
 

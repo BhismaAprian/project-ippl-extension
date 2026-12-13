@@ -271,6 +271,30 @@ Setiap task dilengkapi kolom **Proof Command**, yaitu instruksi eksekusi termina
 | **T16.6** | F15 | FR-52 | Sinkronisasi versi `1.12.0` (`manifest.json`, `build-cws-zip.js`, test assertions) serta audit `0` em-dash (`—`) dan `0` blok full-oranye di UI. | **DONE** | `node --test test/*.test.js` |
 | **T16.7** | F15 | FR-52, NFR-04 | Pembuatan `test/v1-12-deploy-readiness-layperson-title-vs.test.js`, penyelesaian `TASKS.md`, serta eksekusi penuh 6 Proof Commands (`v1.12.0`). | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
 
+### Phase 16 (F16 — v1.13.0): Public Landing Page (`/`), Dashboard Route (`/dashboard`), Privacy Policy (`/privacy`) & Midtrans Snap Sandbox Subscription
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T17.1** | F16 | FR-53, ADR-34 | Pembuatan `CR-20261213-v1-13-0`, pembaruan `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, `TASKS.md`, dan penerapan migrasi `007_subscriptions_and_payments.sql` via Supabase MCP. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T17.2** | F16 | FR-53, ADR-34 | Pemindahan Executive Dashboard ke `web/src/app/dashboard/page.tsx`, mode publik tanpa workspace nav di `AppShell.tsx` (`/` & `/privacy`), pembaruan redirect `/auth/callback` & `/login`, serta rute default dashboard ekstensi ke `/dashboard`. | **DONE** | `npm --prefix web run build` |
+| **T17.3** | F16 | FR-53 | Pembangunan Landing Page publik `web/src/app/page.tsx` dan Kebijakan Privasi `web/src/app/privacy/page.tsx` bergaya `DESIGN.md` (0 kartu full-oranye, 0 em-dash). | **DONE** | `npm --prefix web run build` |
+| **T17.4** | F16 | FR-53, NFR-11 | Pembangunan `web/src/lib/midtrans.ts`, `web/src/lib/subscription.ts`, `createSupabaseAdminClient()`, dan 3 rute API Midtrans Snap Sandbox (`/api/payments/subscription`, `/api/payments/create-checkout`, `/api/payments/webhook` SHA-512). | **DONE** | `npm --prefix web run build` |
+| **T17.5** | F16 | FR-53, NFR-15 | Integrasi status langganan di `WorkspaceContext.tsx`, `<UpgradeProModal />`, badge `FREE`/`PRO` + tombol Upgrade di `AppShell.tsx`, serta banner kuota wajar Free vs Pro. | **DONE** | `npm --prefix web run build` |
+| **T17.6** | F16 | FR-53 | Penambahan `export const maxDuration = 60;` di 7 rute `web/src/app/api/ai/*/route.ts` dan penyelarasan assertion 3 test eksisting ke `web/src/app/dashboard/page.tsx`. | **DONE** | `node --test test/*.test.js` |
+| **T17.7** | F16 | FR-53, NFR-04 | Pembuatan `test/v1-13-landing-dashboard-privacy-and-midtrans.test.js` serta eksekusi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+| **T17.8** | F16 | FR-53, ADR-34 | Editorial Craft & Tactile Motion System (`CR-20261213-v1-13-0-editorial-landing-page-and-dashboard-craft.md`): `EditorialMotion.tsx`, `HeroInteractiveSandbox.tsx`, upgrade asymetric Bento `/` & Greeting/Quick-Action/Animated KPI `/dashboard`, serta `test/v1-13-editorial-landing-and-motion.test.js`. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
+### Phase 17 (F17 — v1.14.0): Halaman Detail Produk Terpadu (`/riset-produk/detail`), HPP + AI Margin Lab & Panel Catatan Keluhan Ulasan Nyata (`CR-20261214-v1-14-0`)
+
+| Task ID | Phase | FR Mapping | Deskripsi Pekerjaan | Status | Proof Command |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **T18.1** | F17 | FR-54 | Pembuatan `CR-20261214-v1-14-0-product-detail-hpp-ai-and-reviews.md` serta sinkronisasi `SPEC.md` (tetap 14 heading `## `), `ARCHITECTURE.md`, dan `TASKS.md`. | **DONE** | `grep -c '^## ' SPEC.md` |
+| **T18.2** | F17 | FR-54 | Penambahan `matchProductReviewIntelligence()` & `collectProjectFolderReviews()` di `web/src/lib/review-intelligence-store.ts` serta upgrade penggabungan ulasan & bedah 5 aspek produk di `ReviewAuditStudio.tsx`. | **DONE** | `npm --prefix web run build` |
+| **T18.3** | F17 | FR-54 | Pembangunan komponen reusable `web/src/components/ProductHppAiPanel.tsx` (Preset 4 MP, Stacked Cost Breakdown, Simpan HPP ke Project, Evaluator Harga AI `/api/ai/margin-advisor`, & Cek 4 MP Exa). | **DONE** | `npm --prefix web run build` |
+| **T18.4** | F17 | FR-54 | Pembangunan halaman Detail Produk `web/src/app/riset-produk/detail/page.tsx` (Hero Produk, 4 KPI Teranimasi, 3 Tab Fokus: HPP & AI, Ulasan Nyata & Audit AI, Banding 4 MP & Judul SEO). | **DONE** | `npm --prefix web run build` |
+| **T18.5** | F17 | FR-54 | Upgrade `web/src/app/riset-produk/page.tsx`: perbaikan KPI Catatan Keluhan Nyata, sub-tab `Catatan Keluhan & Ulasan Nyata` tingkat folder, badge ulasan per kartu SKU, dan tombol `Buka Detail Produk`. | **DONE** | `npm --prefix web run build` |
+| **T18.6** | F17 | FR-54, NFR-04 | Pembuatan `test/v1-14-product-detail-hpp-ai-reviews.test.js` dan verifikasi penuh 6 Proof Commands wajib. | **DONE** | `grep -c '^## ' SPEC.md && node test/verify-fixes.test.js && node --test test/*.test.js && node --test backend/test/*.test.js && npm --prefix web run build && node scripts/verify-chrome-e2e.js && node scripts/build-cws-zip.js` |
+
 ---
 
 ## 7. Master Test Verification Summary
