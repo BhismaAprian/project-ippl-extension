@@ -1,4 +1,5 @@
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
+import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
 
 export function createSupabaseServerClient() {
@@ -25,6 +26,24 @@ export function createSupabaseServerClient() {
           // Diabaikan pada konteks Server Component read-only
         }
       }
+    }
+  });
+}
+
+/**
+ * Klien admin Supabase khusus sisi server (mis. webhook Midtrans server-to-server).
+ * Mematuhi NFR-11: SUPABASE_SERVICE_ROLE_KEY tidak pernah diekspos ke klien.
+ */
+export function createSupabaseAdminClient() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !serviceKey) {
+    return null;
+  }
+  return createClient(url, serviceKey, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false
     }
   });
 }
