@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ChevronDown,
+  Crown,
   History,
   KeyRound,
   LogOut,
@@ -22,6 +23,7 @@ import { useWorkspace } from '@/components/WorkspaceContext';
 import { GlobalCopilotDrawer } from '@/components/GlobalCopilotDrawer';
 import { ProfitRoasModal } from '@/components/ProfitRoasModal';
 import { AddToProjectModal } from '@/components/AddToProjectModal';
+import { UpgradeProModal } from '@/components/UpgradeProModal';
 
 interface TopNavItem {
   href: string;
@@ -31,7 +33,7 @@ interface TopNavItem {
 }
 
 const PRIMARY_NAV_ITEMS: TopNavItem[] = [
-  { href: '/', label: 'Ringkasan' },
+  { href: '/dashboard', label: 'Ringkasan' },
   {
     href: '/riset-pasar',
     matchPrefix: ['/riset-pasar', '/seller/market-research'],
@@ -66,6 +68,12 @@ const SECONDARY_NAV_GROUPS = [
     group: 'PENDUKUNG',
     items: [
       {
+        href: '/pricing',
+        label: 'Paket & Harga Pro',
+        description: 'Bandingkan Free vs Pro dan uji Midtrans Sandbox',
+        icon: Crown
+      },
+      {
         href: '/settings/api',
         label: 'Pengaturan API',
         description: 'Kunci AI dan diagnostik koneksi cloud',
@@ -76,7 +84,7 @@ const SECONDARY_NAV_GROUPS = [
 ];
 
 function isNavActive(pathname: string, href: string, matchPrefix?: string[]): boolean {
-  if (href === '/') return pathname === '/';
+  if (href === '/dashboard') return pathname === '/dashboard';
   if (matchPrefix && matchPrefix.length > 0) {
     return matchPrefix.some((p) => pathname === p || pathname.startsWith(`${p}/`));
   }
@@ -97,7 +105,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     extensionStatus,
     isSyncing,
     syncFromExtension,
-    setCopilotOpen
+    setCopilotOpen,
+    subscription,
+    openUpgradeModal
   } = useWorkspace();
 
   const navCounts = {
@@ -170,6 +180,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         : 'Mode Offline'
     : 'Mode Tamu (Lokal)';
 
+  const isPublicRoute = pathname === '/' || pathname === '/privacy';
+  if (isPublicRoute) {
+    return (
+      <div className="min-h-screen flex flex-col bg-[#F4F4F2] text-[#1A1918]">
+        <main id="main-content" className="flex-1 w-full">
+          {children}
+        </main>
+        <UpgradeProModal />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F3F3F1] text-[#161615]">
       {/* Sticky Floating Top Pill Header */}
@@ -177,7 +199,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="flex items-center justify-between gap-3">
           {/* Left Brand Pill */}
           <Link
-            href="/"
+            href="/dashboard"
             className="inline-flex items-center gap-2.5 bg-white border border-[#E7E6E1] hover:border-[#161615] rounded-full pl-2 pr-4 py-1.5 shadow-[0_2px_10px_rgba(22,22,21,0.04)] transition-colors shrink-0 min-h-[44px]"
           >
             <img
@@ -295,6 +317,24 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* Right Circular Utility Controls & Account Pill */}
           <div className="flex items-center gap-2 shrink-0">
+            {subscription.isPro ? (
+              <Link
+                href="/pricing"
+                className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FFF8F5] border border-[#D44318]/35 text-[#D44318] text-[11px] font-bold hover:border-[#D44318] transition-colors"
+              >
+                <Crown className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>PRO</span>
+              </Link>
+            ) : (
+              <Link
+                href="/pricing"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-[#E7E6E1] hover:border-[#D44318] text-[#161615] text-[11px] font-semibold min-h-[38px] transition-colors"
+              >
+                <span className="px-1.5 py-0.5 rounded bg-[#F4F4F2] text-[10px] font-bold text-[#52524C]">FREE</span>
+                <span className="text-[#D44318]">Upgrade Pro</span>
+              </Link>
+            )}
+
             <button
               type="button"
               onClick={() => void syncFromExtension()}
@@ -381,6 +421,26 @@ export function AppShell({ children }: { children: ReactNode }) {
                         {extensionStatus.connected ? `Aktif v${extensionStatus.version || '1.12'}` : 'Mode Lokal'}
                       </span>
                     </div>
+                    <div className="flex items-center justify-between text-[11px] text-[#52524C]">
+                      <span>Paket Aktif</span>
+                      {subscription.isPro ? (
+                        <Link
+                          href="/pricing"
+                          onClick={() => setAccountOpen(false)}
+                          className="px-2 py-0.5 rounded-[8px] font-bold bg-[#FFF8F5] text-[#D44318] hover:underline"
+                        >
+                          PRO
+                        </Link>
+                      ) : (
+                        <Link
+                          href="/pricing"
+                          onClick={() => setAccountOpen(false)}
+                          className="font-semibold text-[#D44318] hover:underline"
+                        >
+                          FREE · Upgrade ke Pro
+                        </Link>
+                      )}
+                    </div>
                   </div>
 
                   {/* Role Toggle */}
@@ -432,7 +492,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       </button>
                     ) : (
                       <Link
-                        href={`/login?next=${encodeURIComponent(pathname || '/')}`}
+                        href={`/login?next=${encodeURIComponent(pathname || '/dashboard')}`}
                         className="btn-primary w-full text-xs min-h-[38px]"
                       >
                         <UserCircle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -551,7 +611,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </button>
               ) : (
                 <Link
-                  href={`/login?next=${encodeURIComponent(pathname || '/')}`}
+                  href={`/login?next=${encodeURIComponent(pathname || '/dashboard')}`}
                   className="btn-primary w-full text-xs min-h-[44px]"
                 >
                   <UserCircle className="w-4 h-4" aria-hidden="true" />
@@ -571,14 +631,19 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Clean Matte Footer */}
       <footer className="border-t border-[#E7E6E1] bg-white mt-8">
         <div className="max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[#52524C]">
-          <p className="font-semibold text-[#161615]">Shopping Intelligence · v1.12.0</p>
-          <p>Validasi harga, riset pasar, dan margin berbasis bukti nyata.</p>
+          <p className="font-semibold text-[#161615]">Shopping Intelligence · v1.13.0</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <Link href="/" className="hover:text-[#161615] transition-colors">Beranda</Link>
+            <Link href="/privacy" className="hover:text-[#161615] transition-colors">Kebijakan Privasi</Link>
+            <span>Validasi harga, riset pasar, dan margin berbasis bukti nyata.</span>
+          </div>
         </div>
       </footer>
 
       <GlobalCopilotDrawer />
       <ProfitRoasModal />
       <AddToProjectModal />
+      <UpgradeProModal />
     </div>
   );
 }

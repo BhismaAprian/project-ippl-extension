@@ -14,12 +14,16 @@ import {
   ThumbsUp
 } from 'lucide-react';
 import {
+  classifyReviewAspects,
   computeRatingDistribution,
   computeSentimentScore,
+  computeShopReviewBreakdown,
   makeReviewEntityKey,
   normalizeReviewItems,
+  SHOP_REVIEW_ASPECT_RULES,
   type ReviewIntelligenceRecord,
-  type ReviewItem
+  type ReviewItem,
+  type ShopAspectId
 } from '@/lib/review-intelligence-store';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
 import { MarketplaceBadge } from '@/components/MarketplaceBadge';
@@ -44,8 +48,10 @@ interface ReviewAuditStudioProps {
     rating?: number;
     starRating?: number;
     variant?: string | null;
+    productTitle?: string | null;
   }>;
   sampleProducts?: string[];
+  hideArchiveSelector?: boolean;
   onRecordSaved?: (rec: ReviewIntelligenceRecord) => void;
 }
 
@@ -63,21 +69,56 @@ export function ReviewAuditStudio({
   marketMedianPrice = null,
   seedReviews = [],
   sampleProducts = [],
+  hideArchiveSelector = false,
   onRecordSaved
 }: ReviewAuditStudioProps) {
   const { reviewIntelligenceMap, saveReviewIntelligence } = useWorkspace();
 
+  const [selectedArchiveKey, setSelectedArchiveKey] = useState<string>('');
+
+  const archiveList = useMemo(
+    () =>
+      Object.values(reviewIntelligenceMap).sort((a, b) =>
+        String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+      ),
+    [reviewIntelligenceMap]
+  );
+
   const resolvedKey = useMemo(
     () =>
       explicitKey && explicitKey.trim()
-        ? explicitKey.trim()
+        ? explicitKey.trim().replace(/\/+$/, '')
         : makeReviewEntityKey(entityType, sourceUrl || entityTitle || 'default', marketplace),
     [explicitKey, entityType, sourceUrl, entityTitle, marketplace]
   );
 
-  const storedRecord = reviewIntelligenceMap[resolvedKey] || null;
+  const storedRecord = useMemo(() => {
+    if (selectedArchiveKey && reviewIntelligenceMap[selectedArchiveKey]) {
+      return reviewIntelligenceMap[selectedArchiveKey];
+    }
+    if (reviewIntelligenceMap[resolvedKey]) {
+      return reviewIntelligenceMap[resolvedKey];
+    }
+    const cleanUrl = String(sourceUrl || '').trim().split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+    const cleanTitle = String(entityTitle || '').trim().toLowerCase();
+    const found = archiveList.find((rec) => {
+      const recUrl = String(rec.sourceUrl || '').trim().split('?')[0].split('#')[0].replace(/\/+$/, '').toLowerCase();
+      if (cleanUrl && recUrl && recUrl === cleanUrl) return true;
+      if (cleanTitle && cleanTitle.length >= 6 && String(rec.entityTitle || '').trim().toLowerCase() === cleanTitle) {
+        return true;
+      }
+      return false;
+    });
+    return found || null;
+  }, [selectedArchiveKey, reviewIntelligenceMap, resolvedKey, sourceUrl, entityTitle, archiveList]);
+
+  const effectiveTitle = storedRecord?.entityTitle || entityTitle;
+  const effectiveMarketplace = storedRecord?.marketplace || marketplace;
+  const effectiveSourceUrl = storedRecord?.sourceUrl || sourceUrl || null;
+  const effectiveKey = storedRecord?.entityKey || resolvedKey;
 
   const [tabFilter, setTabFilter] = useState<ReviewTabFilter>('all');
+  const [aspectFilter, setAspectFilter] = useState<ShopAspectId | 'all'>('all');
   const [revPage, setRevPage] = useState(1);
   const [manualText, setManualText] = useState('');
   const [loadingAudit, setLoadingAudit] = useState(false);
@@ -92,10 +133,10 @@ export function ReviewAuditStudio({
   );
 
   const effectiveReviews: ReviewItem[] = useMemo(() => {
-    if (storedRecord && storedRecord.reviews && storedRecord.reviews.length > 0) {
-      return storedRecord.reviews;
-    }
-    return normalizedSeedReviews;
+    return normalizeReviewItems([
+      ...((storedRecord?.reviews || []) as unknown as Array<Record<string, unknown>>),
+      ...(normalizedSeedReviews as unknown as Array<Record<string, unknown>>)
+    ]);
   }, [storedRecord, normalizedSeedReviews]);
 
   const ratingDist = useMemo(() => {
@@ -112,19 +153,27 @@ export function ReviewAuditStudio({
     return computeSentimentScore(effectiveReviews, ratingDist);
   }, [storedRecord?.aiSummary?.sentimentScore, effectiveReviews, ratingDist]);
 
+  const shopBreakdown = useMemo(
+    () => computeShopReviewBreakdown(effectiveReviews),
+    [effectiveReviews]
+  );
+
   const filteredReviews = useMemo(() => {
+    let base = effectiveReviews;
     if (tabFilter === 'complaints') {
-      return effectiveReviews.filter((r) => (r.rating || 5) <= 2);
+      base = base.filter((r) => (r.rating || 5) <= 2);
+    } else if (tabFilter === 'praises') {
+      base = base.filter((r) => (r.rating || 0) >= 4);
     }
-    if (tabFilter === 'praises') {
-      return effectiveReviews.filter((r) => (r.rating || 0) >= 4);
+    if (aspectFilter !== 'all') {
+      base = base.filter((r) => classifyReviewAspects(r.comment).includes(aspectFilter));
     }
-    return effectiveReviews;
-  }, [effectiveReviews, tabFilter]);
+    return base;
+  }, [effectiveReviews, tabFilter, aspectFilter]);
 
   useEffect(() => {
     setRevPage(1);
-  }, [tabFilter, resolvedKey]);
+  }, [tabFilter, aspectFilter, effectiveKey]);
 
   const { pageItems: pagedReviews, safePage: safeRevPage } = useMemo(
     () => paginateItems(filteredReviews, revPage, 6),
@@ -177,7 +226,7 @@ export function ReviewAuditStudio({
   }
 
   async function handleRunAudit(autoFetchReviews: boolean) {
-    if (!entityTitle.trim() && sampleProducts.length === 0) {
+    if (!effectiveTitle.trim() && sampleProducts.length === 0) {
       setErrorMsg('Pilih produk atau toko terlebih dahulu sebelum memindai ulasan.');
       return;
     }
@@ -201,14 +250,14 @@ export function ReviewAuditStudio({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          productTitle: entityTitle.trim(),
+          productTitle: effectiveTitle.trim(),
           entityType,
-          entityKey: resolvedKey,
-          sourceUrl: sourceUrl || null,
-          storedImageUrl: storedImageUrl || imageUrl || null,
+          entityKey: effectiveKey,
+          sourceUrl: effectiveSourceUrl,
+          storedImageUrl: storedRecord?.storedImageUrl || storedImageUrl || imageUrl || null,
           persistToDb: true,
           sampleProducts,
-          marketplace,
+          marketplace: effectiveMarketplace,
           price: sellingPrice,
           marketMedianPrice,
           autoFetchReviews,
@@ -276,24 +325,44 @@ export function ReviewAuditStudio({
           <ProductThumbnail
             storedImageUrl={storedRecord?.storedImageUrl || storedImageUrl}
             imageUrl={imageUrl}
-            title={entityTitle || 'Ulasan Produk'}
-            marketplace={marketplace}
+            title={effectiveTitle || 'Ulasan Produk'}
+            marketplace={effectiveMarketplace}
             size="md"
           />
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <MarketplaceBadge marketplace={marketplace || 'shopee'} />
+              <MarketplaceBadge marketplace={effectiveMarketplace || 'shopee'} />
               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F9F9F7] border border-[#E6E6E0] text-[11px] font-semibold text-[#52524C]">
                 <Database className="w-3 h-3 text-[#D44318]" aria-hidden="true" />
                 <span>{sourceBadgeLabel}</span>
               </span>
             </div>
             <h2 className="text-base font-bold text-[#1A1918] truncate">
-              Pusat Ulasan Nyata &amp; Strategi Listing: {entityTitle || 'Belum Dipilih'}
+              Pusat Ulasan Nyata &amp; Strategi Listing: {effectiveTitle || 'Belum Dipilih'}
             </h2>
             <p className="text-xs text-[#52524C]">
               Menampilkan suara pembeli asli bintang 1 sampai 5, ringkasan keluhan otomatis AI, dan draf judul SEO tanpa data contoh fiktif.
             </p>
+            {!hideArchiveSelector && archiveList.length > 0 && (
+              <div className="pt-1 flex items-center gap-2 flex-wrap">
+                <label htmlFor="reviewArchiveSelect" className="text-[11px] font-semibold text-[#52524C]">
+                  Arsip Ulasan Tersimpan ({archiveList.length}):
+                </label>
+                <select
+                  id="reviewArchiveSelect"
+                  value={selectedArchiveKey || storedRecord?.entityKey || ''}
+                  onChange={(e) => setSelectedArchiveKey(e.target.value)}
+                  className="text-xs bg-white border border-[#E6E6E0] rounded-lg px-2.5 py-1 text-[#1A1918] max-w-[280px]"
+                >
+                  {!storedRecord && <option value="">Target aktif ({entityTitle || 'Belum dipilih'})</option>}
+                  {archiveList.map((rec) => (
+                    <option key={rec.entityKey} value={rec.entityKey}>
+                      [{(rec.marketplace || 'shopee').toUpperCase()}] {rec.entityTitle.slice(0, 42)} ({rec.totalReviewsCaptured || rec.reviews.length} ulasan)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
         </div>
 
@@ -410,6 +479,98 @@ export function ReviewAuditStudio({
         </div>
       </div>
 
+      {/* Bedah Aspek Ulasan (Produk & Toko) + Performa Per-Produk (Khusus Toko) */}
+      {effectiveReviews.length > 0 && (
+        <div className={`grid grid-cols-1 ${entityType === 'shop' ? 'lg:grid-cols-12' : ''} gap-4`}>
+          <div className={`${entityType === 'shop' ? 'lg:col-span-6' : ''} ledger-subcard p-4 space-y-3`}>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#1A1918]">
+                  {entityType === 'shop' ? 'Bedah Aspek Operasional Toko' : 'Peta 5 Aspek Keluhan & Pujian Pembeli'}
+                </h3>
+                <p className="text-[11px] text-[#52524C]">
+                  Klasifikasi otomatis berdasarkan kata kunci nyata dalam {effectiveReviews.length} ulasan pembeli
+                </p>
+              </div>
+              {shopBreakdown.topComplaintAspect && (
+                <span className="px-2.5 py-0.5 rounded-full bg-[#FDECEC] text-[#B91C1C] text-[10px] font-bold shrink-0">
+                  Rawan: {shopBreakdown.topComplaintAspect.label.split(' ')[0]}
+                </span>
+              )}
+            </div>
+            <div className={entityType === 'shop' ? 'space-y-2.5' : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3'}>
+              {shopBreakdown.aspects.map((asp) => (
+                <div key={asp.id} className="space-y-1 text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#1A1918]">{asp.label}</span>
+                    <span className="text-[#52524C] tabular-nums">
+                      {asp.totalMentions > 0
+                        ? `${asp.positiveCount} positif · ${asp.complaintCount} keluhan (${asp.positiveRatePct}%)`
+                        : 'Belum disebut'}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full hatch-neutral overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${asp.complaintCount > asp.positiveCount ? 'hatch-vermilion' : 'bg-[#1A1918]'}`}
+                      style={{ width: `${asp.totalMentions > 0 ? Math.max(6, asp.positiveRatePct) : 0}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {entityType === 'shop' && (
+          <div className="lg:col-span-6 ledger-subcard p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-[#1A1918]">Performa Ulasan per Produk Toko</h3>
+                <p className="text-[11px] text-[#52524C]">
+                  Produk toko yang paling sering dikeluhkan atau dipuji pembeli
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold text-[#52524C] tabular-nums">
+                {shopBreakdown.products.length} SKU terdeteksi
+              </span>
+            </div>
+            {shopBreakdown.products.length === 0 ? (
+              <p className="text-xs text-[#52524C]">
+                Jalankan tombol &ldquo;Panen Ulasan Toko&rdquo; di ekstensi agar setiap ulasan terhubung ke nama produk asalnya.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-[210px] overflow-y-auto pr-1">
+                {shopBreakdown.products.slice(0, 6).map((prod) => (
+                  <div
+                    key={prod.productTitle}
+                    className="p-2.5 rounded-[10px] bg-white border border-[#E6E6E0] flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="font-semibold text-[#1A1918] truncate" title={prod.productTitle}>
+                        {prod.productTitle}
+                      </div>
+                      <div className="text-[11px] text-[#52524C] tabular-nums">
+                        {prod.total} ulasan · Rata-rata ★{prod.avgRating.toFixed(1)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-full bg-[#EBF7EE] text-[#166534]">
+                        +{prod.praiseCount}
+                      </span>
+                      {prod.complaintCount > 0 && (
+                        <span className="px-2 py-0.5 rounded-full bg-[#FDECEC] text-[#B91C1C]">
+                          -{prod.complaintCount}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          )}
+        </div>
+      )}
+
       {/* Daftar Ulasan Nyata Pembeli & Rekomendasi */}
       {effectiveReviews.length === 0 ? (
         <div className="ledger-subcard p-6 text-center space-y-2">
@@ -446,6 +607,33 @@ export function ReviewAuditStudio({
                   </button>
                 ))}
               </div>
+              <div className="flex flex-wrap items-center gap-1 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setAspectFilter('all')}
+                  className={`px-2.5 py-0.5 rounded-full font-semibold border transition-colors ${
+                    aspectFilter === 'all'
+                      ? 'bg-[#1A1918] text-white border-[#1A1918]'
+                      : 'bg-white text-[#52524C] border-[#E6E6E0] hover:text-[#1A1918]'
+                  }`}
+                >
+                  Semua Aspek
+                </button>
+                {SHOP_REVIEW_ASPECT_RULES.map((asp) => (
+                  <button
+                    key={asp.id}
+                    type="button"
+                    onClick={() => setAspectFilter(asp.id)}
+                    className={`px-2.5 py-0.5 rounded-full font-semibold border transition-colors ${
+                      aspectFilter === asp.id
+                        ? 'bg-[#D44318] text-white border-[#D44318]'
+                        : 'bg-white text-[#52524C] border-[#E6E6E0] hover:text-[#1A1918]'
+                    }`}
+                  >
+                    {asp.label.split(' ')[0]}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {pagedReviews.length === 0 ? (
@@ -479,6 +667,11 @@ export function ReviewAuditStudio({
                           </span>
                         )}
                       </div>
+                      {rev.productTitle && (
+                        <div className="text-[11px] font-medium text-[#52524C] truncate" title={rev.productTitle}>
+                          Produk: {rev.productTitle}
+                        </div>
+                      )}
                       <p className="text-[#1A1918] leading-relaxed">{rev.comment}</p>
                     </article>
                   );

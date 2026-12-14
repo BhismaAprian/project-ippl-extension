@@ -22,8 +22,13 @@ import {
 } from '@/lib/supabase/client';
 import {
   clearExtensionAuthSession,
+  saveExtensionId,
   syncSessionToExtension
 } from '@/lib/extension-bridge';
+import {
+  clearAllWorkspaceLocalStorage,
+  setWorkspaceOwnerUserId
+} from '@/lib/session-store';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -41,13 +46,13 @@ export default function LoginPage() {
   const devBypassEnabled = isDevAuthBypassEnabled();
 
   function getSafeNextFromUrl(): string {
-    if (typeof window === 'undefined') return '/';
+    if (typeof window === 'undefined') return '/dashboard';
     const params = new URLSearchParams(window.location.search);
     if (params.get('source') === 'extension') {
       const extParam = params.get('extId') || '';
       return extParam ? `/login?source=extension&extId=${encodeURIComponent(extParam)}` : '/login?source=extension';
     }
-    return sanitizeAuthNextPath(params.get('next'), '/');
+    return sanitizeAuthNextPath(params.get('next'), '/dashboard');
   }
 
   useEffect(() => {
@@ -61,7 +66,10 @@ export default function LoginPage() {
         setFromExtension(true);
       }
       urlExtId = params.get('extId') || '';
-      if (urlExtId) setExtensionId(urlExtId);
+      if (urlExtId) {
+        setExtensionId(urlExtId);
+        saveExtensionId(urlExtId);
+      }
     }
 
     if (devBypassEnabled) {
@@ -158,21 +166,40 @@ export default function LoginPage() {
     if (supabase) {
       await supabase.auth.signOut();
     }
+    clearAllWorkspaceLocalStorage();
+    setWorkspaceOwnerUserId(null);
     await clearExtensionAuthSession(extensionId.trim() || undefined).catch(() => {});
     setUserId(null);
     setUserEmail(null);
     setUserName(null);
     setAccessToken(null);
-    setSyncMessage('Sesi keluar selesai; Chrome Extension kembali ke Mode Tamu.');
+    setSyncMessage('Sesi keluar selesai; data cache akun lokal & Chrome Extension sudah dibersihkan.');
   }
 
   async function handleSyncExtension() {
-    if (!accessToken) return;
+    const supabase = createSupabaseBrowserClient();
+    const freshSession = supabase ? (await supabase.auth.getSession()).data?.session : null;
+    const tokenToSync = freshSession?.access_token || accessToken;
+    if (!tokenToSync) return;
+    const meta = freshSession?.user?.user_metadata || {};
+    const fullName =
+      (meta.full_name as string | undefined) ||
+      (meta.name as string | undefined) ||
+      userName ||
+      undefined;
+    const avatarUrl =
+      (meta.avatar_url as string | undefined) ||
+      (meta.picture as string | undefined) ||
+      undefined;
     const res = await syncSessionToExtension(
       {
-        accessToken,
-        userEmail: userEmail || undefined,
-        userId: userId || undefined,
+        accessToken: tokenToSync,
+        refreshToken: freshSession?.refresh_token || undefined,
+        expiresAt: freshSession?.expires_at ?? null,
+        userEmail: freshSession?.user?.email || userEmail || undefined,
+        userId: freshSession?.user?.id || userId || undefined,
+        fullName,
+        avatarUrl,
         supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
         supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
       },
@@ -281,7 +308,7 @@ export default function LoginPage() {
             </div>
 
             <div className="flex justify-end">
-              <Link href="/" className="btn-secondary text-xs min-h-[38px]">
+              <Link href="/dashboard" className="btn-secondary text-xs min-h-[38px]">
                 <span>Kembali ke Dashboard</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </Link>
@@ -312,7 +339,7 @@ export default function LoginPage() {
             <div className="pt-2 border-t border-[#E6E6E0] flex items-center justify-between gap-2 text-xs text-[#52524C]">
               <span>Ingin langsung memakai tanpa akun?</span>
               <Link
-                href="/"
+                href="/dashboard"
                 className="font-semibold text-[#1A1918] hover:text-[#D44318] transition-colors inline-flex items-center gap-1"
               >
                 <span>Lanjutkan dalam Mode Tamu</span>

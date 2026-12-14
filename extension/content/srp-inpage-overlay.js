@@ -870,6 +870,8 @@
         pendingSaveProductUrl: null,
         savedProjectUrls: [],
         projectStatusNotice: '',
+        autoHarvestReviewsOnSave: false,
+        reviewQueueStatus: null,
         exaDiag: null,
         geminiInsight: null,
         validatingCloud: false,
@@ -927,10 +929,48 @@
 
     async function saveItemToSellerProject(product, projectId, projectName) {
         if (!product || !product.url) return false;
+        const productWithStatus = {
+            ...product,
+            reviewHarvestStatus: product.reviewHarvestStatus || 'pending'
+        };
+        const dispatchReviewLayers = (savedProjId, savedProd) => {
+            if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+            const targetProd = savedProd || productWithStatus;
+            try {
+                // Lapis 1: Silent Background Enrichment via Exa / review-auditor (non-blocking)
+                chrome.runtime.sendMessage({
+                    action: 'ENRICH_PROJECT_PRODUCT_SILENT',
+                    projectId: savedProjId || null,
+                    product: targetProd
+                });
+            } catch (_) { }
+            if (uiState.autoHarvestReviewsOnSave) {
+                try {
+                    // Lapis 2: Sequential Brief Active Window Review Queue (ADR-04 + ADR-08)
+                    chrome.runtime.sendMessage({
+                        action: 'ENQUEUE_PROJECT_REVIEWS',
+                        projectId: savedProjId || null,
+                        items: [{
+                            id: targetProd.id || targetProd.url,
+                            url: targetProd.url,
+                            title: targetProd.title,
+                            marketplace: targetProd.marketplace || uiState.marketplace,
+                            imageUrl: targetProd.imageUrl || null
+                        }]
+                    }, (qRes) => {
+                        if (qRes?.status) {
+                            uiState.reviewQueueStatus = qRes.status;
+                            renderFloatingPill();
+                        }
+                    });
+                } catch (_) { }
+            }
+        };
+
         const pStore = getProjectStore();
         if (pStore && typeof pStore.addProductToProject === 'function') {
             try {
-                const res = await pStore.addProductToProject(projectId, product, {
+                const res = await pStore.addProductToProject(projectId, productWithStatus, {
                     sourceKeyword: uiState.keyword,
                     projectName
                 });
@@ -945,6 +985,7 @@
                             chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_SELLER_PROJECT', project: res.project });
                         } catch (_) { }
                     }
+                    dispatchReviewLayers(res.project?.id || projectId, res.product || productWithStatus);
                     return true;
                 }
             } catch (_) { }
@@ -957,7 +998,7 @@
                         projectId,
                         projectName,
                         sourceKeyword: uiState.keyword,
-                        product
+                        product: productWithStatus
                     }, (r) => resolve(r));
                 });
                 if (res?.success) {
@@ -966,6 +1007,7 @@
                         uiState.savedProjectUrls.push(product.url);
                     }
                     uiState.projectStatusNotice = `Tersimpan ke project "${res.project?.name || 'Riset Utama'}".`;
+                    dispatchReviewLayers(res.project?.id || projectId, res.product || productWithStatus);
                     return true;
                 }
             } catch (_) { }
@@ -1178,6 +1220,10 @@
                     <button type="button" class="si-btn si-btn-primary" data-action="confirm-save-project" data-url="${escapeHtml(pendingProd.url)}">Simpan</button>
                     <button type="button" class="si-btn" data-action="cancel-save-project">Batal</button>
                 </div>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#52524C;cursor:pointer;margin-top:6px;">
+                    <input type="checkbox" data-role="toggle-auto-harvest-reviews" ${uiState.autoHarvestReviewsOnSave ? 'checked' : ''} />
+                    <span>Auto-panen ulasan saat simpan (1 tab bergantian, jeda 1,5-2,5 dtk)</span>
+                </label>
                </div>`
             : '';
 
@@ -1341,6 +1387,10 @@
                             <span class="si-range-pill">Rentang: ${escapeHtml(uiState.activeRangeFilter.label)}</span>
                             <button type="button" class="si-btn si-btn-round" data-action="reset-range" title="Reset filter rentang" aria-label="Reset filter rentang">✕</button>
                         ` : ''}
+                        <label style="display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:9999px;border:1px solid #E6E6E0;background:#F9F9F7;font-size:12px;color:#1A1918;cursor:pointer;">
+                            <input type="checkbox" data-role="toggle-auto-harvest-reviews" ${uiState.autoHarvestReviewsOnSave ? 'checked' : ''} />
+                            <span>Auto-panen ulasan saat simpan</span>
+                        </label>
                     </div>
                     <div class="si-toolbar-group">
                         <button type="button" class="si-btn si-btn-primary" data-action="validate-exa-gemini" ${uiState.validatingCloud ? 'disabled' : ''}>
@@ -1408,17 +1458,30 @@
             `;
         }).join('');
 
+        const rq = uiState.reviewQueueStatus;
+        const reviewQueueHtml = rq && rq.status === 'running'
+            ? `<div style="padding:8px 10px;border-radius:10px;background:#F9F9F7;border:1px solid #E6E6E0;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                <span style="color:#1A1918;font-weight:600;">Panen ulasan: ${Math.min((rq.processed || 0) + 1, rq.total || 1)}/${rq.total || 1} produk...</span>
+                <button type="button" class="pill-btn pill-btn-xs" data-action="cancel-review-queue">Hentikan</button>
+               </div>`
+            : (rq && rq.status === 'blocked'
+                ? `<div style="padding:8px 10px;border-radius:10px;background:#FDECEC;border:1px solid #FCA5A5;font-size:11px;color:#B91C1C;font-weight:600;">
+                    CAPTCHA terdeteksi. Antrean panen ulasan dihentikan otomatis (ADR-08).
+                   </div>`
+                : '');
+
         pillShadow.innerHTML = `
             <style>${PILL_STYLES}</style>
             <aside class="pill-card ${uiState.pillCollapsed ? 'collapsed' : ''}" aria-label="Shopping Intelligence Mini Panel">
                 <div class="pill-head" data-action="toggle-pill">
                     <span class="pill-brand">
-                        <span class="pill-dot ${isCollecting ? 'busy' : ''}"></span>
+                        <span class="pill-dot ${isCollecting || rq?.status === 'running' ? 'busy' : ''}"></span>
                         <span>Shopping Intelligence</span>
                     </span>
                     <button type="button" class="pill-toggle" data-action="toggle-pill" aria-label="Perkecil atau perluas panel">${uiState.pillCollapsed ? '^' : 'v'}</button>
                 </div>
                 <div class="pill-body ${uiState.pillCollapsed ? 'hidden' : ''}">
+                    ${reviewQueueHtml}
                     <div class="pill-prog-top">
                         <span>${escapeHtml(progLabel)}</span>
                         ${uiState.cardHidden ? '<button type="button" class="pill-btn pill-btn-xs" data-action="show-card">Tampilkan Kartu</button>' : ''}
@@ -1668,6 +1731,17 @@
                 await triggerCollect(200, false);
                 return;
             }
+            if (action === 'cancel-review-queue') {
+                if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                    try {
+                        chrome.runtime.sendMessage({ action: 'CANCEL_REVIEW_QUEUE' }, (r) => {
+                            uiState.reviewQueueStatus = r?.status || { status: 'cancelled' };
+                            renderFloatingPill();
+                        });
+                    } catch (_) { }
+                }
+                return;
+            }
             if (action === 'stop-collect') {
                 const collector = getCollector();
                 if (collector && typeof collector.stopCollection === 'function') {
@@ -1725,6 +1799,14 @@
                 uiState.filterBy = target.value || 'all';
                 uiState.gridPage = 1;
                 renderMarketCard();
+            } else if (role === 'toggle-auto-harvest-reviews') {
+                uiState.autoHarvestReviewsOnSave = Boolean(target.checked);
+                if (typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
+                    try {
+                        chrome.storage.local.set({ si_srp_auto_harvest_pref_v1: uiState.autoHarvestReviewsOnSave });
+                    } catch (_) { }
+                }
+                renderMarketCard();
             }
         });
 
@@ -1780,6 +1862,17 @@
             }
             if (action === 'load-more-200') {
                 await triggerCollect(200, false);
+                return;
+            }
+            if (action === 'cancel-review-queue') {
+                if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                    try {
+                        chrome.runtime.sendMessage({ action: 'CANCEL_REVIEW_QUEUE' }, (r) => {
+                            uiState.reviewQueueStatus = r?.status || { status: 'cancelled' };
+                            renderFloatingPill();
+                        });
+                    } catch (_) { }
+                }
                 return;
             }
             if (action === 'stop-collect') {
@@ -2044,6 +2137,29 @@
         };
 
         setTimeout(tryAutoMount, 650);
+
+        if (typeof chrome !== 'undefined' && chrome.storage?.local?.get) {
+            try {
+                chrome.storage.local.get(['si_srp_auto_harvest_pref_v1', 'si_review_harvest_queue_v1'], (res) => {
+                    if (typeof res?.si_srp_auto_harvest_pref_v1 === 'boolean') {
+                        uiState.autoHarvestReviewsOnSave = res.si_srp_auto_harvest_pref_v1;
+                    }
+                    if (res?.si_review_harvest_queue_v1) {
+                        uiState.reviewQueueStatus = res.si_review_harvest_queue_v1;
+                    }
+                    if (pillShadow) renderFloatingPill();
+                });
+            } catch (_) { }
+        }
+        if (typeof chrome !== 'undefined' && chrome.storage?.onChanged?.addListener) {
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area !== 'local') return;
+                if (changes.si_review_harvest_queue_v1) {
+                    uiState.reviewQueueStatus = changes.si_review_harvest_queue_v1.newValue || null;
+                    if (pillShadow) renderFloatingPill();
+                }
+            });
+        }
 
         if (typeof MutationObserver === 'function' && document.body) {
             let lastHref = location.href;

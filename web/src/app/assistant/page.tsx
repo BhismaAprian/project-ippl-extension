@@ -27,6 +27,7 @@ import { ProductThumbnail } from '@/components/ProductThumbnail';
 import { MarketplaceSearchProgress } from '@/components/MarketplaceSearchProgress';
 import { FourMarketResultsGrid, type FourMarketSummaryRow } from '@/components/FourMarketResultsGrid';
 import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
+import { ReviewAuditStudio } from '@/components/ReviewAuditStudio';
 import { useWorkspace } from '@/components/WorkspaceContext';
 
 function mapVerdictLabel(verdict?: string): { text: string; badgeCls: string } {
@@ -54,6 +55,7 @@ const STARTER_PROMPTS = [
 export default function AssistantPage() {
   const {
     pdpAudit: workspacePdpAudit,
+    reviewIntelligenceMap,
     setActivePageContext,
     openCopilotWithPrompt,
     openProjectPickerModal
@@ -494,6 +496,20 @@ export default function AssistantPage() {
           </section>
         );
       })()}
+
+      {/* Arsip & Analisis Lengkap Ulasan Pembeli Tersimpan */}
+      {(pdpAudit?.product || Object.keys(reviewIntelligenceMap).length > 0) && (
+        <ReviewAuditStudio
+          entityType="product"
+          entityTitle={pdpAudit?.product?.title || Object.values(reviewIntelligenceMap)[0]?.entityTitle || 'Produk Tersimpan'}
+          marketplace={pdpAudit?.marketplace || Object.values(reviewIntelligenceMap)[0]?.marketplace || 'shopee'}
+          sourceUrl={pdpAudit?.product?.url || Object.values(reviewIntelligenceMap)[0]?.sourceUrl || null}
+          imageUrl={pdpAudit?.product?.imageUrl || null}
+          storedImageUrl={pdpAudit?.product?.storedImageUrl || Object.values(reviewIntelligenceMap)[0]?.storedImageUrl || null}
+          sellingPrice={pdpAudit?.product?.price || 0}
+          seedReviews={pdpAudit?.product?.reviews || []}
+        />
+      )}
 
       {/* Pilar 2 Pembeli: Perbandingan Harga 4 Marketplace */}
       <section className="ledger-card p-6 space-y-4">

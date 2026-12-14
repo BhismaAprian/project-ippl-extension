@@ -26,8 +26,17 @@ describe('Task T6.7 — Chrome Extension Sync Bridge & MV3 Resilience Test Suite
         for (const pattern of manifest.externally_connectable.matches) {
             assert.match(pattern, /^https?:\/\/[^*]+(\/\*)?$/, `Pola externally_connectable harus valid MV3: ${pattern}`);
         }
-        assert.ok(manifest.externally_connectable.matches.includes('http://localhost:3001/*'));
-        assert.ok(manifest.externally_connectable.matches.includes('http://127.0.0.1:3001/*'));
+        assert.ok(manifest.externally_connectable.matches.includes('https://shopping-intelligence-pi.vercel.app/*'));
+        assert.strictEqual(
+            manifest.externally_connectable.matches.some((m) => /localhost|127\.0\.0\.1/i.test(m)),
+            false,
+            'externally_connectable.matches dilarang menyertakan URL localhost'
+        );
+        assert.strictEqual(
+            (manifest.host_permissions || []).some((m) => /localhost|127\.0\.0\.1/i.test(m)),
+            false,
+            'host_permissions dilarang menyertakan URL localhost'
+        );
     });
 
     it('handleReadyForCheckoutBundle & pollPendingCheckoutBundles harus membuka tab produk tanpa auto-checkout dan mencegah duplikasi', async () => {
@@ -110,7 +119,7 @@ describe('Task T6.7 — Chrome Extension Sync Bridge & MV3 Resilience Test Suite
         assert.strictEqual(draftOutcome.handled, false);
     });
 
-    it('Side Panel HTML & JS harus memiliki Web Command Center (/assistant), Realtime listener aktif, dan bebas tombol Watchlist', () => {
+    it('Side Panel HTML & JS harus memiliki Web Command Center Vercel (/dashboard), Realtime listener aktif, dan bebas tombol Watchlist', () => {
         const html = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.html'), 'utf8');
         const js = fs.readFileSync(path.join(__dirname, '../extension/sidepanel/sidepanel.js'), 'utf8');
         const sw = require('../extension/background/service-worker.js');
@@ -118,7 +127,8 @@ describe('Task T6.7 — Chrome Extension Sync Bridge & MV3 Resilience Test Suite
         assert.strictEqual(sw.syncProductToWatchlist, undefined);
         assert.strictEqual(html.includes('id="saveToWatchlistBtn"'), false);
         assert.ok(html.includes('id="openWebCommandCenterLink"'));
-        assert.ok(html.includes('http://localhost:3001/assistant'));
+        assert.ok(html.includes('https://shopping-intelligence-pi.vercel.app/dashboard'));
+        assert.strictEqual(/localhost:3001|127\.0\.0\.1:3001/i.test(html), false);
         assert.ok(html.includes('id="assistiveCartSection"'));
         assert.ok(js.includes('connectSidepanelRealtime'));
 

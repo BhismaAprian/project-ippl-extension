@@ -41,7 +41,7 @@ test('v1.12.0 Sculpted Widgets & Compact Overhauls on Dashboard, Riset Toko & Ri
     assert.ok(charts.includes('export function MarketplaceSegmentedRing'));
     assert.ok(charts.includes('export function SegmentedCapsuleMeter'));
 
-    const home = readRel('web/src/app/page.tsx');
+    const home = readRel('web/src/app/dashboard/page.tsx');
     assert.ok(home.includes('AnalyticsPillBarChart'));
     assert.ok(home.includes('MarketplaceSegmentedRing'));
     assert.ok(home.includes('SegmentedCapsuleMeter'));
@@ -62,6 +62,8 @@ test('v1.12.0 Sculpted Widgets & Compact Overhauls on Dashboard, Riset Toko & Ri
         'web/src/components/AppShell.tsx',
         'web/src/components/BentoCharts.tsx',
         'web/src/app/page.tsx',
+        'web/src/app/dashboard/page.tsx',
+        'web/src/app/privacy/page.tsx',
         'web/src/app/riset-toko/page.tsx',
         'web/src/app/riset-produk/page.tsx'
     ]) {

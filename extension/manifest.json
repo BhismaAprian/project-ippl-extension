@@ -9,13 +9,11 @@
         "storage",
         "scripting",
         "sidePanel",
-        "alarms",
-        "notifications"
+        "alarms"
     ],
     "externally_connectable": {
         "matches": [
-            "http://localhost:3001/*",
-            "http://127.0.0.1:3001/*"
+            "https://shopping-intelligence-pi.vercel.app/*"
         ]
     },
     "host_permissions": [
@@ -42,7 +40,7 @@
         "https://api.groq.com/*",
         "https://generativelanguage.googleapis.com/*",
         "https://*.supabase.co/*",
-        "http://localhost:3001/*"
+        "https://shopping-intelligence-pi.vercel.app/*"
     ],
     "action": {
         "default_icon": {
@@ -115,6 +113,15 @@
                 "content/srp-inpage-overlay.js"
             ],
             "run_at": "document_idle"
+        },
+        {
+            "matches": [
+                "https://shopping-intelligence-pi.vercel.app/*"
+            ],
+            "js": [
+                "content/web-app-bridge.js"
+            ],
+            "run_at": "document_start"
         }
     ],
     "background": {

@@ -1326,12 +1326,60 @@ class ShopeeAdapter extends BaseClass {
                     starBucket,
                     variant,
                     dateText,
-                    text
+                    createdAt: dateText || null,
+                    text,
+                    comment: text
                 });
             }
         });
 
         return collected;
+    }
+
+    _extractJsonLdReviews(doc = document) {
+        if (!doc || typeof doc.querySelectorAll !== 'function') return [];
+        const out = [];
+        const seen = new Set();
+        try {
+            const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+            for (const sc of Array.from(scripts || [])) {
+                const raw = (sc.textContent || '').trim();
+                if (!raw) continue;
+                let parsed;
+                try { parsed = JSON.parse(raw); } catch (_) { continue; }
+                const stack = Array.isArray(parsed) ? [...parsed] : [parsed];
+                while (stack.length > 0 && out.length < 25) {
+                    const node = stack.shift();
+                    if (!node || typeof node !== 'object') continue;
+                    if (Array.isArray(node['@graph'])) stack.push(...node['@graph']);
+                    const revs = Array.isArray(node.review) ? node.review : (node.review && typeof node.review === 'object' ? [node.review] : []);
+                    for (let i = 0; i < revs.length && out.length < 25; i++) {
+                        const r = revs[i];
+                        const body = String(r?.reviewBody || r?.description || '').replace(/\s+/g, ' ').trim();
+                        if (!body || body.length < 5 || seen.has(body)) continue;
+                        seen.add(body);
+                        const ratingVal = Number(r?.reviewRating?.ratingValue || r?.ratingValue || 5);
+                        const stars = Number.isFinite(ratingVal) && ratingVal >= 1 && ratingVal <= 5 ? Math.round(ratingVal) : 5;
+                        const author = typeof r?.author === 'string' ? r.author : (r?.author?.name || 'Pembeli');
+                        out.push({
+                            id: `shopee-ld-${out.length + 1}`,
+                            cmtId: null,
+                            index: out.length,
+                            author,
+                            rating: stars,
+                            starRating: stars,
+                            starBucket: stars <= 2 ? `${stars}_star` : 'all',
+                            variant: 'Varian Umum',
+                            dateText: r?.datePublished || null,
+                            createdAt: r?.datePublished || null,
+                            text: body.slice(0, 280),
+                            comment: body.slice(0, 280)
+                        });
+                    }
+                }
+            }
+        } catch (_) { }
+        return out;
     }
 
     _scrollToReviewFilterBar(doc = document) {
@@ -1404,9 +1452,9 @@ class ShopeeAdapter extends BaseClass {
             this._scrollToReviewFilterBar(doc);
             await Promise.race([
                 this.ensureReviewsLoaded(),
-                new Promise((resolve) => setTimeout(resolve, 900))
+                new Promise((resolve) => setTimeout(resolve, 1400))
             ]);
-            if (doc && !this._findStarFilterButton('all', doc) && (Date.now() - startedAt) < 1200) {
+            if (doc && !this._findStarFilterButton('all', doc) && (Date.now() - startedAt) < 1600) {
                 this._scrollToReviewFilterBar(doc);
                 await new Promise((r) => setTimeout(r, 150));
             }
@@ -1498,6 +1546,13 @@ class ShopeeAdapter extends BaseClass {
             }
         }
 
+        if (allReviews.length === 0) {
+            const ldReviews = this._extractJsonLdReviews(doc);
+            if (ldReviews.length > 0) {
+                allReviews.push(...ldReviews);
+            }
+        }
+
         console.log(`[ShopeeAdapter] Panen ulasan multi-bintang selesai (${Date.now() - startedAt}ms): ${allReviews.length} ulasan (${meta.harvestedBuckets.join(', ')}).`);
         return {
             reviews: allReviews.slice(0, maxTotal),
@@ -1516,13 +1571,23 @@ class ShopeeAdapter extends BaseClass {
             return res.reviews;
         }
 
+        const doc = options?.doc || (typeof document !== 'undefined' ? document : null);
+        if (!doc) return [];
         const startTime = Date.now();
-        await Promise.race([
-            this.ensureReviewsLoaded(),
-            new Promise((resolve) => setTimeout(resolve, Math.max(200, 2500 - (Date.now() - startTime))))
-        ]);
+        if (!options?.skipEnsureLoaded) {
+            await Promise.race([
+                this.ensureReviewsLoaded(),
+                new Promise((resolve) => setTimeout(resolve, Math.max(200, 2500 - (Date.now() - startTime))))
+            ]);
+        }
         const seen = new Set();
-        const rawReviews = this._collectReviewsFromCurrentDom(document, 'all', null, seen);
+        const rawReviews = this._collectReviewsFromCurrentDom(doc, 'all', null, seen);
+        if (rawReviews.length === 0) {
+            const ldReviews = this._extractJsonLdReviews(doc);
+            if (ldReviews.length > 0) {
+                return ldReviews.slice(0, 25);
+            }
+        }
 
         console.log(`[ShopeeAdapter] Ekstraksi ulasan selesai (${Date.now() - startTime}ms): ${rawReviews.length} ulasan valid.`);
         return rawReviews.slice(0, 25);

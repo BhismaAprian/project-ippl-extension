@@ -50,7 +50,9 @@ export default function RisetTokoPage() {
     openRoasModal,
     openProjectPickerModal,
     openCopilotWithPrompt,
-    setActivePageContext
+    setActivePageContext,
+    subscription,
+    openUpgradeModal
   } = useWorkspace();
 
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({});
@@ -130,6 +132,16 @@ export default function RisetTokoPage() {
     if (picked && picked.id !== resolvedVsShopA?.id) return picked;
     return shops.find((s) => s.id !== resolvedVsShopA?.id) || null;
   }, [shops, vsShopBId, resolvedVsShopA?.id]);
+
+  const activeShopReviewCount = useMemo(() => {
+    if (!activeShop) return 0;
+    const k = `shop:${String(activeShop.marketplace || 'shopee').toLowerCase()}:${String(activeShop.id || activeShop.shopSlug).toLowerCase()}`;
+    const rec = reviewIntelligenceMap[k];
+    return Math.max(
+      rec?.totalReviewsCaptured || rec?.reviews?.length || 0,
+      activeShop.lowStarComplaints?.length || 0
+    );
+  }, [activeShop, reviewIntelligenceMap]);
 
   const storeVsData = useMemo(() => {
     if (!resolvedVsShopA || !resolvedVsShopB) return null;
@@ -351,7 +363,10 @@ export default function RisetTokoPage() {
                 {activeShop.totalActiveProducts} SKU
               </div>
               <div className="text-[11px] text-[#787871] tabular-nums">
-                Rating {activeShop.rating ? `${activeShop.rating}/5` : '-'} · Habis {oosTotalCount}
+                Rating {activeShop.rating ? `${activeShop.rating}/5` : '-'}
+                {activeShop.reportedTotalReviews
+                  ? ` (${activeShop.reportedTotalReviews.toLocaleString('id-ID')} penilaian)`
+                  : ''} · Habis {oosTotalCount}
               </div>
             </div>
 
@@ -392,7 +407,7 @@ export default function RisetTokoPage() {
                   label: `Katalog & Stok Habis (${displayedTopProducts.length})`
                 },
                 { id: 'mirror', label: 'Cermin 4 Marketplace' },
-                { id: 'reviews', label: `Ulasan Toko (${activeShop.lowStarComplaints.length})` },
+                { id: 'reviews', label: `Ulasan Toko (${activeShopReviewCount})` },
                 { id: 'trends', label: `Tren Historis (${(shopHistory[activeShop.id] || []).length})` },
                 { id: 'vs', label: 'Bandingkan 2 Toko (VS)' }
               ] as const
@@ -903,6 +918,23 @@ export default function RisetTokoPage() {
 
           {activeShopTab === 'vs' && (
             <div className="space-y-4">
+              {!subscription.isPro && (
+                <div className="ledger-subcard p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-[#D44318]/30 bg-[#FFF8F5]">
+                  <div className="text-xs">
+                    <div className="font-bold text-[#1A1918]">Fitur Pro: Perbandingan Head-to-Head 2 Toko (VS)</div>
+                    <p className="text-[#52524C] mt-0.5">
+                      Anda sedang melihat pratinjau Paket Gratis. Upgrade ke Pro untuk perbandingan tanpa batas dan sinkronisasi cloud penuh.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openUpgradeModal('Bandingkan 2 Toko (VS) penuh tersedia pada Paket Pro.')}
+                    className="btn-primary text-xs min-h-[38px] shrink-0"
+                  >
+                    Upgrade ke Pro
+                  </button>
+                </div>
+              )}
               {shops.length < 2 || !storeVsData ? (
                 <section className="ledger-card p-6 text-center space-y-2">
                   <Store className="w-7 h-7 mx-auto text-[#52524C]" aria-hidden="true" />

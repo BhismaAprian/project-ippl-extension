@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { callGeminiJson, callGroqJson } from '@/lib/server/ai-providers';
+
+export const maxDuration = 60;
 import {
   calculateMarginAndRoas,
   evaluatePricePosition,

@@ -70,6 +70,8 @@ test('v1.9.0 Visual Unification: Zero full-block orange cards, zero legacy green
         'web/src/components/HistoricalTrendDiffPanel.tsx',
         'web/src/components/MarketResearchWorkspace.tsx',
         'web/src/app/page.tsx',
+        'web/src/app/dashboard/page.tsx',
+        'web/src/app/privacy/page.tsx',
         'web/src/app/riset-produk/page.tsx',
         'web/src/app/riset-toko/page.tsx',
         'web/src/app/seller/competitor-lab/page.tsx',
@@ -101,7 +103,7 @@ test('v1.9.0 Visual Unification: Zero full-block orange cards, zero legacy green
 
 test('v1.9.0 Universal Pagination wired across all 7 Web surfaces & Extension SidePanel/SRP Overlay', () => {
     const paginatedWebFiles = [
-        'web/src/app/page.tsx',
+        'web/src/app/dashboard/page.tsx',
         'web/src/components/MarketResearchWorkspace.tsx',
         'web/src/app/riset-produk/page.tsx',
         'web/src/app/riset-toko/page.tsx',

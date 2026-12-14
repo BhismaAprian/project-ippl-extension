@@ -151,6 +151,8 @@ test('v1.12.0 T16.5-T16.6: Head-to-Head VS Store & Keyword comparison, version 1
 
     const manifest = JSON.parse(readRel('extension/manifest.json'));
     assert.equal(manifest.version, '1.12.0');
+    assert.equal(manifest.permissions.includes('notifications'), false, 'Unused notifications permission must be removed (CWS Purple Potassium)');
+    assert.deepEqual(manifest.permissions, ['activeTab', 'tabs', 'storage', 'scripting', 'sidePanel', 'alarms']);
     const zipScript = readRel('scripts/build-cws-zip.js');
     assert.ok(zipScript.includes("RELEASE_VERSION = '1.12.0'"));
 

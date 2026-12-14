@@ -595,6 +595,36 @@ if (typeof importScripts === 'function') {
     try {
         importScripts('../shared/supabase-cloud-client.js');
     } catch (_) { }
+    try {
+        importScripts('../shared/review-harvest-queue.js');
+    } catch (_) { }
+    try {
+        importScripts('../shared/seller-project-store.js');
+    } catch (_) { }
+}
+
+function getSellerProjectStoreModule() {
+    if (typeof globalThis !== 'undefined' && globalThis.SellerProjectStore) {
+        return globalThis.SellerProjectStore;
+    }
+    if (typeof require === 'function') {
+        try {
+            return require('../shared/seller-project-store.js');
+        } catch (_) { }
+    }
+    return null;
+}
+
+function getReviewHarvestQueueModule() {
+    if (typeof globalThis !== 'undefined' && globalThis.ReviewHarvestQueue) {
+        return globalThis.ReviewHarvestQueue;
+    }
+    if (typeof require === 'function') {
+        try {
+            return require('../shared/review-harvest-queue.js');
+        } catch (_) { }
+    }
+    return null;
 }
 
 function getSupabaseCloudClient() {
@@ -609,7 +639,7 @@ function getSupabaseCloudClient() {
     return null;
 }
 
-const WEB_DASHBOARD_BASE = 'http://localhost:3001';
+const WEB_DASHBOARD_BASE = 'https://shopping-intelligence-pi.vercel.app';
 const WEB_APP_BASE_STORAGE_KEY = 'si_web_app_base_url_v1';
 const PENDING_BUNDLES_ALARM_NAME = 'si-pending-bundles-poll';
 const CLOUD_SYNC_ALARM_NAME = 'si-cloud-sync-retry';
@@ -915,8 +945,21 @@ function extractPassivePriceFromHtml(html) {
     return null;
 }
 
+function isAllowedProductionWebOrigin(url) {
+    try {
+        const parsed = new URL(String(url || '').trim());
+        if (parsed.protocol !== 'https:') return false;
+        const host = parsed.hostname.toLowerCase();
+        if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return false;
+        if (parsed.port === '3000' || parsed.port === '3001') return false;
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 function isLocalBackendUrl(url) {
-    return /^http:\/\/(localhost|127\.0\.0\.1):3001(\/|$)/i.test(String(url || ''));
+    return !isAllowedProductionWebOrigin(url);
 }
 
 async function resolveWebDashboardBase(deps = {}) {
@@ -925,8 +968,11 @@ async function resolveWebDashboardBase(deps = {}) {
         try {
             const data = await storage.get([WEB_APP_BASE_STORAGE_KEY]);
             const saved = String(data?.[WEB_APP_BASE_STORAGE_KEY] || '').trim().replace(/\/+$/, '');
-            if (saved && /^https?:\/\//i.test(saved) && !/:3000(\/|$)/.test(saved)) {
+            if (saved && isAllowedProductionWebOrigin(saved)) {
                 return saved;
+            }
+            if (saved && !isAllowedProductionWebOrigin(saved) && storage?.set) {
+                await storage.set({ [WEB_APP_BASE_STORAGE_KEY]: WEB_DASHBOARD_BASE }).catch(() => {});
             }
         } catch (_) { }
     }
@@ -935,7 +981,7 @@ async function resolveWebDashboardBase(deps = {}) {
 
 async function saveWebDashboardBase(rawOrigin, deps = {}) {
     const clean = String(rawOrigin || '').trim().replace(/\/+$/, '');
-    if (!clean || !/^https?:\/\//i.test(clean) || /:3000(\/|$)/.test(clean)) return false;
+    if (!isAllowedProductionWebOrigin(clean)) return false;
     const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
     if (!storage?.set) return false;
     try {
@@ -975,7 +1021,9 @@ async function saveSupabaseSession(session, deps = {}) {
     }
     ensurePendingBundlesAlarm();
     ensureCloudSyncAlarm();
-    // Guardrail #1: langsung unggah panen lokal nyata & tarik data akun begitu sesi Google diterima
+    // Guardrail #1 & Isolasi Lintas Akun:
+    // - Jika berganti akun Google (accountSwitched), WAJIB pullOnly: true & await selesai dulu
+    //   agar data akun lama tidak pernah terunggah ke akun baru maupun terbaca oleh Web App.
     if (
         cloud &&
         typeof cloud.syncAllExtensionData === 'function' &&
@@ -983,7 +1031,11 @@ async function saveSupabaseSession(session, deps = {}) {
         saved.accessToken !== DEV_LOCAL_BYPASS_TOKEN &&
         saved.userId
     ) {
-        void cloud.syncAllExtensionData({ storage, fetchFn: deps.fetchFn }).catch(() => {});
+        if (saved.accountSwitched) {
+            await cloud.syncAllExtensionData({ storage, fetchFn: deps.fetchFn, pullOnly: true }).catch(() => {});
+        } else {
+            void cloud.syncAllExtensionData({ storage, fetchFn: deps.fetchFn, pullOnly: false }).catch(() => {});
+        }
     }
     return true;
 }
@@ -1101,8 +1153,9 @@ async function pollPendingCheckoutBundles(deps = {}) {
     const session = deps.session !== undefined ? deps.session : await getStoredSupabaseSession({ storage: deps.storage });
     const fetchFn = deps.fetchFn || (typeof fetch !== 'undefined' ? fetch : null);
     const storedWebBase = await resolveWebDashboardBase(deps);
-    const baseUrl = String(deps.backendBaseUrl || `${storedWebBase}/api`).replace(/\/+$/, '');
-    const token = session?.accessToken || (isLocalBackendUrl(baseUrl) ? DEV_LOCAL_BYPASS_TOKEN : null);
+    const rawBaseUrl = String(deps.backendBaseUrl || `${storedWebBase}/api`).replace(/\/+$/, '');
+    const baseUrl = isAllowedProductionWebOrigin(rawBaseUrl) ? rawBaseUrl : `${WEB_DASHBOARD_BASE}/api`;
+    const token = (session?.accessToken && session.accessToken !== DEV_LOCAL_BYPASS_TOKEN) ? session.accessToken : null;
 
     if (!token || !fetchFn) {
         return { checked: false, handledCount: 0 };
@@ -1292,7 +1345,13 @@ async function getSellerProjectsForWeb(deps = {}) {
     try {
         const raw = await storage.get([SELLER_PROJECTS_STORAGE_KEY]);
         const data = raw?.[SELLER_PROJECTS_STORAGE_KEY];
-        const projects = (data && Array.isArray(data.projects)) ? data.projects : [];
+        let projects = [];
+        if (data && Array.isArray(data.projects)) {
+            projects = data.projects;
+        } else if (data && typeof data === 'object' && !Array.isArray(data)) {
+            // Self-heal jika storage lama berbentuk flat map { [id]: project }
+            projects = Object.values(data).filter((p) => p && typeof p === 'object' && p.id && Array.isArray(p.products));
+        }
         return {
             success: true,
             activeProjectId: data?.activeProjectId || projects[0]?.id || null,
@@ -1320,7 +1379,7 @@ async function saveProductToProject(payload = {}, deps = {}) {
     let target = requestedId ? projects.find((p) => p.id === requestedId) : null;
 
     if (!target) {
-        const folderName = String(payload.projectName || 'Riset Utama').replace(/\s+/g, ' ').trim() || 'Riset Utama';
+        const folderName = String(payload.createNewName || payload.projectName || 'Riset Utama').replace(/\s+/g, ' ').trim() || 'Riset Utama';
         target = projects.find((p) => p.name.toLowerCase() === folderName.toLowerCase()) || null;
         if (!target) {
             const baseSlug = folderName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 48) || 'riset_utama';
@@ -1372,12 +1431,23 @@ async function saveProductToProject(payload = {}, deps = {}) {
     });
 
     const cloud = getSupabaseCloudClient();
+    let cloudSynced = false;
+    let queued = false;
     if (cloud && typeof cloud.upsertSellerProject === 'function') {
-        void cloud.upsertSellerProject(updatedTarget, { storage, fetchFn: deps.fetchFn });
+        try {
+            const cRes = await cloud.upsertSellerProject(updatedTarget, { storage, fetchFn: deps.fetchFn });
+            cloudSynced = Boolean(cRes?.ok);
+            queued = Boolean(!cRes?.ok && !cRes?.needsAuth && !cRes?.skipped);
+        } catch (_) {
+            queued = true;
+        }
     }
 
     return {
+        ok: true,
         success: true,
+        cloudSynced,
+        queued,
         activeProjectId: updatedTarget.id,
         project: updatedTarget,
         projects,
@@ -1565,11 +1635,15 @@ async function saveShopResearchSnapshot(payload = {}, deps = {}) {
     } catch (_) { }
 
     const cloud = getSupabaseCloudClient();
+    let cloudSynced = false;
     if (cloud && typeof cloud.upsertShopSnapshot === 'function') {
-        void cloud.upsertShopSnapshot(saved, { storage, fetchFn: deps.fetchFn });
+        try {
+            const cRes = await cloud.upsertShopSnapshot(saved, { storage, fetchFn: deps.fetchFn });
+            cloudSynced = Boolean(cRes?.ok);
+        } catch (_) { }
     }
 
-    return { success: true, snapshot: saved, shops: sorted };
+    return { success: true, cloudSynced, snapshot: saved, shops: sorted };
 }
 
 async function getShopResearchForWeb(deps = {}) {
@@ -1589,20 +1663,60 @@ async function getShopResearchForWeb(deps = {}) {
     }
 }
 
+function normalizeReviewEntityKeyForStorage(rawKey) {
+    return String(rawKey || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .slice(0, 180);
+}
+
+function dedupeReviewItemsList(items = []) {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < items.length && out.length < 80; i++) {
+        const r = items[i];
+        if (!r) continue;
+        const comment = String(r.comment || r.text || '').replace(/\s+/g, ' ').trim();
+        if (!comment) continue;
+        const key = String(r.id || r.cmtId || comment.toLowerCase().slice(0, 90));
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const ratingNum = Number(r.rating ?? r.starRating ?? 5);
+        const rating = Number.isFinite(ratingNum) && ratingNum > 0 ? Math.min(5, Math.max(1, Math.round(ratingNum))) : 5;
+        out.push({
+            id: r.id || r.cmtId || `rev_${i + 1}`,
+            author: r.author || r.username || 'Pembeli',
+            rating,
+            starRating: rating,
+            variant: r.variant || r.variantName || null,
+            productTitle: r.productTitle ? String(r.productTitle).trim().slice(0, 140) : null,
+            sourceUrl: r.sourceUrl || null,
+            text: comment,
+            comment,
+            createdAt: r.createdAt || r.date || null,
+            source: r.source || 'extension'
+        });
+    }
+    return out;
+}
+
 async function upsertReviewIntelligenceForExtension(record = {}, deps = {}) {
     if (!record || !record.entityKey) {
         return { ok: false, error: 'ENTITY_KEY_REQUIRED' };
     }
     const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const cleanReviews = dedupeReviewItemsList(Array.isArray(record.reviews) ? record.reviews : []);
     const normalized = {
         entityType: record.entityType === 'shop' ? 'shop' : 'product',
-        entityKey: String(record.entityKey).slice(0, 180),
+        entityKey: normalizeReviewEntityKeyForStorage(record.entityKey),
         entityTitle: String(record.entityTitle || 'Produk Marketplace').slice(0, 200),
         marketplace: String(record.marketplace || 'shopee').toLowerCase(),
         sourceUrl: record.sourceUrl || null,
+        imageUrl: record.imageUrl || null,
         storedImageUrl: record.storedImageUrl || null,
-        reviews: Array.isArray(record.reviews) ? record.reviews.slice(0, 60) : [],
-        totalReviewsCaptured: Number(record.totalReviewsCaptured) || (Array.isArray(record.reviews) ? record.reviews.length : 0),
+        reviews: cleanReviews,
+        ratingDistribution: record.ratingDistribution || undefined,
+        totalReviewsCaptured: Math.max(Number(record.totalReviewsCaptured) || 0, cleanReviews.length),
         aiSummary: record.aiSummary || undefined,
         evidenceSources: Array.isArray(record.evidenceSources) ? record.evidenceSources : [],
         updatedAt: record.updatedAt || new Date().toISOString()
@@ -1615,28 +1729,1156 @@ async function upsertReviewIntelligenceForExtension(record = {}, deps = {}) {
                 ? { ...raw[REVIEW_INTEL_STORAGE_KEY] }
                 : {};
             const existing = map[normalized.entityKey];
-            const mergedReviews = [
+            const mergedReviews = dedupeReviewItemsList([
                 ...normalized.reviews,
                 ...(Array.isArray(existing?.reviews) ? existing.reviews : [])
-            ].slice(0, 60);
+            ]);
+            const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+            for (const rv of mergedReviews) {
+                const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                dist[k] = (dist[k] || 0) + 1;
+            }
             const merged = {
                 ...existing,
                 ...normalized,
+                aiSummary: normalized.aiSummary || existing?.aiSummary || undefined,
                 reviews: mergedReviews,
+                ratingDistribution: mergedReviews.length > 0 ? dist : (normalized.ratingDistribution || existing?.ratingDistribution || dist),
                 totalReviewsCaptured: Math.max(mergedReviews.length, normalized.totalReviewsCaptured, existing?.totalReviewsCaptured || 0)
             };
             map[normalized.entityKey] = merged;
             await storage.set({ [REVIEW_INTEL_STORAGE_KEY]: map });
-            const cloud = getSupabaseCloudClient();
+            const cloud = deps.cloudClient || getSupabaseCloudClient();
+            let cloudSynced = false;
             if (cloud && typeof cloud.upsertReviewIntelligence === 'function') {
-                void cloud.upsertReviewIntelligence(merged, { storage, fetchFn: deps.fetchFn });
+                try {
+                    const cRes = await cloud.upsertReviewIntelligence(merged, { storage, fetchFn: deps.fetchFn });
+                    cloudSynced = Boolean(cRes?.ok);
+                } catch (_) { }
             }
-            return { ok: true, record: merged };
+            return { ok: true, cloudSynced, record: merged };
         } catch (err) {
             return { ok: false, error: err?.message || 'STORAGE_WRITE_FAILED' };
         }
     }
-    return { ok: true, record: normalized };
+    return { ok: true, cloudSynced: false, record: normalized };
+}
+
+async function waitForTabCompleteForShopHarvest(tabId, timeoutMs = 12000) {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.onUpdated) return false;
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => {
+            if (done) return;
+            done = true;
+            try { chrome.tabs.onUpdated.removeListener(onUpd); } catch (_) { }
+            clearTimeout(timer);
+            resolve(ok);
+        };
+        const onUpd = (id, info) => {
+            if (id === tabId && info.status === 'complete') finish(true);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs);
+        chrome.tabs.onUpdated.addListener(onUpd);
+        try {
+            chrome.tabs.get(tabId, (t) => {
+                if (t && t.status === 'complete') finish(true);
+            });
+        } catch (_) { }
+    });
+}
+
+async function harvestReviewsFromBackgroundTab(url, mode) {
+    if (typeof chrome === 'undefined' || !chrome.tabs?.create || !chrome.scripting?.executeScript) {
+        return { blocked: false, reviews: [] };
+    }
+    let tabId = null;
+    markEphemeralUrlPending(url);
+    try {
+        const created = await chrome.tabs.create({ url, active: false });
+        tabId = created?.id ?? null;
+        if (!tabId) return { blocked: false, reviews: [] };
+        registerActiveTab(tabId);
+        await waitForTabCompleteForShopHarvest(tabId, 12000);
+        await new Promise((r) => setTimeout(r, 1200));
+
+        const execRes = await chrome.scripting.executeScript({
+            target: { tabId },
+            args: [mode],
+            func: async (harvestMode) => {
+                const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+                // ADR-08: Hentikan segera jika tantangan keamanan / CAPTCHA / login wall muncul
+                const blockedSelectors = [
+                    '.shopee-captcha',
+                    '.geetest_holder',
+                    '[class*="verify-wrap"]',
+                    'form[action*="login"]',
+                    '[data-testid="challenge-container"]',
+                    '[id*="captcha-verify"]',
+                    '[class*="secsdk-captcha"]'
+                ];
+                for (const sel of blockedSelectors) {
+                    try {
+                        if (document.querySelector(sel)) return { blocked: true, reviews: [] };
+                    } catch (_) { }
+                }
+
+                if (harvestMode === 'shopee-pdp') {
+                    if (typeof window.ShopeeAdapter === 'function') {
+                        const adapter = new window.ShopeeAdapter();
+                        const res = await adapter.harvestMultiStarReviews({ totalBudgetMs: 3200, maxReviews: 25 });
+                        return { blocked: Boolean(res?.meta?.blocked), reviews: Array.isArray(res?.reviews) ? res.reviews : [] };
+                    }
+                    return { blocked: false, reviews: [] };
+                }
+
+                if (harvestMode === 'tokopedia-pdp') {
+                    if (typeof window.TokopediaAdapter === 'function') {
+                        const adapter = new window.TokopediaAdapter();
+                        const revs = await adapter.extractReviews();
+                        return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                    }
+                    return { blocked: false, reviews: [] };
+                }
+
+                if (harvestMode === 'tokopedia-shop-review') {
+                    const collectFromCurrent = () => {
+                        if (window.ShopResearchBar && typeof window.ShopResearchBar.extractTokopediaShopReviewsFromDom === 'function') {
+                            return window.ShopResearchBar.extractTokopediaShopReviewsFromDom(document);
+                        }
+                        const out = [];
+                        const cards = document.querySelectorAll('article[data-testid="reviewCard"], [data-testid="reviewCard"]');
+                        for (const node of Array.from(cards || []).slice(0, 40)) {
+                            const txt = String(node.querySelector?.('[data-testid="lblItemUlasan"], p')?.textContent || '')
+                                .replace(/\b(Lihat Balasan|Membantu|Selengkapnya|Laporkan)\b/gi, ' ')
+                                .replace(/\s+/g, ' ')
+                                .trim();
+                            if (txt.length < 6) continue;
+                            const aria = node.querySelector?.('[data-testid="icnStarRating"], [aria-label*="bintang"]')?.getAttribute?.('aria-label') || '';
+                            const m = aria.match(/([1-5])/);
+                            const rating = m ? parseInt(m[1], 10) : 5;
+                            const prodEl = node.querySelector?.('[data-testid="lblProductName"], a[href*="tokopedia.com/"]');
+                            out.push({
+                                author: node.querySelector?.('[data-testid="lblReviewerName"]')?.textContent?.trim() || 'Pembeli',
+                                rating,
+                                starRating: rating,
+                                text: txt.slice(0, 320),
+                                comment: txt.slice(0, 320),
+                                variant: node.querySelector?.('[data-testid="lblVarian"]')?.textContent?.replace(/^varian\s*:\s*/i, '').trim() || null,
+                                productTitle: prodEl ? String(prodEl.textContent || '').trim().slice(0, 140) : null,
+                                source: 'tokopedia-shop-review'
+                            });
+                        }
+                        return out;
+                    };
+
+                    const collected = [];
+                    for (let s = 0; s < 3; s++) {
+                        try { window.scrollBy({ top: 650, behavior: 'instant' }); } catch (_) { }
+                        await wait(450);
+                        collected.push(...collectFromCurrent());
+                    }
+
+                    // Coba filter bintang 1 & 2 secara sopan jika tombol filter tersedia di halaman /review
+                    const starTargets = [1, 2];
+                    for (const starNum of starTargets) {
+                        const candidates = Array.from(document.querySelectorAll('button, label, input[type="checkbox"]'));
+                        const filterEl = candidates.find((el) => {
+                            const t = String(el.textContent || el.getAttribute?.('aria-label') || '').trim();
+                            return new RegExp(`^(?:bintang\\s*)?${starNum}(?:\\s*\\(|$)`, 'i').test(t);
+                        });
+                        if (filterEl && typeof filterEl.click === 'function') {
+                            try {
+                                filterEl.click();
+                                await wait(700);
+                                for (const sel of blockedSelectors) {
+                                    if (document.querySelector(sel)) return { blocked: true, reviews: collected };
+                                }
+                                const lowBatch = collectFromCurrent().map((r) => ({ ...r, rating: r.rating <= 2 ? r.rating : starNum, starRating: r.rating <= 2 ? r.rating : starNum }));
+                                collected.push(...lowBatch);
+                                // Uncheck bila checkbox agar kembali ke Semua
+                                if (filterEl.tagName === 'INPUT' || filterEl.getAttribute?.('aria-checked') === 'true') {
+                                    filterEl.click();
+                                    await wait(350);
+                                }
+                            } catch (_) { }
+                        }
+                    }
+
+                    return { blocked: false, reviews: collected };
+                }
+
+                return { blocked: false, reviews: [] };
+            }
+        });
+        const first = Array.isArray(execRes) && execRes[0]?.result ? execRes[0].result : { blocked: false, reviews: [] };
+        return first;
+    } catch (_) {
+        return { blocked: false, reviews: [] };
+    } finally {
+        if (tabId !== null) {
+            try { await chrome.tabs.remove(tabId); } catch (_) { }
+            unregisterActiveTab(tabId);
+        }
+        clearEphemeralUrlPending(url);
+    }
+}
+
+async function harvestShopReviewsInBackground(payload = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const marketplace = String(payload.marketplace || 'shopee').toLowerCase();
+    const shopSlug = String(payload.shopSlug || 'toko').trim();
+    const shopName = String(payload.shopName || shopSlug || 'Toko Kompetitor').trim();
+    const shopId = String(payload.shopId || `${marketplace}::${shopSlug.toLowerCase()}`);
+    const shopUrl = payload.shopUrl || null;
+    const harvestUrlFn = deps.harvestUrlFn || harvestReviewsFromBackgroundTab;
+    const maxBudgetMs = Number(deps.totalBudgetMs) || 35000;
+    const startedAt = Date.now();
+
+    const collected = Array.isArray(payload.existingReviews) ? [...payload.existingReviews] : [];
+    const evidenceSources = [];
+    if (shopUrl) evidenceSources.push({ title: shopName, url: shopUrl, marketplace });
+
+    let blocked = false;
+    let productsScanned = 0;
+
+    const topProducts = Array.isArray(payload.topProducts)
+        ? [...payload.topProducts]
+            .filter((p) => p && p.url && /^https?:\/\//i.test(String(p.url)))
+            .sort((a, b) => (Number(b.soldCount || b.monthlySoldEst || 0)) - (Number(a.soldCount || a.monthlySoldEst || 0)))
+        : [];
+
+    if (marketplace === 'tokopedia') {
+        const reviewUrl = payload.reviewTabUrl || (shopSlug ? `https://www.tokopedia.com/${shopSlug}/review` : null);
+        if (reviewUrl) {
+            const tpRes = await harvestUrlFn(reviewUrl, 'tokopedia-shop-review');
+            if (tpRes?.blocked) blocked = true;
+            if (Array.isArray(tpRes?.reviews) && tpRes.reviews.length > 0) {
+                collected.push(...tpRes.reviews);
+                evidenceSources.push({ title: `Ulasan Toko ${shopName}`, url: reviewUrl, marketplace: 'tokopedia' });
+            }
+        }
+        // Fallback sopan ke maks 3 produk terlaris jika tab /review sedikit/kosong dan tidak diblokir
+        if (!blocked && collected.length < 5) {
+            for (const prod of topProducts.slice(0, 3)) {
+                if (Date.now() - startedAt > maxBudgetMs) break;
+                const pRes = await harvestUrlFn(prod.url, 'tokopedia-pdp');
+                productsScanned += 1;
+                if (pRes?.blocked) {
+                    blocked = true;
+                    break;
+                }
+                for (const rv of (Array.isArray(pRes?.reviews) ? pRes.reviews : [])) {
+                    collected.push({
+                        ...rv,
+                        productTitle: rv.productTitle || prod.title || null,
+                        sourceUrl: rv.sourceUrl || prod.url
+                    });
+                }
+                evidenceSources.push({ title: prod.title || shopName, url: prod.url, marketplace: 'tokopedia' });
+            }
+        }
+    } else if (marketplace === 'shopee') {
+        const targets = topProducts.slice(0, 4);
+        for (const prod of targets) {
+            if (Date.now() - startedAt > maxBudgetMs) break;
+            const pRes = await harvestUrlFn(prod.url, 'shopee-pdp');
+            productsScanned += 1;
+            if (pRes?.blocked) {
+                blocked = true;
+                break;
+            }
+            for (const rv of (Array.isArray(pRes?.reviews) ? pRes.reviews : [])) {
+                collected.push({
+                    ...rv,
+                    productTitle: rv.productTitle || prod.title || null,
+                    sourceUrl: rv.sourceUrl || prod.url,
+                    source: rv.source || 'shopee-shop-pdp'
+                });
+            }
+            evidenceSources.push({ title: prod.title || shopName, url: prod.url, marketplace: 'shopee' });
+        }
+    }
+
+    // Prioritaskan sebaran seimbang agar keluhan bintang 1-2 & pujian bintang 4-5 keduanya masuk top-80
+    const lowStar = collected.filter((r) => (Number(r?.rating ?? r?.starRating ?? 5)) <= 2);
+    const otherStar = collected.filter((r) => (Number(r?.rating ?? r?.starRating ?? 5)) > 2);
+    const deduped = dedupeReviewItemsList([...lowStar, ...otherStar]);
+    const lowStarCount = deduped.filter((r) => (Number(r.rating) || 5) <= 2).length;
+    const dist = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+    for (const rv of deduped) {
+        const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+        dist[k] = (dist[k] || 0) + 1;
+    }
+
+    const entityKey = `shop:${marketplace}:${shopId.toLowerCase()}`;
+    const topImg = topProducts.find((p) => p && p.imageUrl)?.imageUrl || null;
+
+    const saveRes = await upsertReviewIntelligenceForExtension(
+        {
+            entityType: 'shop',
+            entityKey,
+            entityTitle: shopName,
+            marketplace,
+            sourceUrl: shopUrl,
+            storedImageUrl: topImg,
+            reviews: deduped,
+            ratingDistribution: dist,
+            totalReviewsCaptured: deduped.length,
+            evidenceSources: evidenceSources.slice(0, 12),
+            updatedAt: new Date().toISOString()
+        },
+        deps
+    );
+
+    // Sinkronkan juga lowStarComplaints & reportedTotalReviews ke si_shop_research_v1 + cloud
+    if (storage?.get && storage?.set) {
+        try {
+            const raw = await storage.get([SHOP_RESEARCH_STORAGE_KEY]);
+            const map = (raw?.[SHOP_RESEARCH_STORAGE_KEY] && typeof raw[SHOP_RESEARCH_STORAGE_KEY] === 'object')
+                ? { ...raw[SHOP_RESEARCH_STORAGE_KEY] }
+                : {};
+            if (map[shopId]) {
+                const updatedShop = {
+                    ...map[shopId],
+                    reportedTotalReviews: payload.reportedTotalReviews || map[shopId].reportedTotalReviews || null,
+                    lowStarComplaints: deduped
+                        .filter((r) => (Number(r.rating) || 5) <= 2)
+                        .slice(0, 20)
+                        .map((r) => ({
+                            text: r.comment,
+                            starRating: r.rating,
+                            variant: r.variant || null,
+                            productTitle: r.productTitle || undefined
+                        })),
+                    updatedAt: new Date().toISOString()
+                };
+                map[shopId] = updatedShop;
+                await storage.set({ [SHOP_RESEARCH_STORAGE_KEY]: map });
+                const cloud = deps.cloudClient || getSupabaseCloudClient();
+                if (cloud && typeof cloud.upsertShopSnapshot === 'function') {
+                    await cloud.upsertShopSnapshot(updatedShop, { storage, fetchFn: deps.fetchFn }).catch(() => {});
+                }
+            }
+        } catch (_) { }
+    }
+
+    return {
+        ok: Boolean(saveRes?.ok),
+        totalCaptured: deduped.length,
+        lowStarCount,
+        productsScanned,
+        blocked,
+        cloudSynced: Boolean(saveRes?.cloudSynced),
+        record: saveRes?.record || null
+    };
+}
+
+// =========================================================================
+// CR-20261214-srp-review-queue: 3-Layer SRP Review Enrichment & Sequential Queue
+// =========================================================================
+
+async function resolveDynamicBackendOrigin(deps = {}) {
+    return resolveWebDashboardBase(deps);
+}
+
+async function patchProjectProductReviewData(projectId, productUrl, patch = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    if (!storage?.get || !storage?.set || !productUrl) return { ok: false };
+    const qMod = getReviewHarvestQueueModule();
+    const cleanTarget = qMod ? qMod.canonicalizeUrl(productUrl) : String(productUrl).split('?')[0].replace(/\/+$/, '');
+    const targetMatchKey = qMod && typeof qMod.extractProductMatchKey === 'function'
+        ? qMod.extractProductMatchKey(productUrl, patch.marketplace || '')
+        : cleanTarget.toLowerCase();
+    try {
+        const res = await storage.get([SELLER_PROJECTS_STORAGE_KEY]);
+        const store = res?.[SELLER_PROJECTS_STORAGE_KEY];
+        if (!store || !Array.isArray(store.projects)) return { ok: false };
+        const nowIso = new Date().toISOString();
+        let updatedProject = null;
+
+        const nextProjects = store.projects.map((proj) => {
+            if (projectId && proj.id !== projectId) return proj;
+            let changed = false;
+            const nextProducts = (proj.products || []).map((item) => {
+                const itemRawUrl = item.url || item.id || '';
+                const itemCanon = qMod ? qMod.canonicalizeUrl(itemRawUrl) : String(itemRawUrl).split('?')[0].replace(/\/+$/, '');
+                const itemMatchKey = qMod && typeof qMod.extractProductMatchKey === 'function'
+                    ? qMod.extractProductMatchKey(itemRawUrl, item.marketplace || '')
+                    : itemCanon.toLowerCase();
+                const isMatch =
+                    itemCanon === cleanTarget ||
+                    item.id === productUrl ||
+                    item.url === productUrl ||
+                    (targetMatchKey && itemMatchKey && itemMatchKey === targetMatchKey);
+                if (!isMatch) return item;
+                changed = true;
+                return {
+                    ...item,
+                    lowStarReviews: Array.isArray(patch.lowStarReviews) && patch.lowStarReviews.length > 0
+                        ? patch.lowStarReviews
+                        : (item.lowStarReviews || []),
+                    positiveReviews: Array.isArray(patch.positiveReviews) && patch.positiveReviews.length > 0
+                        ? patch.positiveReviews
+                        : (item.positiveReviews || []),
+                    ratingDistribution: patch.ratingDistribution || item.ratingDistribution || null,
+                    reviewHarvestStatus: patch.reviewHarvestStatus || item.reviewHarvestStatus || 'pending',
+                    reviewHarvestedAt: patch.reviewHarvestedAt !== undefined ? patch.reviewHarvestedAt : (item.reviewHarvestedAt || null)
+                };
+            });
+            if (!changed) return proj;
+            updatedProject = { ...proj, products: nextProducts, updatedAt: nowIso };
+            return updatedProject;
+        });
+
+        if (!updatedProject) return { ok: false };
+        await storage.set({
+            [SELLER_PROJECTS_STORAGE_KEY]: {
+                ...store,
+                projects: nextProjects
+            }
+        });
+        const cloud = deps.cloudClient || getSupabaseCloudClient();
+        if (cloud && typeof cloud.upsertSellerProject === 'function') {
+            try {
+                await cloud.upsertSellerProject(updatedProject, { storage, fetchFn: deps.fetchFn });
+            } catch (_) { }
+        }
+        return { ok: true, project: updatedProject };
+    } catch (err) {
+        return { ok: false, error: err?.message || 'PATCH_PROJECT_FAILED' };
+    }
+}
+
+async function silentEnrichProjectProductViaExa(payload = {}, deps = {}) {
+    const projectId = payload.projectId || null;
+    const product = payload.product || payload;
+    if (!product || (!product.url && !product.title)) {
+        return { ok: false, skipped: true, reason: 'PRODUCT_REQUIRED' };
+    }
+    const fetchFn = deps.fetchFn || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchFn) {
+        return { ok: false, skipped: true, reason: 'FETCH_UNAVAILABLE' };
+    }
+    const origin = deps.webBaseOrigin || (await resolveDynamicBackendOrigin(deps));
+    if (!origin) {
+        return { ok: false, skipped: true, reason: 'WEB_ORIGIN_NOT_CONFIGURED' };
+    }
+
+    const qMod = getReviewHarvestQueueModule();
+    const cleanUrl = qMod ? qMod.canonicalizeUrl(product.url) : String(product.url || '').split('?')[0];
+    const marketplace = String(product.marketplace || 'shopee').toLowerCase();
+    const entityKey = normalizeReviewEntityKeyForStorage(`product:${marketplace}:${cleanUrl || product.title}`);
+
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 12000) : null;
+    try {
+        const resp = await fetchFn(`${origin}/api/ai/review-auditor`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                productTitle: String(product.title || '').slice(0, 200),
+                entityType: 'product',
+                entityKey,
+                sourceUrl: cleanUrl || null,
+                storedImageUrl: product.storedImageUrl || product.imageUrl || null,
+                marketplace,
+                price: Number(product.price) || 0,
+                autoFetchReviews: true,
+                persistToDb: true,
+                reviews: []
+            }),
+            signal: controller ? controller.signal : undefined
+        });
+        if (!resp || !resp.ok) {
+            return { ok: false, status: resp?.status || 0 };
+        }
+        const data = await resp.json();
+        const revRecord = data?.reviewRecord;
+        const foundReviews = Array.isArray(revRecord?.reviews) ? revRecord.reviews : [];
+        if (foundReviews.length === 0) {
+            return { ok: true, enriched: false, count: 0 };
+        }
+        const split = qMod ? qMod.splitReviewsForProject(foundReviews) : {
+            reviews: foundReviews,
+            lowStarReviews: foundReviews.filter((r) => Number(r.rating || 5) <= 2).map((r) => ({ text: r.comment || r.text, starRating: r.rating || 2, variant: r.variant || null })),
+            positiveReviews: foundReviews.filter((r) => Number(r.rating || 0) >= 4).map((r) => ({ text: r.comment || r.text, starRating: r.rating || 5, variant: r.variant || null })),
+            ratingDistribution: revRecord?.ratingDistribution || null
+        };
+        const nowIso = new Date().toISOString();
+        await upsertReviewIntelligenceForExtension({
+            ...revRecord,
+            entityType: 'product',
+            entityKey: revRecord?.entityKey || entityKey,
+            entityTitle: revRecord?.entityTitle || product.title || 'Produk Marketplace',
+            marketplace,
+            sourceUrl: cleanUrl || revRecord?.sourceUrl || null,
+            imageUrl: product.imageUrl || null,
+            storedImageUrl: revRecord?.storedImageUrl || product.storedImageUrl || null,
+            reviews: split.reviews,
+            ratingDistribution: split.ratingDistribution,
+            totalReviewsCaptured: split.reviews.length,
+            updatedAt: nowIso
+        }, deps);
+        await patchProjectProductReviewData(projectId, cleanUrl || product.url, {
+            lowStarReviews: split.lowStarReviews,
+            positiveReviews: split.positiveReviews,
+            ratingDistribution: split.ratingDistribution,
+            reviewHarvestStatus: 'enriched_exa',
+            reviewHarvestedAt: nowIso
+        }, deps);
+        return { ok: true, enriched: true, count: split.reviews.length };
+    } catch (err) {
+        return { ok: false, error: err?.message || 'SILENT_ENRICH_FAILED' };
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function harvestProductReviewsViaBriefActiveTab(item = {}, deps = {}) {
+    const tabsApi = deps.tabsApi || (typeof chrome !== 'undefined' ? chrome.tabs : null);
+    const scriptingApi = deps.scriptingApi || (typeof chrome !== 'undefined' ? chrome.scripting : null);
+    const url = String(item?.url || '').trim();
+    if (!url || !tabsApi?.create || !scriptingApi?.executeScript) {
+        return { blocked: false, reviews: [] };
+    }
+
+    const mp = String(item?.marketplace || '').toLowerCase() || (
+        url.includes('tokopedia.com') ? 'tokopedia'
+            : url.includes('lazada.co.id') ? 'lazada'
+                : url.includes('blibli.com') ? 'blibli'
+                    : 'shopee'
+    );
+
+    let originTabId = null;
+    if (typeof tabsApi.query === 'function') {
+        try {
+            const activeTabs = await tabsApi.query({ active: true, currentWindow: true });
+            originTabId = activeTabs?.[0]?.id ?? null;
+        } catch (_) { }
+    }
+
+    let tabId = null;
+    markEphemeralUrlPending(url);
+    try {
+        // ADR-04: Brief Active Window (1 tab aktif agar SPA marketplace merender ulasan)
+        const created = await tabsApi.create({ url, active: true });
+        tabId = created?.id ?? null;
+        if (!tabId) return { blocked: false, reviews: [] };
+        registerActiveTab(tabId);
+
+        const waitComplete = typeof deps.waitForTabComplete === 'function'
+            ? deps.waitForTabComplete
+            : waitForTabCompleteForShopHarvest;
+        await waitComplete(tabId, 14000);
+
+        const hydrationDelayMs = typeof deps.hydrationDelayMs === 'number' ? deps.hydrationDelayMs : 900;
+        if (hydrationDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, hydrationDelayMs));
+        }
+
+        // Cek apakah adapter target sudah terdefinisi; jika belum, suntikkan skrip adapter lebih dulu
+        const ADAPTER_FILES = [
+            'shared/pdp-url-classifier.js',
+            'adapters/base-adapter.js',
+            'adapters/shopee-adapter.js',
+            'adapters/tokopedia-adapter.js',
+            'adapters/lazada-adapter.js',
+            'adapters/blibli-adapter.js'
+        ];
+        try {
+            const probeRes = await scriptingApi.executeScript({
+                target: { tabId },
+                args: [mp],
+                func: (marketplace) => {
+                    const href = String(window.location?.href || '');
+                    const isLoginUrl = /\/buyer\/login|\/account\/login|\/login(?:[/?#]|$)/i.test(href);
+                    const hasAdapter =
+                        (marketplace === 'shopee' && typeof window.ShopeeAdapter === 'function') ||
+                        (marketplace === 'tokopedia' && typeof window.TokopediaAdapter === 'function') ||
+                        (marketplace === 'lazada' && typeof window.LazadaAdapter === 'function') ||
+                        (marketplace === 'blibli' && typeof window.BlibliAdapter === 'function');
+                    return { hasAdapter, isLoginUrl, href };
+                }
+            });
+            const probe = probeRes?.[0]?.result;
+            if (probe?.isLoginUrl) {
+                return {
+                    blocked: true,
+                    reasonCode: 'LOGIN_REQUIRED',
+                    reason: 'Halaman diarahkan ke /buyer/login (LOGIN_REQUIRED). Silakan login di browser atau gunakan fallback Exa.',
+                    reviews: []
+                };
+            }
+            if (!probe?.hasAdapter) {
+                await scriptingApi.executeScript({
+                    target: { tabId },
+                    files: ADAPTER_FILES
+                });
+            }
+        } catch (probeErr) {
+            // Jika probe/injeksi gagal karena halaman diblokir/tertutup, teruskan error ke catch utama
+            throw probeErr;
+        }
+
+        const execRes = await scriptingApi.executeScript({
+            target: { tabId },
+            args: [mp],
+            func: async (marketplace) => {
+                const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+                const href = String(window.location?.href || '');
+
+                // 1. Deteksi eksplisit redirect /buyer/login atau halaman login (LOGIN_REQUIRED)
+                if (/\/buyer\/login|\/account\/login|\/login(?:[/?#]|$)/i.test(href)) {
+                    return {
+                        blocked: true,
+                        reasonCode: 'LOGIN_REQUIRED',
+                        reason: 'Marketplace mengarahkan ke halaman login (/buyer/login). Antrean dihentikan aman (LOGIN_REQUIRED).',
+                        reviews: []
+                    };
+                }
+
+                // 2. ADR-08: Deteksi tantangan keamanan / CAPTCHA lebih dulu dan berhenti seketika
+                const detectBlocked = () => {
+                    const curHref = String(window.location?.href || '');
+                    if (/\/buyer\/login|\/account\/login|\/login(?:[/?#]|$)/i.test(curHref)) {
+                        return {
+                            blocked: true,
+                            reasonCode: 'LOGIN_REQUIRED',
+                            reason: 'Marketplace meminta login (/buyer/login). Antrean dihentikan aman (LOGIN_REQUIRED).'
+                        };
+                    }
+                    const blockedSelectors = [
+                        '.shopee-captcha',
+                        '.geetest_holder',
+                        '[class*="verify-wrap"]',
+                        'form[action*="login"]',
+                        '[data-testid="challenge-container"]',
+                        '[id*="captcha-verify"]',
+                        '[class*="secsdk-captcha"]',
+                        'iframe[src*="captcha"]',
+                        'iframe[src*="turnstile"]'
+                    ];
+                    for (const sel of blockedSelectors) {
+                        try {
+                            if (document.querySelector(sel)) {
+                                return {
+                                    blocked: true,
+                                    reasonCode: 'BLOCKED',
+                                    reason: 'Tantangan verifikasi atau CAPTCHA terdeteksi. Antrean panen ulasan dihentikan otomatis (ADR-08).'
+                                };
+                            }
+                        } catch (_) { }
+                    }
+                    return null;
+                };
+
+                const initialBlock = detectBlocked();
+                if (initialBlock) return { ...initialBlock, reviews: [] };
+
+                const checkAdapterBlocked = (adapter) => {
+                    try {
+                        if (adapter && typeof adapter.checkBlocked === 'function' && adapter.checkBlocked()) {
+                            return true;
+                        }
+                    } catch (_) { }
+                    return false;
+                };
+
+                // 3. Progressive Deep Scroll & DOM Polling hingga 4.000 ms agar kontainer ulasan lazy-load terhidrasi
+                const reviewContainerSelectors = [
+                    '.product-rating-overview__filters',
+                    '.shopee-product-comment-list',
+                    '[data-testid="pdpFlexWrapperReview"]',
+                    '[data-testid="reviewCard"]',
+                    '.mod-reviews',
+                    '.review-item',
+                    '.product-ratings__list'
+                ];
+                const reviewItemSelectors = [
+                    '[data-cmtid]',
+                    '.shopee-product-rating',
+                    '.product-rating-overview__filter',
+                    '[data-testid="lblItemUlasan"]',
+                    '[data-testid="reviewCard"]',
+                    '.mod-reviews .item',
+                    '.review-item'
+                ];
+
+                const hasHydratedReviewsOrFilters = () => {
+                    for (const sel of reviewItemSelectors) {
+                        try {
+                            if (document.querySelector(sel)) return true;
+                        } catch (_) { }
+                    }
+                    return false;
+                };
+
+                const findReviewContainer = () => {
+                    for (const sel of reviewContainerSelectors) {
+                        try {
+                            const el = document.querySelector(sel);
+                            if (el) return el;
+                        } catch (_) { }
+                    }
+                    return null;
+                };
+
+                const pollStart = Date.now();
+                const MAX_HYDRATION_MS = 4500;
+                while (Date.now() - pollStart < MAX_HYDRATION_MS) {
+                    const blk = detectBlocked();
+                    if (blk) return { ...blk, reviews: [] };
+
+                    const container = findReviewContainer();
+                    if (container) {
+                        try {
+                            container.scrollIntoView({ behavior: 'instant', block: 'center' });
+                        } catch (_) { }
+                    } else {
+                        try {
+                            window.scrollBy({ top: 450, behavior: 'instant' });
+                        } catch (_) { }
+                    }
+                    try {
+                        window.dispatchEvent(new Event('scroll'));
+                        window.dispatchEvent(new Event('resize'));
+                    } catch (_) { }
+
+                    if (hasHydratedReviewsOrFilters()) {
+                        await wait(250);
+                        break;
+                    }
+                    await wait(350);
+                }
+
+                const postScrollBlock = detectBlocked();
+                if (postScrollBlock) return { ...postScrollBlock, reviews: [] };
+
+                if (marketplace === 'shopee' && typeof window.ShopeeAdapter === 'function') {
+                    const adapter = new window.ShopeeAdapter();
+                    if (checkAdapterBlocked(adapter)) {
+                        return { blocked: true, reasonCode: 'BLOCKED', reviews: [] };
+                    }
+                    if (typeof adapter.harvestMultiStarReviews === 'function') {
+                        const res = await adapter.harvestMultiStarReviews({
+                            multiStar: true,
+                            totalBudgetMs: 3200,
+                            waitTimeoutMs: 800,
+                            maxReviews: 25
+                        });
+                        return {
+                            blocked: Boolean(res?.meta?.blocked),
+                            reasonCode: res?.meta?.blocked ? 'BLOCKED' : undefined,
+                            reviews: Array.isArray(res?.reviews) ? res.reviews : []
+                        };
+                    }
+                    if (typeof adapter.extractReviews === 'function') {
+                        const revs = await adapter.extractReviews();
+                        return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                    }
+                }
+
+                if (marketplace === 'tokopedia' && typeof window.TokopediaAdapter === 'function') {
+                    const adapter = new window.TokopediaAdapter();
+                    if (checkAdapterBlocked(adapter)) {
+                        return { blocked: true, reasonCode: 'BLOCKED', reviews: [] };
+                    }
+                    const revs = typeof adapter.extractReviews === 'function' ? await adapter.extractReviews() : [];
+                    return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                }
+
+                if (marketplace === 'lazada' && typeof window.LazadaAdapter === 'function') {
+                    const adapter = new window.LazadaAdapter();
+                    if (checkAdapterBlocked(adapter)) {
+                        return { blocked: true, reasonCode: 'BLOCKED', reviews: [] };
+                    }
+                    const revs = typeof adapter.extractReviews === 'function' ? await adapter.extractReviews() : [];
+                    return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                }
+
+                if (marketplace === 'blibli' && typeof window.BlibliAdapter === 'function') {
+                    const adapter = new window.BlibliAdapter();
+                    if (checkAdapterBlocked(adapter)) {
+                        return { blocked: true, reasonCode: 'BLOCKED', reviews: [] };
+                    }
+                    const revs = typeof adapter.extractReviews === 'function' ? await adapter.extractReviews() : [];
+                    return { blocked: false, reviews: Array.isArray(revs) ? revs : [] };
+                }
+
+                return { blocked: false, reviews: [] };
+            }
+        });
+
+        const payload = execRes?.[0]?.result || { blocked: false, reviews: [] };
+        return {
+            blocked: Boolean(payload.blocked),
+            reasonCode: payload.reasonCode,
+            reason: payload.reason,
+            reviews: Array.isArray(payload.reviews) ? payload.reviews : []
+        };
+    } catch (err) {
+        return { blocked: false, reviews: [], error: err?.message || 'BRIEF_ACTIVE_TAB_FAILED' };
+    } finally {
+        if (tabId !== null) {
+            try { await tabsApi.remove(tabId); } catch (_) { }
+            unregisterActiveTab(tabId);
+        }
+        clearEphemeralUrlPending();
+        if (originTabId !== null && originTabId !== tabId && typeof tabsApi.update === 'function') {
+            try { await tabsApi.update(originTabId, { active: true }); } catch (_) { }
+        }
+    }
+}
+
+let _projectReviewQueueController = null;
+
+function getProjectReviewQueueController(deps = {}) {
+    if (_projectReviewQueueController && Object.keys(deps).length === 0) {
+        return _projectReviewQueueController;
+    }
+    const qMod = getReviewHarvestQueueModule();
+    if (!qMod || typeof qMod.createReviewHarvestQueue !== 'function') {
+        return null;
+    }
+    const controller = qMod.createReviewHarvestQueue({
+        storage: deps.storage,
+        delayFn: deps.delayFn,
+        nowMs: deps.nowMs,
+        rng: deps.rng,
+        cacheTtlMs: deps.cacheTtlMs,
+        harvestViaTab: deps.harvestViaTab || ((item) => harvestProductReviewsViaBriefActiveTab(item, deps)),
+        onItemHarvested: async ({ projectId, item, reviews, lowStarReviews, positiveReviews, ratingDistribution, harvestedAt }) => {
+            const entityKey = normalizeReviewEntityKeyForStorage(
+                `product:${item.marketplace || 'shopee'}:${item.canonicalUrl || item.url || item.title}`
+            );
+            await upsertReviewIntelligenceForExtension({
+                entityType: 'product',
+                entityKey,
+                entityTitle: item.title || 'Produk Marketplace',
+                marketplace: item.marketplace || 'shopee',
+                sourceUrl: item.canonicalUrl || item.url,
+                imageUrl: item.imageUrl || null,
+                reviews,
+                ratingDistribution,
+                totalReviewsCaptured: reviews.length,
+                updatedAt: harvestedAt
+            }, deps);
+            await patchProjectProductReviewData(projectId, item.canonicalUrl || item.url, {
+                lowStarReviews,
+                positiveReviews,
+                ratingDistribution,
+                reviewHarvestStatus: 'harvested',
+                reviewHarvestedAt: harvestedAt
+            }, deps);
+        },
+        onItemBlocked: async ({ projectId, item }) => {
+            await patchProjectProductReviewData(projectId, item.canonicalUrl || item.url, {
+                reviewHarvestStatus: 'blocked'
+            }, deps);
+        }
+    });
+    if (Object.keys(deps).length === 0) {
+        _projectReviewQueueController = controller;
+    }
+    return controller;
+}
+
+async function enqueueProjectReviews(payload = {}, deps = {}) {
+    const controller = getProjectReviewQueueController(deps);
+    if (!controller) return { ok: false, error: 'REVIEW_QUEUE_UNAVAILABLE' };
+    const res = await controller.enqueue(payload);
+    return {
+        ok: Boolean(res?.ok),
+        enqueuedCount: res?.enqueuedCount || 0,
+        status: res?.status || null
+    };
+}
+
+async function getReviewQueueStatus(deps = {}) {
+    const controller = getProjectReviewQueueController(deps);
+    if (!controller) return { ok: false, status: null };
+    const status = await controller.getStatus();
+    return { ok: true, status };
+}
+
+async function cancelReviewQueue(deps = {}) {
+    const controller = getProjectReviewQueueController(deps);
+    if (!controller) return { ok: false, status: null };
+    const res = await controller.cancel();
+    return { ok: true, status: res?.status || null };
+}
+
+// =========================================================================
+// CR-20261214-pdp-direct-review-harvest: Direct Marketplace PDP Harvest Flow
+// =========================================================================
+
+const PENDING_PDP_HARVEST_STORAGE_KEY = 'si_pending_pdp_harvest_v1';
+const PENDING_PDP_HARVEST_TTL_MS = 15 * 60 * 1000;
+
+function resolveCanonicalKeyForDirectHarvest(url, marketplace = '') {
+    const pStore = getSellerProjectStoreModule();
+    if (pStore && typeof pStore.extractCanonicalProductKey === 'function') {
+        return pStore.extractCanonicalProductKey(url, marketplace);
+    }
+    const clean = String(url || '').trim().split('?')[0].split('#')[0].replace(/\/+$/, '');
+    const mkt = String(marketplace || '').toLowerCase() || (clean.includes('shopee.co.id') ? 'shopee' : 'tokopedia');
+    if (mkt === 'shopee' || /shopee\.co\.id/i.test(clean)) {
+        const dm = clean.match(/-i\.(\d+)\.(\d+)(?:$|[/?#])/i);
+        if (dm) return `shopee:${dm[1]}.${dm[2]}`;
+        const pm = clean.match(/\/product\/(\d+)\/(\d+)(?:$|[/?#])/i);
+        if (pm) return `shopee:${pm[1]}.${pm[2]}`;
+    }
+    return `${mkt}:${clean.toLowerCase()}`;
+}
+
+async function openPdpAndHarvestReviews(payload = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const tabsApi = deps.tabsApi || (typeof chrome !== 'undefined' ? chrome.tabs : null);
+    const rawUrl = String(payload.url || '').trim();
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+        return { ok: false, error: 'INVALID_PDP_URL' };
+    }
+
+    const cleanUrl = rawUrl.split('#')[0];
+    const marketplace = String(payload.marketplace || '').toLowerCase() || (
+        cleanUrl.includes('tokopedia.com') ? 'tokopedia'
+            : cleanUrl.includes('lazada.co.id') ? 'lazada'
+                : cleanUrl.includes('blibli.com') ? 'blibli'
+                    : (cleanUrl.includes('tiktok.com') ? 'tiktok_shop' : 'shopee')
+    );
+    const projectId = String(payload.projectId || '').trim();
+    const productId = String(payload.productId || cleanUrl.split('?')[0]).trim();
+    const canonicalKey = resolveCanonicalKeyForDirectHarvest(cleanUrl, marketplace);
+    const dashboardOrigin = String(payload.dashboardOrigin || '').trim().replace(/\/+$/, '');
+    const nowMs = typeof deps.nowMs === 'function' ? deps.nowMs() : Date.now();
+
+    if (dashboardOrigin && /^https?:\/\//i.test(dashboardOrigin)) {
+        await saveWebDashboardBase(dashboardOrigin, deps).catch(() => false);
+    }
+
+    const intent = {
+        projectId,
+        productId,
+        canonicalKey,
+        url: cleanUrl,
+        title: String(payload.title || 'Produk Marketplace').slice(0, 200),
+        marketplace,
+        dashboardOrigin,
+        status: 'waiting_page',
+        capturedCount: 0,
+        requestedAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + PENDING_PDP_HARVEST_TTL_MS).toISOString()
+    };
+
+    if (storage?.set) {
+        try {
+            await storage.set({ [PENDING_PDP_HARVEST_STORAGE_KEY]: intent });
+        } catch (_) { }
+    }
+
+    const hashParams = new URLSearchParams();
+    hashParams.set('si_harvest_review', '1');
+    if (projectId) hashParams.set('projectId', projectId);
+    if (productId) hashParams.set('productId', productId);
+    const targetUrl = `${cleanUrl}#${hashParams.toString()}`;
+
+    // Buka tab kerja pengguna langsung (NON-ephemeral, tidak ditutup paksa)
+    if (tabsApi && typeof tabsApi.create === 'function') {
+        const created = await tabsApi.create({ url: targetUrl, active: true });
+        return {
+            ok: true,
+            tabId: created?.id ?? null,
+            url: targetUrl,
+            intent
+        };
+    }
+
+    return { ok: true, tabId: null, url: targetUrl, intent };
+}
+
+async function getPendingPdpHarvestStatus(deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    if (!storage?.get) return { ok: true, intent: null };
+    try {
+        const data = await storage.get([PENDING_PDP_HARVEST_STORAGE_KEY]);
+        const intent = data?.[PENDING_PDP_HARVEST_STORAGE_KEY] || null;
+        if (!intent || typeof intent !== 'object') {
+            return { ok: true, intent: null };
+        }
+        const nowMs = typeof deps.nowMs === 'function' ? deps.nowMs() : Date.now();
+        const expMs = Date.parse(intent.expiresAt || '');
+        if (Number.isFinite(expMs) && nowMs > expMs) {
+            if (storage.remove) {
+                await storage.remove([PENDING_PDP_HARVEST_STORAGE_KEY]).catch(() => {});
+            } else if (storage.set) {
+                await storage.set({ [PENDING_PDP_HARVEST_STORAGE_KEY]: null }).catch(() => {});
+            }
+            return { ok: true, intent: null, expired: true };
+        }
+        return { ok: true, intent };
+    } catch (err) {
+        return { ok: false, intent: null, error: err?.message || 'READ_INTENT_FAILED' };
+    }
+}
+
+async function syncHarvestedPdpReviews(payload = {}, deps = {}) {
+    const storage = deps.storage || (typeof chrome !== 'undefined' ? chrome.storage?.local : null);
+    const cloud = deps.cloudClient || getSupabaseCloudClient();
+    const pStore = deps.projectStore || getSellerProjectStoreModule();
+    const nowMs = typeof deps.nowMs === 'function' ? deps.nowMs() : Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const rawUrl = String(payload.url || payload.sourceUrl || payload.productId || '').trim().split('#')[0];
+    const marketplace = String(payload.marketplace || 'shopee').toLowerCase();
+    const canonicalKey = payload.canonicalKey || resolveCanonicalKeyForDirectHarvest(rawUrl, marketplace);
+    const cleanReviews = dedupeReviewItemsList(Array.isArray(payload.reviews) ? payload.reviews : []);
+
+    const dist = payload.ratingDistribution && typeof payload.ratingDistribution === 'object'
+        ? payload.ratingDistribution
+        : (() => {
+            const d = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 };
+            for (const rv of cleanReviews) {
+                const k = String(Math.min(5, Math.max(1, Math.round(Number(rv.rating || 5)))));
+                d[k] = (d[k] || 0) + 1;
+            }
+            return d;
+        })();
+
+    const lowStarReviews = Array.isArray(payload.lowStarReviews) && payload.lowStarReviews.length > 0
+        ? payload.lowStarReviews
+        : cleanReviews
+            .filter((r) => Number(r.rating || 5) <= 2)
+            .slice(0, 15)
+            .map((r) => ({ text: r.comment || r.text, starRating: r.rating || 2, variant: r.variant || null }));
+
+    const positiveReviews = Array.isArray(payload.positiveReviews) && payload.positiveReviews.length > 0
+        ? payload.positiveReviews
+        : cleanReviews
+            .filter((r) => Number(r.rating || 0) >= 4)
+            .slice(0, 20)
+            .map((r) => ({ text: r.comment || r.text, starRating: r.rating || 5, variant: r.variant || null }));
+
+    // 1. Ikat hasil ulasan ke item SKU pada si_seller_projects_v1
+    let attachRes = { ok: false, matchedCount: 0, updatedProjects: [] };
+    if (pStore && typeof pStore.attachHarvestedReviewsToProject === 'function') {
+        attachRes = await pStore.attachHarvestedReviewsToProject(
+            {
+                projectId: payload.projectId || '',
+                productId: payload.productId || '',
+                url: rawUrl,
+                title: payload.title || '',
+                marketplace,
+                lowStarReviews,
+                positiveReviews,
+                ratingDistribution: dist
+            },
+            { storage, nowMs }
+        );
+    }
+
+    // 2. Simpan ke si_review_intelligence_v1 & sinkronkan ke Supabase public.review_intelligence
+    const cleanSourceUrl = rawUrl.split('?')[0].split('#')[0].replace(/\/+$/, '');
+    const entityKey = normalizeReviewEntityKeyForStorage(
+        payload.entityKey || `product:${marketplace}:${cleanSourceUrl || payload.title || canonicalKey}`
+    );
+    const reviewSaveRes = await upsertReviewIntelligenceForExtension(
+        {
+            entityType: 'product',
+            entityKey,
+            entityTitle: payload.title || 'Produk Marketplace',
+            marketplace,
+            sourceUrl: cleanSourceUrl || null,
+            imageUrl: payload.imageUrl || null,
+            storedImageUrl: payload.storedImageUrl || null,
+            reviews: cleanReviews,
+            ratingDistribution: dist,
+            totalReviewsCaptured: cleanReviews.length,
+            aiSummary: payload.aiSummary || undefined,
+            evidenceSources: Array.isArray(payload.evidenceSources)
+                ? payload.evidenceSources
+                : (cleanSourceUrl ? [{ title: payload.title || marketplace, url: cleanSourceUrl }] : []),
+            updatedAt: nowIso
+        },
+        { storage, cloudClient: cloud, fetchFn: deps.fetchFn }
+    );
+
+    // 3. Sinkronkan setiap project yang diperbarui ke Supabase public.seller_projects
+    let projectsCloudSynced = 0;
+    if (cloud && typeof cloud.upsertSellerProject === 'function' && Array.isArray(attachRes.updatedProjects)) {
+        for (const proj of attachRes.updatedProjects) {
+            try {
+                const upRes = await cloud.upsertSellerProject(proj, { storage, fetchFn: deps.fetchFn });
+                if (upRes?.ok) projectsCloudSynced += 1;
+            } catch (_) { }
+        }
+    }
+
+    // 4. Perbarui status intent panen menjadi done
+    if (storage?.get && storage?.set) {
+        try {
+            const cur = await storage.get([PENDING_PDP_HARVEST_STORAGE_KEY]);
+            const prevIntent = cur?.[PENDING_PDP_HARVEST_STORAGE_KEY];
+            if (prevIntent && typeof prevIntent === 'object') {
+                await storage.set({
+                    [PENDING_PDP_HARVEST_STORAGE_KEY]: {
+                        ...prevIntent,
+                        status: cleanReviews.length > 0 ? 'done' : (payload.status || 'done'),
+                        capturedCount: cleanReviews.length,
+                        updatedAt: nowIso
+                    }
+                });
+            }
+        } catch (_) { }
+    }
+
+    return {
+        ok: true,
+        capturedCount: cleanReviews.length,
+        canonicalKey,
+        matchedProjects: attachRes.matchedCount || 0,
+        reviewCloudSynced: Boolean(reviewSaveRes?.cloudSynced),
+        projectsCloudSynced,
+        record: reviewSaveRes?.record || null
+    };
+}
+
+async function focusOrOpenDashboardRisetProduk(payload = {}, deps = {}) {
+    const tabsApi = deps.tabsApi || (typeof chrome !== 'undefined' ? chrome.tabs : null);
+    const windowsApi = deps.windowsApi || (typeof chrome !== 'undefined' ? chrome.windows : null);
+    const storedBase = await resolveWebDashboardBase(deps);
+    const candidateOrigin = String(payload.dashboardOrigin || '').trim().replace(/\/+$/, '');
+    const preferredOrigin = isAllowedProductionWebOrigin(candidateOrigin) ? candidateOrigin : storedBase;
+
+    if (tabsApi && typeof tabsApi.query === 'function') {
+        try {
+            const allTabs = await tabsApi.query({});
+            const existing = (allTabs || []).find((t) => {
+                const u = String(t?.url || '');
+                return u.startsWith(preferredOrigin) && u.includes('/riset-produk');
+            });
+
+            if (existing && existing.id) {
+                if (typeof tabsApi.update === 'function') {
+                    await tabsApi.update(existing.id, { active: true });
+                }
+                if (existing.windowId && windowsApi && typeof windowsApi.update === 'function') {
+                    try { await windowsApi.update(existing.windowId, { focused: true }); } catch (_) { }
+                }
+                return { ok: true, focusedExisting: true, tabId: existing.id, url: existing.url };
+            }
+        } catch (_) { }
+    }
+
+    const opened = await openDashboardWithSession(
+        {
+            target: 'riset-produk',
+            projectId: payload.projectId || '',
+            baseUrl: preferredOrigin || undefined
+        },
+        { ...deps, tabs: tabsApi }
+    );
+    return { ok: Boolean(opened?.ok), focusedExisting: false, tabId: opened?.tabId || null, url: opened?.url || '' };
 }
 
 async function getReviewIntelligenceForWeb(deps = {}) {
@@ -1669,7 +2911,8 @@ async function openDashboardWithSession(payload = {}, deps = {}) {
     const tabsApi = deps.tabs || (typeof chrome !== 'undefined' ? chrome.tabs : null);
     const runtimeId = deps.runtimeId || (typeof chrome !== 'undefined' ? chrome.runtime?.id : '') || '';
     const storedWebBase = await resolveWebDashboardBase(deps);
-    const baseUrl = String(payload.baseUrl || storedWebBase || WEB_DASHBOARD_BASE).replace(/\/+$/, '');
+    const candidateBase = String(payload.baseUrl || '').trim().replace(/\/+$/, '');
+    const baseUrl = isAllowedProductionWebOrigin(candidateBase) ? candidateBase : storedWebBase;
     const routeMap = {
         'market-research': '/seller/market-research',
         'riset-pasar': '/riset-pasar',
@@ -1680,9 +2923,10 @@ async function openDashboardWithSession(payload = {}, deps = {}) {
         'settings-api': '/settings/api',
         'competitor-lab': '/seller/competitor-lab',
         'assistant': '/assistant',
-        'dashboard': '/'
+        'dashboard': '/dashboard',
+        'login': '/login'
     };
-    const targetPath = routeMap[payload.target] || '/seller/market-research';
+    const targetPath = payload.target ? (routeMap[payload.target] || '/dashboard') : (payload.sessionId ? '/seller/market-research' : '/dashboard');
 
     const params = new URLSearchParams();
     params.set('source', 'extension');
@@ -1699,113 +2943,253 @@ async function openDashboardWithSession(payload = {}, deps = {}) {
     return { ok: false, url: targetUrl, error: 'Tabs API tidak tersedia.' };
 }
 
+function handleWebBridgeMessage(request, sender, sendResponse) {
+    if (request?.action === 'PING_EXTENSION') {
+        if (sender?.origin) saveWebDashboardBase(sender.origin).catch(() => {});
+        const cloud = getSupabaseCloudClient();
+        const ownerPromise =
+            cloud && typeof cloud.getCacheOwnerUserId === 'function'
+                ? cloud.getCacheOwnerUserId()
+                : Promise.resolve(null);
+        ownerPromise
+            .then((cacheOwnerUserId) => {
+                sendResponse({
+                    success: true,
+                    version: chrome.runtime?.getManifest?.().version || '1.12.0',
+                    extensionId: chrome.runtime?.id || '',
+                    cacheOwnerUserId: cacheOwnerUserId || null
+                });
+            })
+            .catch(() => {
+                sendResponse({
+                    success: true,
+                    version: chrome.runtime?.getManifest?.().version || '1.12.0',
+                    extensionId: chrome.runtime?.id || '',
+                    cacheOwnerUserId: null
+                });
+            });
+        return true;
+    }
+    if (request?.action === 'CLEAR_AUTH_SESSION' || (request?.action === 'SYNC_AUTH_SESSION' && request?.clear === true)) {
+        clearSupabaseSession()
+            .then((ok) => sendResponse({ success: ok, cleared: true }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'SYNC_AUTH_SESSION' && request?.session?.accessToken) {
+        const originCandidate = request.webOrigin || sender?.origin || '';
+        if (originCandidate) saveWebDashboardBase(originCandidate).catch(() => {});
+        saveSupabaseSession(request.session)
+            .then((ok) => sendResponse({ success: ok }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_LATEST_KEYWORD_SESSION') {
+        getKeywordSessionsForWeb({ sessionId: request.sessionId })
+            .then((res) => sendResponse({ success: res.success, session: res.latest, error: res.error }))
+            .catch((err) => sendResponse({ success: false, session: null, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_ALL_KEYWORD_SESSIONS') {
+        getKeywordSessionsForWeb({})
+            .then((res) => sendResponse({ success: res.success, sessions: res.sessions, latest: res.latest, error: res.error }))
+            .catch((err) => sendResponse({ success: false, sessions: [], error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_LATEST_PDP_AUDIT') {
+        getLatestPdpAuditForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, audit: null, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_SELLER_PROJECTS') {
+        getSellerProjectsForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, projects: [], error: err.message }));
+        return true;
+    }
+    if (request?.action === 'UPSERT_SELLER_PROJECTS') {
+        upsertSellerProjectsFromWeb(request)
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_ALL_SHOP_RESEARCH') {
+        getShopResearchForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, shops: [], error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_KEYWORD_HISTORY') {
+        getKeywordHistoryForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'UPSERT_KEYWORD_HISTORY') {
+        upsertKeywordHistoryFromWeb(request)
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_SHOP_HISTORY') {
+        getShopHistoryForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'UPSERT_SHOP_HISTORY') {
+        upsertShopHistoryFromWeb(request)
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_REVIEW_INTELLIGENCE') {
+        getReviewIntelligenceForWeb()
+            .then(sendResponse)
+            .catch((err) => sendResponse({ success: false, records: {}, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'UPSERT_REVIEW_INTELLIGENCE' && request?.record) {
+        upsertReviewIntelligenceForExtension(request.record)
+            .then(sendResponse)
+            .catch((err) => sendResponse({ ok: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'ENQUEUE_PROJECT_REVIEWS') {
+        if (sender?.origin) saveWebDashboardBase(sender.origin).catch(() => {});
+        enqueueProjectReviews(request)
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_REVIEW_QUEUE_STATUS') {
+        getReviewQueueStatus()
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, status: null, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'CANCEL_REVIEW_QUEUE') {
+        cancelReviewQueue()
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, status: null, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'ENRICH_PROJECT_PRODUCT_SILENT') {
+        if (sender?.origin) saveWebDashboardBase(sender.origin).catch(() => {});
+        silentEnrichProjectProductViaExa(request)
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'OPEN_PDP_AND_HARVEST_REVIEWS') {
+        const origin = request.dashboardOrigin || sender?.origin || '';
+        openPdpAndHarvestReviews({ ...request, dashboardOrigin: origin })
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'GET_PENDING_PDP_HARVEST_STATUS') {
+        getPendingPdpHarvestStatus()
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, intent: null, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'SYNC_HARVESTED_PDP_REVIEWS') {
+        syncHarvestedPdpReviews(request)
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'FOCUS_OR_OPEN_DASHBOARD_RISET_PRODUK') {
+        focusOrOpenDashboardRisetProduk(request)
+            .then((res) => sendResponse({ success: Boolean(res?.ok), ...res }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    if (request?.action === 'PREPARE_ASSISTIVE_CART' && request?.bundle) {
+        const bundleWithStatus = { ...request.bundle, status: 'READY_FOR_CHECKOUT' };
+        handleReadyForCheckoutBundle(bundleWithStatus)
+            .then((outcome) => sendResponse({ success: Boolean(outcome?.handled), ...outcome }))
+            .catch((err) => sendResponse({ success: false, error: err.message }));
+        return true;
+    }
+    sendResponse({ success: false, error: 'UNSUPPORTED_EXTERNAL_ACTION' });
+    return false;
+}
+
+async function pullAuthSessionFromOpenWebTab(deps = {}) {
+    const tabsApi = deps.tabsApi || (typeof chrome !== 'undefined' ? chrome.tabs : null);
+    const scriptingApi = deps.scriptingApi || (typeof chrome !== 'undefined' ? chrome.scripting : null);
+    if (!tabsApi || typeof tabsApi.query !== 'function' || typeof tabsApi.sendMessage !== 'function') {
+        return { ok: false, synced: false, reason: 'TABS_API_UNAVAILABLE' };
+    }
+
+    const baseOrigin = await resolveWebDashboardBase(deps);
+    let candidateTabs = [];
+    try {
+        candidateTabs = (await tabsApi.query({ url: `${baseOrigin}/*` })) || [];
+    } catch (_) {
+        try {
+            const allTabs = (await tabsApi.query({})) || [];
+            candidateTabs = allTabs.filter((t) => String(t?.url || '').startsWith(baseOrigin));
+        } catch (__) {
+            candidateTabs = [];
+        }
+    }
+
+    if (!candidateTabs.length) {
+        return { ok: false, synced: false, reason: 'NO_VERCEL_TAB_OPEN' };
+    }
+
+    const sortedTabs = [...candidateTabs].sort((a, b) => {
+        const score = (t) => {
+            const u = String(t?.url || '');
+            let s = t?.active ? 10 : 0;
+            if (/\/(dashboard|login|riset-)/i.test(u)) s += 5;
+            return s;
+        };
+        return score(b) - score(a);
+    });
+
+    for (const tab of sortedTabs) {
+        if (!tab?.id) continue;
+        try {
+            const res = await tabsApi.sendMessage(tab.id, { action: 'PULL_WEB_AUTH_SESSION' });
+            if (res?.ok && res?.synced) {
+                return { ok: true, synced: true, tabId: tab.id, userId: res.userId || null };
+            }
+            if (res?.ok && res?.loggedIn === false) {
+                return { ok: true, synced: false, loggedIn: false, tabId: tab.id };
+            }
+        } catch (_) {
+            // Tab Vercel kemungkinan dibuka sebelum ekstensi di-reload -> suntikkan bridge secara idempoten lalu ulangi
+            if (scriptingApi && typeof scriptingApi.executeScript === 'function') {
+                try {
+                    await scriptingApi.executeScript({
+                        target: { tabId: tab.id },
+                        files: ['content/web-app-bridge.js']
+                    });
+                    await new Promise((r) => setTimeout(r, 120));
+                    const retryRes = await tabsApi.sendMessage(tab.id, { action: 'PULL_WEB_AUTH_SESSION' });
+                    if (retryRes?.ok && retryRes?.synced) {
+                        return { ok: true, synced: true, injected: true, tabId: tab.id, userId: retryRes.userId || null };
+                    }
+                    if (retryRes?.ok && retryRes?.loggedIn === false) {
+                        return { ok: true, synced: false, loggedIn: false, injected: true, tabId: tab.id };
+                    }
+                } catch (__) { }
+            }
+        }
+    }
+
+    return { ok: false, synced: false, reason: 'NO_RESPONSIVE_VERCEL_TAB' };
+}
+
 // Listener pesan eksternal dari Web App Command Center (externally_connectable)
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessageExternal?.addListener) {
     chrome.runtime.onMessageExternal.addListener((request, sender, sendResponse) => {
-        if (request?.action === 'PING_EXTENSION') {
-            if (sender?.origin) saveWebDashboardBase(sender.origin).catch(() => {});
-            sendResponse({
-                success: true,
-                version: chrome.runtime.getManifest?.().version || '1.12.0',
-                extensionId: chrome.runtime?.id || ''
-            });
-            return false;
-        }
-        if (request?.action === 'CLEAR_AUTH_SESSION' || (request?.action === 'SYNC_AUTH_SESSION' && request?.clear === true)) {
-            clearSupabaseSession()
-                .then((ok) => sendResponse({ success: ok, cleared: true }))
-                .catch((err) => sendResponse({ success: false, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'SYNC_AUTH_SESSION' && request?.session?.accessToken) {
-            const originCandidate = request.webOrigin || sender?.origin || '';
-            if (originCandidate) saveWebDashboardBase(originCandidate).catch(() => {});
-            saveSupabaseSession(request.session)
-                .then((ok) => sendResponse({ success: ok }))
-                .catch((err) => sendResponse({ success: false, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_LATEST_KEYWORD_SESSION') {
-            getKeywordSessionsForWeb({ sessionId: request.sessionId })
-                .then((res) => sendResponse({ success: res.success, session: res.latest, error: res.error }))
-                .catch((err) => sendResponse({ success: false, session: null, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_ALL_KEYWORD_SESSIONS') {
-            getKeywordSessionsForWeb({})
-                .then((res) => sendResponse({ success: res.success, sessions: res.sessions, latest: res.latest, error: res.error }))
-                .catch((err) => sendResponse({ success: false, sessions: [], error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_LATEST_PDP_AUDIT') {
-            getLatestPdpAuditForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, audit: null, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_SELLER_PROJECTS') {
-            getSellerProjectsForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, projects: [], error: err.message }));
-            return true;
-        }
-        if (request?.action === 'UPSERT_SELLER_PROJECTS') {
-            upsertSellerProjectsFromWeb(request)
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_ALL_SHOP_RESEARCH') {
-            getShopResearchForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, shops: [], error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_KEYWORD_HISTORY') {
-            getKeywordHistoryForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'UPSERT_KEYWORD_HISTORY') {
-            upsertKeywordHistoryFromWeb(request)
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_SHOP_HISTORY') {
-            getShopHistoryForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'UPSERT_SHOP_HISTORY') {
-            upsertShopHistoryFromWeb(request)
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, history: {}, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'GET_REVIEW_INTELLIGENCE') {
-            getReviewIntelligenceForWeb()
-                .then(sendResponse)
-                .catch((err) => sendResponse({ success: false, records: {}, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'UPSERT_REVIEW_INTELLIGENCE' && request?.record) {
-            upsertReviewIntelligenceForExtension(request.record)
-                .then(sendResponse)
-                .catch((err) => sendResponse({ ok: false, error: err.message }));
-            return true;
-        }
-        if (request?.action === 'PREPARE_ASSISTIVE_CART' && request?.bundle) {
-            const bundleWithStatus = { ...request.bundle, status: 'READY_FOR_CHECKOUT' };
-            handleReadyForCheckoutBundle(bundleWithStatus)
-                .then((outcome) => sendResponse({ success: Boolean(outcome?.handled), ...outcome }))
-                .catch((err) => sendResponse({ success: false, error: err.message }));
-            return true;
-        }
-        sendResponse({ success: false, error: 'UNSUPPORTED_EXTERNAL_ACTION' });
-        return false;
+        return handleWebBridgeMessage(request, sender, sendResponse);
     });
 }
 
@@ -1830,6 +3214,21 @@ if (typeof chrome !== 'undefined' && chrome.alarms?.onAlarm?.addListener) {
 // =========================================================================
 if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        if (request?.__siWebBridge === true && request?.payload && typeof request.payload === 'object') {
+            const senderUrl = String(sender?.tab?.url || '');
+            let senderOrigin = '';
+            try {
+                senderOrigin = senderUrl ? new URL(senderUrl).origin : '';
+            } catch (_) {
+                senderOrigin = '';
+            }
+            if (senderOrigin !== WEB_DASHBOARD_BASE) {
+                sendResponse({ success: false, error: 'FORBIDDEN_BRIDGE_ORIGIN' });
+                return false;
+            }
+            return handleWebBridgeMessage(request.payload, { origin: senderOrigin, tab: sender?.tab }, sendResponse);
+        }
+
         if (request.action === 'PROCESS_READY_BUNDLE') {
             handleReadyForCheckoutBundle(request.bundle)
                 .then(sendResponse)
@@ -2004,10 +3403,10 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
-        if (request.action === 'SAVE_PRODUCT_TO_PROJECT') {
+        if (request.action === 'SAVE_PRODUCT_TO_PROJECT' || request.action === 'UPSERT_SELLER_PROJECT_CLOUD') {
             saveProductToProject(request)
                 .then(sendResponse)
-                .catch(err => sendResponse({ success: false, error: err.message }));
+                .catch(err => sendResponse({ ok: false, success: false, error: err.message }));
             return true;
         }
 
@@ -2068,12 +3467,41 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
+        if (request.action === 'SYNC_AUTH_FROM_WEB_TAB') {
+            (async () => {
+                const pulled = await pullAuthSessionFromOpenWebTab();
+                const sess = await getStoredSupabaseSession();
+                const loggedIn = Boolean(sess?.accessToken && sess.accessToken !== DEV_LOCAL_BYPASS_TOKEN && sess.userId);
+                sendResponse({
+                    ok: true,
+                    pulled,
+                    session: loggedIn
+                        ? {
+                            loggedIn: true,
+                            userId: sess.userId,
+                            userEmail: sess.userEmail || '',
+                            fullName: sess.fullName || null,
+                            avatarUrl: sess.avatarUrl || null,
+                            expiresAt: sess.expiresAt || null
+                        }
+                        : { loggedIn: false }
+                });
+            })().catch((err) => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
         if (request.action === 'CLOUD_SYNC_NOW') {
             (async () => {
+                await pullAuthSessionFromOpenWebTab().catch(() => null);
+                const sess = await getStoredSupabaseSession();
+                const loggedIn = Boolean(sess?.accessToken && sess.accessToken !== DEV_LOCAL_BYPASS_TOKEN && sess.userId);
+                if (!loggedIn) {
+                    return sendResponse({ ok: false, reason: 'NOT_LOGGED_IN' });
+                }
                 const cloud = getSupabaseCloudClient();
                 if (!cloud) return sendResponse({ ok: false, error: 'CLOUD_CLIENT_UNAVAILABLE' });
                 const res = await cloud.syncAllExtensionData();
-                sendResponse(res);
+                sendResponse({ ...res, userEmail: sess.userEmail || '' });
             })().catch((err) => sendResponse({ ok: false, error: err.message }));
             return true;
         }
@@ -2177,6 +3605,69 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
             return true;
         }
 
+        if (request.action === 'HARVEST_SHOP_REVIEWS') {
+            harvestShopReviewsInBackground(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, totalCaptured: 0, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'ENRICH_PROJECT_PRODUCT_SILENT') {
+            silentEnrichProjectProductViaExa(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'ENQUEUE_PROJECT_REVIEWS') {
+            enqueueProjectReviews(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'GET_REVIEW_QUEUE_STATUS') {
+            getReviewQueueStatus()
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, status: null, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'CANCEL_REVIEW_QUEUE') {
+            cancelReviewQueue()
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, status: null, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'OPEN_PDP_AND_HARVEST_REVIEWS') {
+            openPdpAndHarvestReviews(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'GET_PENDING_PDP_HARVEST_STATUS') {
+            getPendingPdpHarvestStatus()
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, intent: null, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'SYNC_HARVESTED_PDP_REVIEWS') {
+            syncHarvestedPdpReviews(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
+        if (request.action === 'FOCUS_OR_OPEN_DASHBOARD_RISET_PRODUK') {
+            focusOrOpenDashboardRisetProduk(request)
+                .then(sendResponse)
+                .catch(err => sendResponse({ ok: false, error: err.message }));
+            return true;
+        }
+
         if (request.action === 'TRIGGER_PDP_DEEP_COMPARE') {
             (async () => {
                 try {
@@ -2251,7 +3742,25 @@ if (typeof module !== 'undefined' && module.exports) {
         upsertShopHistoryFromWeb,
         upsertReviewIntelligenceForExtension,
         getReviewIntelligenceForWeb,
-        openDashboardWithSession
+        harvestShopReviewsInBackground,
+        openDashboardWithSession,
+        handleWebBridgeMessage,
+        pullAuthSessionFromOpenWebTab,
+        isAllowedProductionWebOrigin,
+        resolveWebDashboardBase,
+        saveWebDashboardBase,
+        resolveDynamicBackendOrigin,
+        patchProjectProductReviewData,
+        silentEnrichProjectProductViaExa,
+        harvestProductReviewsViaBriefActiveTab,
+        enqueueProjectReviews,
+        getReviewQueueStatus,
+        cancelReviewQueue,
+        PENDING_PDP_HARVEST_STORAGE_KEY,
+        openPdpAndHarvestReviews,
+        getPendingPdpHarvestStatus,
+        syncHarvestedPdpReviews,
+        focusOrOpenDashboardRisetProduk
     };
 }
 

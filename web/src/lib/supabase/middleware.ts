@@ -8,10 +8,27 @@ import { NextResponse, type NextRequest } from 'next/server';
  * - Jika Supabase terkonfigurasi dan pengguna login, sesi cookie tetap disegarkan secara pasif.
  */
 export async function updateSession(request: NextRequest) {
+  // Jika OAuth code mendarat di root '/' (mis. fallback Site URL Supabase),
+  // teruskan otomatis ke '/auth/callback' pada host publik agar login tidak terputus.
+  if (request.nextUrl.pathname === '/' && request.nextUrl.searchParams.has('code')) {
+    const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+    const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+    const targetUrl = request.nextUrl.clone();
+    targetUrl.pathname = '/auth/callback';
+    if (!targetUrl.searchParams.has('next')) {
+      targetUrl.searchParams.set('next', '/dashboard');
+    }
+    if (forwardedHost && !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(forwardedHost)) {
+      const proto = forwardedProto === 'http' || forwardedProto === 'https' ? forwardedProto : 'https';
+      return NextResponse.redirect(`${proto}://${forwardedHost}${targetUrl.pathname}${targetUrl.search}`);
+    }
+    return NextResponse.redirect(targetUrl);
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim();
   if (!url || !anonKey) {
     return supabaseResponse;
   }

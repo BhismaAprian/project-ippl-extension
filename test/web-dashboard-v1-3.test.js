@@ -37,7 +37,7 @@ test('v1.3.0 T7.2: Service Worker bridge (openDashboardWithSession, getKeywordSe
     );
     assert.equal(nav.ok, true);
     assert.equal(nav.tabId, 901);
-    assert.ok(openedUrls[0].startsWith('http://localhost:3001/seller/market-research?'));
+    assert.ok(openedUrls[0].startsWith('https://shopping-intelligence-pi.vercel.app/seller/market-research?'));
     assert.ok(openedUrls[0].includes('source=extension'));
     assert.ok(openedUrls[0].includes('extId=exttestid123456'));
     assert.ok(openedUrls[0].includes('session=shopee%3A%3Ahijab+voal') || openedUrls[0].includes('session=shopee%3A%3Ahijab%20voal'));

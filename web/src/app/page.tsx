@@ -1,543 +1,580 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
-  ArrowUpRight,
   Check,
-  FolderKanban,
-  Search
+  ChevronDown,
+  Chrome,
+  ShieldCheck
 } from 'lucide-react';
-import {
-  computeDashboardKpis,
-  evaluateSellerProductVerdict,
-  formatRp,
-  formatShortRp
-} from '@/lib/market-analytics';
-import { useUserRole } from '@/components/RoleContext';
-import { useWorkspace } from '@/components/WorkspaceContext';
-import { MarketplaceBadge } from '@/components/MarketplaceBadge';
-import { ProductThumbnail } from '@/components/ProductThumbnail';
-import { LedgerPagination, paginateItems } from '@/components/LedgerPagination';
-import {
-  AnalyticsPillBarChart,
-  MarketplaceSegmentedRing,
-  SegmentedCapsuleMeter,
-  type MarketplaceSliceItem
-} from '@/components/BentoCharts';
+import { EditorialReveal } from '@/components/EditorialMotion';
+import { HeroInteractiveSandbox } from '@/components/HeroInteractiveSandbox';
+import { CHROME_WEB_STORE_URL } from '@/lib/extension-bridge';
 
-export default function CommandCenterDashboardPage() {
-  const router = useRouter();
-  const { role } = useUserRole();
-  const {
-    authUser,
-    sessions,
-    activeSession,
-    setActiveSessionId,
-    projects,
-    shops,
-    pdpAudit,
-    extensionStatus,
-    setActivePageContext
-  } = useWorkspace();
+const MARKETPLACES = [
+  { name: 'Shopee', color: '#EE4D2D' },
+  { name: 'Tokopedia', color: '#00AA5B' },
+  { name: 'Lazada', color: '#0F146D' },
+  { name: 'Blibli', color: '#0086CA' }
+];
 
-  const [sessionSearch, setSessionSearch] = useState('');
-  const [sessionPage, setSessionPage] = useState(1);
-  const [sessionPageSize, setSessionPageSize] = useState(8);
-  const [activeHomeTab, setActiveHomeTab] = useState<'overview' | 'sessions'>('overview');
+const WORKFLOW_STEPS = [
+  {
+    num: '01',
+    title: 'Buka Shopee, Tokopedia, Lazada, atau Blibli',
+    shortDesc: 'Jelajahi halaman pencarian kata kunci, detail produk, atau profil toko seperti biasa.',
+    previewEyebrow: 'Deteksi Halaman Otomatis',
+    previewTitle: 'Overlay Ringan di Dalam Halaman Marketplace',
+    previewCaption:
+      'Ekstensi otomatis mengenali apakah Anda membuka halaman Pencarian (SRP), Produk (PDP), atau Toko, lalu menampilkan tombol aksi tanpa merusak tampilan asli.',
+    previewMetrics: [
+      { label: 'Mode Aktif', value: 'SRP · PDP · Toko' },
+      { label: 'Kepatuhan Keamanan', value: 'Pasif & Non-Evasion' },
+      { label: 'Akses Password', value: '0% (Zero PII)' }
+    ]
+  },
+  {
+    num: '02',
+    title: 'Panen 200+ Produk & Ulasan Bintang 1-5 dalam 1 Klik',
+    shortDesc: 'Kumpulkan data harga, estimasi omzet, stok habis, dan keluhan pembeli secara sopan.',
+    previewEyebrow: 'Ekstraksi Terstruktur',
+    previewTitle: 'Panen Katalog & Ulasan Pembeli Tanpa Salin Manual',
+    previewCaption:
+      'Satu klik mengumpulkan hingga 200+ produk organik (bebas iklan), mendeteksi SKU habis stok, dan merekam ulasan bintang 1 sampai 5 beserta nama produknya.',
+    previewMetrics: [
+      { label: 'Kapasitas Panen', value: 'Hingga 200+ SKU' },
+      { label: 'Filter Ulasan', value: 'Bintang 1-2 & 4-5' },
+      { label: 'Jeda Sopan', value: 'Berhenti Saat CAPTCHA' }
+    ]
+  },
+  {
+    num: '03',
+    title: 'Bedah Profit, Judul SEO & Strategi di Web Dashboard',
+    shortDesc: 'Validasi margin HPP, susun judul 95-255 karakter, dan bandingkan 2 toko secara adil.',
+    previewEyebrow: 'Keputusan Berbasis Bukti',
+    previewTitle: 'Command Center Penjual & Pembeli',
+    previewCaption:
+      'Seluruh hasil panen langsung tersinkronisasi ke Web Dashboard untuk menghitung Break-Even ROAS, Peringatan Harga AI, Duel 2 Toko (VS), dan Audit Keluhan.',
+    previewMetrics: [
+      { label: 'Kalkulator HPP', value: 'Margin & Break-Even ROAS' },
+      { label: 'Builder Judul', value: '95 - 255 Karakter SEO' },
+      { label: 'Penyimpanan', value: 'Lokal atau Cloud RLS' }
+    ]
+  }
+];
 
-  const activeKpis = useMemo(
-    () => computeDashboardKpis(activeSession?.items || [], activeSession?.excludedIds || []),
-    [activeSession]
-  );
+const SELLER_CAPABILITIES = [
+  {
+    tag: 'Riset Pasar',
+    title: 'Riset Pasar 200+ SKU & Skor Peluang Awam',
+    desc: 'Pantau besar pasar 30 hari, tingkat monopoli Top-3, peluang toko baru, dan pita harga paling banyak terjual dalam 1 layar.'
+  },
+  {
+    tag: 'Riset Toko',
+    title: 'Riset Toko Kompetitor + Out-of-Stock Sniper',
+    desc: 'Bedah omzet bulanan toko pesaing, ketergantungan Pareto 80/20, ulasan toko bintang 1-5, dan incar produk laris yang sedang habis stok.'
+  },
+  {
+    tag: 'Head-to-Head',
+    title: 'Duel Bandingkan 2 Toko (VS)',
+    desc: 'Bandingkan 2 toko atau 2 kata kunci secara adil lewat 7 metrik inti termasuk rata-rata omzet per produk.'
+  },
+  {
+    tag: 'Optimasi Listing',
+    title: 'Pengaturan Generate Judul SEO (95-255 Karakter) & Harga P25-Median',
+    desc: 'Ekstrak kata kunci frekuensi tinggi kompetitor, pilih kata utama di posisi terdepan, dan cek rekomendasi harga kompetitif.'
+  },
+  {
+    tag: 'Unit Ekonomi',
+    title: 'Kalkulator HPP, Margin & Break-Even ROAS',
+    desc: 'Hitung profit bersih setelah biaya admin marketplace dan dapatkan peringatan otomatis jika harga jual overpriced.'
+  }
+];
 
-  const totalSavedProducts = useMemo(
-    () => projects.reduce((acc, p) => acc + (p.products?.length || 0), 0),
-    [projects]
-  );
+const BUYER_CAPABILITIES = [
+  {
+    title: 'Audit Kelayakan Produk (LAYAK BELI / PERLU CEK / TUNDA)',
+    desc: 'Penilaian objektif dari kewajaran harga (40%), kualitas ulasan (40%), dan kejelasan garansi (20%).'
+  },
+  {
+    title: 'Deteksi Varian Aksesoris Jebakan',
+    desc: 'Pisahkan produk utama dari iklan aksesoris murah agar perbandingan harga tidak menyesatkan.'
+  },
+  {
+    title: 'Review Audit Studio (Keluhan Bintang 1-2)',
+    desc: 'Sorot keluhan berulang per varian dan aspek kualitas, pengiriman, serta kemasan sebelum membeli.'
+  },
+  {
+    title: 'Pembanding Harga 4 Marketplace',
+    desc: 'Bandingkan penawaran serupa lintas Shopee, Tokopedia, Lazada, dan Blibli lengkap dengan selisih Rupiah.'
+  },
+  {
+    title: 'Keranjang Asistif Tanpa Auto-Checkout',
+    desc: 'Susun daftar belanja rapi tanpa bot transaksi otomatis; keputusan checkout 100% di tangan Anda.'
+  }
+];
 
-  useEffect(() => {
-    setSessionPage(1);
-  }, [sessionSearch, sessionPageSize, sessions.length]);
+const FREE_PLAN_ITEMS = [
+  'Mode Tamu lokal tanpa wajib membuat akun',
+  'Riset Pasar hingga 40 produk per sesi',
+  'Maksimal 2 folder Riset Produk',
+  'Audit Kelayakan Beli & perbandingan 4 marketplace dasar',
+  'Kalkulator HPP, margin profit & Break-Even ROAS'
+];
 
-  useEffect(() => {
-    setActivePageContext({
-      pageType: 'dashboard',
-      role,
-      keyword: activeSession?.keyword || '',
-      kpis: activeKpis,
-      projectCount: projects.length,
-      totalSavedProducts,
-      shopCount: shops.length
-    });
-  }, [role, activeSession?.keyword, activeKpis, projects.length, totalSavedProducts, shops.length, setActivePageContext]);
+const PRO_PLAN_ITEMS = [
+  'Panen Riset Pasar mendalam hingga 200+ SKU per sesi',
+  'Folder Riset Produk tanpa batas',
+  'Generator Judul SEO (95-255 char) & 5 USP AI penuh',
+  'Duel Bandingkan 2 Toko (VS) & arsip ulasan toko lengkap',
+  'Sinkronisasi Supabase Cloud penuh lintas perangkat'
+];
 
-  const mpBreakdown = useMemo(() => {
-    const counts: Record<'shopee' | 'tokopedia' | 'lazada' | 'blibli', number> = {
-      shopee: 0,
-      tokopedia: 0,
-      lazada: 0,
-      blibli: 0
-    };
-    const revs: Record<'shopee' | 'tokopedia' | 'lazada' | 'blibli', number> = {
-      shopee: 0,
-      tokopedia: 0,
-      lazada: 0,
-      blibli: 0
-    };
+const FAQ_ITEMS = [
+  {
+    q: 'Apakah Shopping Intelligence bisa langsung dipakai tanpa login?',
+    a: 'Bisa. Anda dapat langsung membuka Dashboard dalam Mode Tamu tanpa akun. Seluruh data riset disimpan secara lokal di peramban (localStorage dan chrome.storage.local). Login Google bersifat opsional bila Anda ingin sinkronisasi cloud antar perangkat.'
+  },
+  {
+    q: 'Apakah privasi data dan akun marketplace saya aman?',
+    a: 'Aman. Ekstensi hanya membaca informasi publik pada halaman produk, pencarian, atau toko yang Anda buka secara eksplisit. Ekstensi tidak membaca cookie sesi marketplace, kata sandi, atau data pembayaran, dan tidak pernah menjual data ke pihak ketiga. Seluruh rincian tersedia di halaman Kebijakan Privasi.'
+  },
+  {
+    q: 'Bagaimana ekstensi menjaga batas aman rate-limit marketplace?',
+    a: 'Setiap pemindaian halaman dan ulasan menggunakan jeda sopan (800 sampai 1500 ms), berjalan di bawah batas waktu keras, tidak pernah melakukan bypass CAPTCHA (kepatuhan ADR-08), dan berhenti otomatis jika platform menampilkan tantangan keamanan.'
+  }
+];
 
-    for (const s of sessions) {
-      const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
-      const mp =
-        s.marketplace === 'tokopedia' || s.marketplace === 'lazada' || s.marketplace === 'blibli'
-          ? s.marketplace
-          : 'shopee';
-      counts[mp] += sk.totalAnalyzed || s.items?.length || 0;
-      revs[mp] += sk.marketSizeEst30d || 0;
-    }
-
-    const items: MarketplaceSliceItem[] = [
-      { key: 'shopee', label: 'Shopee', count: counts.shopee, revenueIdr: revs.shopee },
-      { key: 'tokopedia', label: 'Tokopedia', count: counts.tokopedia, revenueIdr: revs.tokopedia },
-      { key: 'lazada', label: 'Lazada', count: counts.lazada, revenueIdr: revs.lazada },
-      { key: 'blibli', label: 'Blibli', count: counts.blibli, revenueIdr: revs.blibli }
-    ];
-
-    const totalRev = Object.values(revs).reduce((a, b) => a + b, 0);
-    return { items, totalRev };
-  }, [sessions]);
-
-  const pillBars = useMemo(() => {
-    return sessions.slice(0, 6).map((s) => {
-      const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
-      return {
-        key: s.id,
-        label: s.keyword,
-        value: sk.marketSizeEst30d,
-        formatted: formatShortRp(sk.marketSizeEst30d)
-      };
-    });
-  }, [sessions]);
-
-  const projectSummaries = useMemo(() => {
-    return projects.slice(0, 3).map((proj) => {
-      const list = proj.products || [];
-      const prices = list.map((p) => Number(p.price) || 0).filter((p) => p > 0);
-      const minP = prices.length > 0 ? Math.min(...prices) : null;
-      const officialCount = list.filter((p) => p.isOfficial).length;
-      const officialShare = list.length > 0 ? (officialCount / list.length) * 100 : 0;
-
-      let goCount = 0;
-      let estRev = 0;
-      for (const item of list) {
-        const res = evaluateSellerProductVerdict(item, {
-          marketOfficialSharePct: officialShare,
-          marketMinPrice: minP
-        });
-        if (res.verdict === 'GO') goCount += 1;
-        estRev += Number(item.monthlyRevenueEst) || 0;
-      }
-
-      const goPct = list.length > 0 ? Math.round((goCount / list.length) * 100) : 0;
-      const cover = list.find((p) => p.storedImageUrl || p.imageUrl) || list[0] || null;
-      return {
-        project: proj,
-        count: list.length,
-        goPct,
-        estRev,
-        cover
-      };
-    });
-  }, [projects]);
-
-  const readinessTasks = useMemo(
-    () => [
-      {
-        label: 'Hubungkan ekstensi Chrome',
-        meta: extensionStatus.connected ? `Aktif v${extensionStatus.version || '1.12'}` : 'Buka halaman toko/pencarian',
-        done: extensionStatus.connected,
-        href: '/settings/api'
-      },
-      {
-        label: 'Panen sesi riset kata kunci',
-        meta: `${sessions.length} sesi tersimpan`,
-        done: sessions.length > 0,
-        href: '/riset-pasar'
-      },
-      {
-        label: 'Simpan kandidat ke folder produk',
-        meta: `${totalSavedProducts} SKU tersimpan`,
-        done: totalSavedProducts > 0,
-        href: '/riset-produk'
-      },
-      {
-        label: 'Analisa katalog toko kompetitor',
-        meta: `${shops.length} toko dianalisa`,
-        done: shops.length > 0,
-        href: '/riset-toko'
-      },
-      {
-        label: 'Cek kelayakan produk pembeli',
-        meta: pdpAudit?.product ? pdpAudit.product.title.slice(0, 28) : 'Belum ada audit PDP',
-        done: Boolean(pdpAudit?.product),
-        href: '/assistant'
-      }
-    ],
-    [extensionStatus.connected, extensionStatus.version, sessions.length, totalSavedProducts, shops.length, pdpAudit?.product]
-  );
-
-  const completedTasks = readinessTasks.filter((t) => t.done).length;
-
-  const filteredSessions = useMemo(() => {
-    const q = sessionSearch.trim().toLowerCase();
-    if (!q) return sessions;
-    return sessions.filter(
-      (s) => s.keyword.toLowerCase().includes(q) || s.marketplace.toLowerCase().includes(q)
-    );
-  }, [sessions, sessionSearch]);
-
-  const { pageItems: pagedSessions, safePage } = useMemo(
-    () => paginateItems(filteredSessions, sessionPage, sessionPageSize),
-    [filteredSessions, sessionPage, sessionPageSize]
-  );
+export default function LandingPage() {
+  const [activeStepIdx, setActiveStepIdx] = useState(0);
+  const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const activeStep = WORKFLOW_STEPS[activeStepIdx] || WORKFLOW_STEPS[0];
 
   return (
-    <div className="space-y-6">
-      {/* Compact Header Strip (No Eyebrow Above H1) */}
-      <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-0.5">
-          <h1 className="text-[28px] sm:text-[34px] font-medium text-[#161615] tracking-[-0.03em] leading-tight">
-            Ringkasan
-          </h1>
-          <p className="text-sm text-[#52524C]">
-            Halo {authUser?.fullName || (role === 'seller' ? 'Penjual' : 'Pembeli')}, pantau hasil riset pasar, folder produk, dan toko pesaing dari sini.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <div
-            role="tablist"
-            aria-label="Tampilan Ringkasan"
-            className="inline-flex items-center p-1 rounded-full bg-white border border-[#E7E6E1]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeHomeTab === 'overview'}
-              onClick={() => setActiveHomeTab('overview')}
-              className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                activeHomeTab === 'overview'
-                  ? 'bg-[#161615] text-white'
-                  : 'text-[#52524C] hover:text-[#161615]'
-              }`}
-            >
-              Ringkasan Visual
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeHomeTab === 'sessions'}
-              onClick={() => setActiveHomeTab('sessions')}
-              className={`min-h-[36px] px-4 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                activeHomeTab === 'sessions'
-                  ? 'bg-[#161615] text-white'
-                  : 'text-[#52524C] hover:text-[#161615]'
-              }`}
-            >
-              Daftar Sesi ({sessions.length})
-            </button>
-          </div>
-          <Link href="/riset-pasar" className="btn-primary text-xs min-h-[42px]">
-            <span>Buka Riset Pasar</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+    <div className="min-h-screen bg-[#F4F4F2] text-[#1A1918]">
+      {/* Sticky Editorial Navbar */}
+      <header className="sticky top-0 z-30 border-b border-[#E6E6E0] bg-[#F4F4F2]/95 backdrop-blur">
+        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <Link href="/" className="inline-flex items-center gap-2.5 shrink-0">
+            <img
+              src="/logo.jpeg"
+              alt="Logo Shopping Intelligence"
+              width={32}
+              height={32}
+              className="w-8 h-8 rounded-full object-cover border border-[#E6E6E0]"
+            />
+            <span className="font-bold text-sm sm:text-base tracking-tight text-[#1A1918]">
+              Shopping Intelligence
+            </span>
           </Link>
+
+          <nav aria-label="Navigasi publik" className="hidden md:flex items-center gap-6 text-xs font-semibold text-[#52524C]">
+            <a href="#simulasi" className="hover:text-[#1A1918] transition-colors">Simulasi</a>
+            <a href="#cara-kerja" className="hover:text-[#1A1918] transition-colors">Cara Kerja</a>
+            <a href="#fitur" className="hover:text-[#1A1918] transition-colors">Fitur Penjual &amp; Pembeli</a>
+            <a href="#paket" className="hover:text-[#1A1918] transition-colors">Paket</a>
+          </nav>
+
+          <div className="flex items-center gap-2">
+            <Link href="/dashboard" className="btn-secondary text-xs min-h-[38px] px-4">
+              Buka Dashboard
+            </Link>
+            <a
+              href={CHROME_WEB_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-primary text-xs min-h-[38px] px-4 hidden sm:inline-flex"
+            >
+              <Chrome className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Pasang Ekstensi Chrome</span>
+            </a>
+          </div>
         </div>
-      </section>
+      </header>
 
-      {activeHomeTab === 'overview' ? (
-        <>
-          {/* Main Asymmetric 12-Col Workspace (Focused 1-Viewport View) */}
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            <div className="lg:col-span-8 grid grid-cols-1 md:grid-cols-12 gap-5">
-              <div className="md:col-span-7">
-                <AnalyticsPillBarChart
-                  title="Statistik Omzet Pasar"
-                  subtitle="Estimasi penjualan bulanan dari sesi kata kunci tersimpan"
-                  highlightValue={
-                    activeSession
-                      ? `${activeKpis.opportunityScore}/100`
-                      : `${sessions.length} Sesi`
-                  }
-                  highlightCaption={
-                    activeSession
-                      ? `Skor peluang "${activeSession.keyword}" dengan harga median ${formatRp(activeKpis.medianPrice)}`
-                      : 'Buka pencarian Shopee, Tokopedia, Lazada, atau Blibli lalu klik panen di ekstensi.'
-                  }
-                  bars={pillBars}
-                  actionSlot={
-                    <Link
-                      href="/riset-pasar"
-                      className="px-3 py-1.5 rounded-full border border-[#E7E6E1] bg-[#F7F7F5] hover:border-[#161615] text-[11px] font-semibold text-[#161615] shrink-0"
-                    >
-                      Detail
-                    </Link>
-                  }
-                  emptyMessage="Belum ada sesi kata kunci. Kumpulkan data lewat pencarian marketplace di Chrome Extension."
-                />
-              </div>
-
-              <div className="md:col-span-5">
-                <MarketplaceSegmentedRing
-                  items={mpBreakdown.items}
-                  title="Sebaran Marketplace"
-                  subtitle="Proporsi produk riset antar kanal"
-                  totalLabel="Produk"
-                  headerAction={
-                    <Link
-                      href="/riset-pasar"
-                      aria-label="Buka rincian sebaran pasar"
-                      className="w-9 h-9 rounded-full border border-[#E7E6E1] bg-white hover:border-[#161615] inline-flex items-center justify-center text-[#161615] shrink-0"
-                    >
-                      <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
-                    </Link>
-                  }
-                />
-              </div>
+      {/* Hero Section (Asymmetric 7:5 + Interactive Live Sandbox) */}
+      <section id="simulasi" className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Left 7 Columns */}
+          <EditorialReveal delayMs={0} className="lg:col-span-7 space-y-6 lg:pt-3">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-[#E6E6E0] text-xs font-semibold text-[#1A1918]">
+              <span className="w-2 h-2 rounded-full bg-[#D44318]" aria-hidden="true" />
+              <span>Chrome Extension MV3 + Web Command Center</span>
             </div>
 
-            {/* Right 4 Cols: Standalone Carbon Readiness Checklist (Calm Anchor) */}
-            <div className="lg:col-span-4 carbon-focus-card p-5 sm:p-6 flex flex-col justify-between gap-4">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-white">Kesiapan Data Riset</h2>
-                  <p className="text-[11px] text-white/65 mt-0.5">Progres sumber data aktif</p>
-                </div>
-                <span className="text-xs font-semibold text-white/85 tabular-nums px-2.5 py-1 rounded-full bg-white/10">
-                  {completedTasks}/{readinessTasks.length}
+            <h1 className="text-3xl sm:text-4xl lg:text-[48px] font-bold tracking-[-0.03em] leading-[1.09] text-[#1A1918]">
+              Pahami Pasar Sebelum Jualan. Cek Kelayakan Sebelum Checkout.
+            </h1>
+
+            <p className="text-sm sm:text-base text-[#52524C] leading-relaxed max-w-xl">
+              Satu ruang kerja editorial untuk memanen data pasar, membedah toko pesaing, membaca keluhan bintang 1 sampai 5, dan membandingkan harga secara akurat lintas{' '}
+              <strong className="font-semibold text-[#1A1918]">Shopee, Tokopedia, Lazada, dan Blibli</strong>.
+            </p>
+
+            {/* Official 4-Marketplace Brand Strip */}
+            <div className="flex flex-wrap items-center gap-2">
+              {MARKETPLACES.map((m) => (
+                <span
+                  key={m.name}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] bg-white border border-[#E6E6E0] text-xs font-semibold text-[#1A1918]"
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: m.color }} aria-hidden="true" />
+                  <span>{m.name}</span>
                 </span>
-              </div>
-
-              <div className="space-y-2">
-                {readinessTasks.map((task) => (
-                  <Link
-                    key={task.label}
-                    href={task.href}
-                    className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-[14px] bg-white/[0.06] hover:bg-white/[0.11] transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-white truncate">{task.label}</div>
-                      <div className="text-[11px] text-white/65 truncate">{task.meta}</div>
-                    </div>
-                    <span
-                      aria-hidden="true"
-                      className={`w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0 ${
-                        task.done
-                          ? 'bg-[#E8531D] text-white'
-                          : 'border border-white/25 bg-transparent'
-                      }`}
-                    >
-                      {task.done && <Check className="w-3 h-3" />}
-                    </span>
-                  </Link>
-                ))}
-              </div>
+              ))}
             </div>
-          </section>
 
-          {/* Row 2: Folder Riset Produk (Compact 3-Col Row) */}
-          <section className="ledger-card p-5 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-semibold text-[#161615] tracking-tight">
-                  Folder Riset Produk
-                </h2>
-                <p className="text-xs text-[#52524C] mt-0.5 tabular-nums">
-                  {projects.length} folder · {totalSavedProducts} produk kandidat tersimpan
-                </p>
-              </div>
-              <Link
-                href="/riset-produk"
-                className="btn-secondary text-xs min-h-[38px] px-3.5 py-1.5"
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <a
+                href={CHROME_WEB_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-primary text-sm min-h-[46px] px-6"
               >
-                <FolderKanban className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Kelola Semua</span>
+                <Chrome className="w-4 h-4" aria-hidden="true" />
+                <span>Pasang Ekstensi Gratis</span>
+              </a>
+              <Link href="/dashboard" className="btn-secondary text-sm min-h-[46px] px-5">
+                <span>Coba Dashboard Sekarang</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
             </div>
 
-            {projectSummaries.length === 0 ? (
-              <div className="ledger-subcard p-6 text-center space-y-2">
-                <p className="text-xs text-[#52524C]">
-                  Belum ada folder riset produk. Simpan produk pesaing lewat tombol + Riset Produk untuk membandingkan margin dan keluhan.
-                </p>
-                <Link href="/riset-produk" className="btn-primary text-xs min-h-[38px]">
-                  + Buat Folder Pertama
+            {/* 3 Tabular Proof Numbers */}
+            <div className="grid grid-cols-3 gap-3 pt-4 border-t border-[#E6E6E0] max-w-lg">
+              <div>
+                <div className="text-xl sm:text-2xl display-num text-[#1A1918]">4 Marketplace</div>
+                <div className="text-[11px] text-[#52524C] mt-0.5">Shopee, Tokped, Lazada, Blibli</div>
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl display-num text-[#1A1918]">200+ Produk</div>
+                <div className="text-[11px] text-[#52524C] mt-0.5">Kapasitas panen per sesi</div>
+              </div>
+              <div>
+                <div className="text-xl sm:text-2xl display-num text-[#1A1918]">0 Auto-Checkout</div>
+                <div className="text-[11px] text-[#52524C] mt-0.5">100% kendali pengguna</div>
+              </div>
+            </div>
+          </EditorialReveal>
+
+          {/* Right 5 Columns: Interactive Live Sandbox */}
+          <EditorialReveal delayMs={120} className="lg:col-span-5">
+            <HeroInteractiveSandbox />
+          </EditorialReveal>
+        </div>
+      </section>
+
+      {/* Strip Cara Kerja 3 Langkah Interaktif (Asymmetric 4:8) */}
+      <section id="cara-kerja" className="border-t border-[#E6E6E0] bg-white py-14 lg:py-20">
+        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <EditorialReveal className="max-w-2xl space-y-2">
+            <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#D44318]">
+              Cara Kerja 3 Langkah
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#1A1918] tracking-[-0.025em]">
+              Alur Kerja Nyata dari Tab Marketplace ke Keputusan Terukur
+            </h2>
+          </EditorialReveal>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* Left 4 Cols: Interactive Step Buttons */}
+            <div className="lg:col-span-4 space-y-2.5" role="tablist" aria-label="Langkah cara kerja">
+              {WORKFLOW_STEPS.map((step, idx) => {
+                const active = idx === activeStepIdx;
+                return (
+                  <button
+                    key={step.num}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setActiveStepIdx(idx)}
+                    className={`w-full text-left p-4 rounded-[16px] border transition-all ${
+                      active
+                        ? 'bg-[#F9F9F7] border-[#1A1918] border-l-[3px] border-l-[#D44318]'
+                        : 'bg-white border-[#E6E6E0] hover:border-[#1A1918]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`inline-flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold tabular-nums shrink-0 ${
+                          active ? 'bg-[#1A1918] text-white' : 'bg-[#F4F4F2] text-[#52524C]'
+                        }`}
+                      >
+                        {step.num}
+                      </span>
+                      <div className="space-y-1 min-w-0">
+                        <div className="text-sm font-bold text-[#1A1918] leading-snug">{step.title}</div>
+                        <p className="text-xs text-[#52524C] leading-relaxed">{step.shortDesc}</p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Right 8 Cols: Active Step Live Workflow Preview */}
+            <EditorialReveal delayMs={80} className="lg:col-span-8">
+              <div className="h-full bg-[#F9F9F7] border border-[#E6E6E0] rounded-[18px] p-6 sm:p-7 flex flex-col justify-between gap-6">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#D44318]">
+                      Langkah {activeStep.num} · {activeStep.previewEyebrow}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#52524C] tabular-nums">
+                      {activeStepIdx + 1} / {WORKFLOW_STEPS.length}
+                    </span>
+                  </div>
+                  <h3 className="text-xl sm:text-2xl font-bold text-[#1A1918] tracking-[-0.02em]">
+                    {activeStep.previewTitle}
+                  </h3>
+                  <p className="text-sm text-[#52524C] leading-relaxed max-w-2xl">
+                    {activeStep.previewCaption}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {activeStep.previewMetrics.map((metric) => (
+                    <div
+                      key={metric.label}
+                      className="bg-white border border-[#E6E6E0] rounded-[12px] p-4 space-y-1"
+                    >
+                      <div className="text-[11px] font-medium text-[#52524C]">{metric.label}</div>
+                      <div className="text-sm font-bold text-[#1A1918] tabular-nums">{metric.value}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between pt-3 border-t border-[#E6E6E0] text-xs">
+                  <span className="text-[#52524C]">
+                    Semua fitur berjalan lokal di Mode Tamu tanpa kartu kredit.
+                  </span>
+                  <Link
+                    href="/dashboard"
+                    className="font-semibold text-[#1A1918] hover:text-[#D44318] inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>Coba di Dashboard</span>
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
+                </div>
+              </div>
+            </EditorialReveal>
+          </div>
+        </div>
+      </section>
+
+      {/* Bento Grid Kapabilitas Nyata (Asymmetric 7:5 - Penjual vs Pembeli) */}
+      <section id="fitur" className="py-14 lg:py-20">
+        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          <EditorialReveal className="max-w-2xl space-y-2">
+            <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#D44318]">
+              Fitur Penjual &amp; Pembeli
+            </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-[#1A1918] tracking-[-0.025em]">
+              Kapabilitas Nyata v1.12.0 Tanpa Fitur Kosong
+            </h2>
+          </EditorialReveal>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Blok Penjual (7 Cols) */}
+            <EditorialReveal delayMs={0} className="lg:col-span-7 bg-white border border-[#E6E6E0] border-l-[3px] border-l-[#D44318] rounded-[18px] p-6 sm:p-7 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E6E6E0]">
+                <div>
+                  <h3 className="text-lg font-bold text-[#1A1918]">Untuk Penjual &amp; Riset Pasar</h3>
+                  <p className="text-xs text-[#52524C] mt-0.5">
+                    Validasi niche, bedah katalog pesaing, dan jaga profitabilitas iklan
+                  </p>
+                </div>
+                <Link href="/riset-pasar" className="btn-secondary text-xs min-h-[36px] px-3.5">
+                  Buka Riset Pasar
                 </Link>
               </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                {projectSummaries.map((entry) => {
-                  const tone =
-                    entry.goPct >= 60 ? 'vermilion' : entry.goPct >= 30 ? 'amber' : 'carbon';
-                  return (
-                    <Link
-                      key={entry.project.id}
-                      href="/riset-produk"
-                      className="ledger-subcard p-4 hover:border-[#161615] transition-colors flex flex-col justify-between gap-3"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <ProductThumbnail
-                          storedImageUrl={entry.cover?.storedImageUrl}
-                          imageUrl={entry.cover?.imageUrl}
-                          title={entry.project.name}
-                          marketplace={entry.cover?.marketplace || 'shopee'}
-                          size="sm"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm font-semibold text-[#161615] truncate">
-                            {entry.project.name}
-                          </div>
-                          <div className="text-[11px] text-[#52524C] tabular-nums">
-                            {entry.count} produk · ~{formatShortRp(entry.estRev)}/bln
-                          </div>
-                        </div>
-                      </div>
 
-                      <div className="space-y-1">
-                        <div className="text-[11px] text-[#52524C]">Rasio Layak Jual (GO)</div>
-                        <SegmentedCapsuleMeter
-                          percent={entry.goPct}
-                          segments={12}
-                          tone={tone}
-                          rightLabel={`${entry.goPct}%`}
-                        />
-                      </div>
-                    </Link>
-                  );
-                })}
+              <div className="divide-y divide-[#E6E6E0]">
+                {SELLER_CAPABILITIES.map((cap) => (
+                  <div key={cap.title} className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-[8px] bg-[#F9F9F7] border border-[#E6E6E0] text-[10px] font-bold uppercase tracking-wide text-[#52524C] shrink-0 sm:w-28 justify-center">
+                      {cap.tag}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold text-[#1A1918]">{cap.title}</div>
+                      <p className="text-xs text-[#52524C] mt-0.5 leading-relaxed">{cap.desc}</p>
+                    </div>
+                  </div>
+                ))}
               </div>
-            )}
-          </section>
-        </>
-      ) : (
-        /* Dedicated Sessions Table Tab */
-        <section className="ledger-card p-5 sm:p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-[#161615] tracking-tight">
-              Daftar Sesi Riset Pasar ({filteredSessions.length})
-            </h2>
-            <p className="text-xs text-[#52524C] mt-0.5">
-              Klik kata kunci untuk membuka grafik pita harga dan tabel produk lengkapnya.
-            </p>
+            </EditorialReveal>
+
+            {/* Blok Pembeli (5 Cols) */}
+            <EditorialReveal delayMs={120} className="lg:col-span-5 bg-white border border-[#E6E6E0] rounded-[18px] p-6 sm:p-7 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[#E6E6E0]">
+                <div>
+                  <h3 className="text-lg font-bold text-[#1A1918]">Untuk Pembeli Cerdas</h3>
+                  <p className="text-xs text-[#52524C] mt-0.5">
+                    Cek kelayakan harga, ulasan negatif, dan garansi asli
+                  </p>
+                </div>
+                <Link href="/assistant" className="btn-secondary text-xs min-h-[36px] px-3.5">
+                  Cek Pembeli
+                </Link>
+              </div>
+
+              <div className="space-y-3.5">
+                {BUYER_CAPABILITIES.map((cap, idx) => (
+                  <div key={cap.title} className="p-3.5 rounded-[12px] bg-[#F9F9F7] border border-[#E6E6E0] space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-bold text-[#D44318] tabular-nums">0{idx + 1}</span>
+                      <div className="text-xs font-bold text-[#1A1918]">{cap.title}</div>
+                    </div>
+                    <p className="text-xs text-[#52524C] leading-relaxed">{cap.desc}</p>
+                  </div>
+                ))}
+              </div>
+            </EditorialReveal>
+          </div>
+        </div>
+      </section>
+
+      {/* Section Paket Penggunaan (#paket & #harga) + FAQ */}
+      <section id="paket" className="border-t border-[#E6E6E0] bg-white py-14 lg:py-20">
+        <div id="harga" className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 space-y-12">
+          <div className="space-y-8">
+            <EditorialReveal className="max-w-2xl space-y-2">
+              <div className="text-xs font-bold uppercase tracking-[0.08em] text-[#D44318]">
+                Paket Penggunaan
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold text-[#1A1918] tracking-[-0.025em]">
+                Mulai Gratis di Mode Tamu, Siap Skala Saat Dibutuhkan
+              </h2>
+            </EditorialReveal>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
+              <EditorialReveal delayMs={0} className="bg-[#F9F9F7] border border-[#E6E6E0] rounded-[18px] p-6 flex flex-col justify-between gap-6 editorial-card-lift">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-base font-bold text-[#1A1918]">Paket Gratis</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white border border-[#E6E6E0] text-[11px] font-semibold text-[#52524C]">
+                      Mode Tamu &amp; Riset Dasar
+                    </span>
+                  </div>
+                  <div className="text-3xl display-num text-[#1A1918]">
+                    Rp 0 <span className="text-xs text-[#52524C] font-medium">/ selamanya</span>
+                  </div>
+                  <ul className="space-y-2.5 text-xs text-[#52524C]">
+                    {FREE_PLAN_ITEMS.map((item) => (
+                      <li key={item} className="flex items-start gap-2">
+                        <Check className="w-4 h-4 text-[#1A1918] shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Link href="/dashboard" className="btn-primary w-full text-xs min-h-[42px]">
+                  Coba Dashboard Gratis
+                </Link>
+              </EditorialReveal>
+
+              <EditorialReveal delayMs={100} className="bg-white border border-[#E6E6E0] border-l-[3px] border-l-[#D44318] rounded-[18px] p-6 flex flex-col justify-between gap-6 editorial-card-lift">
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-base font-bold text-[#1A1918]">Paket Pro</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#FFF8F5] border border-[#D44318]/30 text-[11px] font-bold text-[#D44318]">
+                      Segera Hadir / Sandbox
+                    </span>
+                  </div>
+                  <div className="text-3xl display-num text-[#1A1918]">
+                    Rp 49.000 <span className="text-xs text-[#52524C] font-medium">/ bulan (pratinjau)</span>
+                  </div>
+                  <ul className="space-y-2.5 text-xs text-[#1A1918]">
+                    {PRO_PLAN_ITEMS.map((item) => (
+                      <li key={item} className="flex items-start gap-2">
+                        <Check className="w-4 h-4 text-[#D44318] shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Link href="/pricing" className="btn-secondary w-full text-xs min-h-[42px]">
+                  Lihat Paket Pro &amp; Uji Sandbox
+                </Link>
+              </EditorialReveal>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-4 h-4 text-[#52524C] absolute left-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
-              <input
-                type="text"
-                value={sessionSearch}
-                onChange={(e) => setSessionSearch(e.target.value)}
-                placeholder="Cari kata kunci..."
-                aria-label="Cari sesi riset"
-                className="field-input min-h-[38px] pl-9 pr-3 py-1.5 text-xs w-48"
-              />
+          {/* FAQ Accordion */}
+          <div id="faq" className="pt-6 border-t border-[#E6E6E0] max-w-3xl space-y-4">
+            <h2 className="text-xl font-bold text-[#1A1918]">Pertanyaan yang Sering Diajukan</h2>
+            <div className="space-y-2.5">
+              {FAQ_ITEMS.map((faq, idx) => {
+                const open = openFaqIdx === idx;
+                return (
+                  <div key={faq.q} className="bg-[#F9F9F7] border border-[#E6E6E0] rounded-[14px] overflow-hidden">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setOpenFaqIdx(open ? null : idx)}
+                      className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left text-sm font-semibold text-[#1A1918]"
+                    >
+                      <span>{faq.q}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#52524C] shrink-0 transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {open && (
+                      <div className="px-5 pb-4 pt-2 border-t border-[#E6E6E0] text-xs sm:text-sm text-[#52524C] leading-relaxed">
+                        {faq.a}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-            <Link href="/riset-pasar" className="btn-secondary text-xs min-h-[38px] px-3.5 py-1.5">
-              Kelola Riset Pasar
+          </div>
+        </div>
+      </section>
+
+      {/* Clean Single-Strip Public Footer */}
+      <footer className="border-t border-[#E6E6E0] bg-[#F4F4F2]">
+        <div className="max-w-[1220px] mx-auto px-4 sm:px-6 lg:px-8 py-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#52524C]">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/logo.jpeg"
+              alt="Logo Shopping Intelligence"
+              width={24}
+              height={24}
+              className="w-6 h-6 rounded-full object-cover border border-[#E6E6E0]"
+            />
+            <span className="font-semibold text-[#1A1918]">Shopping Intelligence</span>
+            <span>· v1.13.0</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-5 font-medium">
+            <a
+              href={CHROME_WEB_STORE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-[#1A1918] transition-colors"
+            >
+              <Chrome className="w-3.5 h-3.5 text-[#D44318]" aria-hidden="true" />
+              <span>Chrome Web Store</span>
+            </a>
+            <Link href="/pricing" className="hover:text-[#1A1918] transition-colors">
+              Paket &amp; Harga
+            </Link>
+            <Link href="/privacy" className="inline-flex items-center gap-1 hover:text-[#1A1918] transition-colors">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#166534]" aria-hidden="true" />
+              <span>Kebijakan Privasi</span>
+            </Link>
+            <Link href="/dashboard" className="hover:text-[#1A1918] transition-colors">
+              Dashboard
+            </Link>
+            <Link href="/login?next=%2Fdashboard" className="hover:text-[#1A1918] transition-colors">
+              Masuk Google
             </Link>
           </div>
         </div>
-
-        {filteredSessions.length === 0 ? (
-          <div className="ledger-subcard p-6 text-center text-xs text-[#52524C] space-y-2">
-            <p>
-              Belum ada sesi Riset Pasar yang cocok. Buka pencarian Shopee, Tokopedia, Lazada, atau Blibli untuk memanen data pertama.
-            </p>
-            <Link href="/riset-pasar" className="inline-block font-semibold text-[#161615] underline">
-              Buka halaman Riset Pasar
-            </Link>
-          </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto border border-[#E7E6E1] rounded-[16px]">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-[#F7F7F5] border-b border-[#E7E6E1] text-[#52524C]">
-                    <th className="p-3 font-semibold">Kata Kunci</th>
-                    <th className="p-3 font-semibold">Marketplace</th>
-                    <th className="p-3 font-semibold text-right">Produk</th>
-                    <th className="p-3 font-semibold text-right">Harga Tengah</th>
-                    <th className="p-3 font-semibold text-right">Estimasi Omzet/Bln</th>
-                    <th className="p-3 font-semibold text-right">Skor Peluang</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E7E6E1]">
-                  {pagedSessions.map((s) => {
-                    const sk = computeDashboardKpis(s.items || [], s.excludedIds || []);
-                    return (
-                      <tr
-                        key={s.id}
-                        className="bg-white hover:bg-[#F7F7F5] transition-colors cursor-pointer"
-                        onClick={() => {
-                          setActiveSessionId(s.id);
-                          router.push('/riset-pasar');
-                        }}
-                      >
-                        <td className="p-3 font-semibold text-[#161615]">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveSessionId(s.id);
-                              router.push('/riset-pasar');
-                            }}
-                            className="text-left hover:underline"
-                          >
-                            {s.keyword}
-                          </button>
-                        </td>
-                        <td className="p-3">
-                          <MarketplaceBadge marketplace={s.marketplace} />
-                        </td>
-                        <td className="p-3 text-right tabular-nums text-[#52524C]">
-                          {sk.totalAnalyzed}
-                        </td>
-                        <td className="p-3 text-right tabular-nums text-[#161615]">
-                          {formatRp(sk.medianPrice)}
-                        </td>
-                        <td className="p-3 text-right font-semibold tabular-nums text-[#161615]">
-                          ~{formatShortRp(sk.marketSizeEst30d)}
-                        </td>
-                        <td className="p-3 text-right tabular-nums">
-                          <span className="inline-flex px-2 py-0.5 rounded-[8px] bg-[#F7F7F5] border border-[#E7E6E1] font-semibold text-[#161615]">
-                            {sk.opportunityScore}/100
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            <LedgerPagination
-              totalItems={filteredSessions.length}
-              currentPage={safePage}
-              pageSize={sessionPageSize}
-              onPageChange={setSessionPage}
-              onPageSizeChange={(sz) => {
-                setSessionPageSize(sz);
-                setSessionPage(1);
-              }}
-              itemLabel="sesi riset"
-            />
-          </>
-        )}
-        </section>
-      )}
+      </footer>
     </div>
   );
 }
