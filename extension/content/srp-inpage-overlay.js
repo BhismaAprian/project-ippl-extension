@@ -589,6 +589,107 @@
             gap: 10px;
             flex-wrap: wrap;
         }
+        .si-project-modal-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 2147483647;
+            background: rgba(22, 22, 21, 0.52);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+        .si-project-modal {
+            width: 100%;
+            max-width: 460px;
+            background: #FFFFFF;
+            border: 1px solid #E6E6E0;
+            border-radius: 18px;
+            padding: 18px;
+            box-shadow: 0 20px 48px rgba(22, 22, 21, 0.22);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            color: #1A1918;
+        }
+        .si-project-modal-head {
+            display: flex;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .si-project-modal-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #1A1918;
+            margin: 0;
+        }
+        .si-project-modal-sub {
+            font-size: 12px;
+            color: #52524C;
+            margin: 3px 0 0;
+            line-height: 1.4;
+        }
+        .si-project-modal-field {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+            font-size: 12px;
+            font-weight: 600;
+            color: #52524C;
+        }
+        .si-project-modal-actions {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
+            padding-top: 4px;
+        }
+        .si-toast-bar {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 2147483646;
+            max-width: min(560px, calc(100vw - 32px));
+            background: #FFFFFF;
+            border: 1px solid #BBE5C8;
+            color: #166534;
+            border-radius: 9999px;
+            padding: 10px 14px;
+            box-shadow: 0 12px 32px rgba(22, 22, 21, 0.16);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 12.5px;
+            font-weight: 600;
+        }
+        .si-toast-bar.error {
+            background: #FFF5F5;
+            border-color: #F3C5C5;
+            color: #B91C1C;
+        }
+        .si-card-save-btn {
+            margin-top: 6px;
+            width: 100%;
+            min-height: 32px;
+            padding: 6px 10px;
+            border-radius: 9999px;
+            border: 1px solid #1A1918;
+            background: #1A1918;
+            color: #FFFFFF;
+            font-size: 12px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            cursor: pointer;
+            transition: background 140ms ease, border-color 140ms ease;
+        }
+        .si-card-save-btn:hover { background: #D44318; border-color: #D44318; }
+        .si-card-save-btn.saved { background: #EBF7EE; color: #166534; border-color: #BBE5C8; }
+        .si-card-save-btn.saved:hover { background: #DCF2E2; border-color: #166534; }
         .si-input {
             min-height: 36px;
             padding: 6px 10px;
@@ -868,8 +969,13 @@
         history: [],
         projects: [],
         pendingSaveProductUrl: null,
+        pendingSaveProduct: null,
+        projectDraftSelect: '',
+        projectDraftName: '',
+        savingProject: false,
         savedProjectUrls: [],
         projectStatusNotice: '',
+        projectStatusTone: 'ok',
         autoHarvestReviewsOnSave: false,
         reviewQueueStatus: null,
         exaDiag: null,
@@ -895,43 +1001,125 @@
         };
     }
 
-    async function refreshSellerProjectsList() {
-        const pStore = getProjectStore();
-        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            try {
-                const cloudRes = await new Promise((resolve) => {
-                    chrome.runtime.sendMessage({ action: 'CLOUD_PULL_SELLER_PROJECTS' }, (r) => resolve(r));
-                });
-                if (cloudRes && Array.isArray(cloudRes.projects) && cloudRes.projects.length > 0) {
-                    uiState.projects = cloudRes.projects;
-                    return;
-                }
-            } catch (_) { }
+    let toastTimer = null;
+
+    function normalizeComparableUrl(rawUrl) {
+        const cleaned = String(rawUrl || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '').toLowerCase();
+        const sp1 = cleaned.match(/-i\.(\d+)\.(\d+)$/i);
+        if (sp1 && cleaned.includes('shopee.co.id')) return `shopee:${sp1[1]}.${sp1[2]}`;
+        const sp2 = cleaned.match(/\/product\/(\d+)\/(\d+)$/i);
+        if (sp2 && cleaned.includes('shopee.co.id')) return `shopee:${sp2[1]}.${sp2[2]}`;
+        return cleaned;
+    }
+
+    function findItemByUrlLoose(targetUrl) {
+        if (!targetUrl) return null;
+        const store = getStore();
+        const targetNorm = normalizeComparableUrl(targetUrl);
+        for (const rawIt of (uiState.items || [])) {
+            if (!rawIt || !rawIt.url) continue;
+            if (rawIt.url === targetUrl || normalizeComparableUrl(rawIt.url) === targetNorm) {
+                return store ? (store.normalizeItem(rawIt, uiState.marketplace) || rawIt) : rawIt;
+            }
         }
+        return null;
+    }
+
+    function sendRuntimeMessageSafe(payload, timeoutMs = 4500) {
+        return new Promise((resolve) => {
+            if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+                return resolve({ ok: false, success: false, error: 'RUNTIME_UNAVAILABLE' });
+            }
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (!settled) {
+                    settled = true;
+                    resolve({ ok: false, success: false, error: 'TIMEOUT' });
+                }
+            }, timeoutMs);
+            try {
+                chrome.runtime.sendMessage(payload, (resp) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    const lastErr = chrome.runtime?.lastError;
+                    if (lastErr) {
+                        return resolve({ ok: false, success: false, error: lastErr.message || 'RUNTIME_ERROR' });
+                    }
+                    resolve(resp || { ok: false, success: false, error: 'EMPTY_RESPONSE' });
+                });
+            } catch (err) {
+                if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve({ ok: false, success: false, error: err?.message || 'SEND_FAILED' });
+                }
+            }
+        });
+    }
+
+    function showProjectToast(message, tone = 'ok') {
+        uiState.projectStatusNotice = message || '';
+        uiState.projectStatusTone = tone === 'error' ? 'error' : 'ok';
+        if (toastTimer) clearTimeout(toastTimer);
+        if (message) {
+            toastTimer = setTimeout(() => {
+                uiState.projectStatusNotice = '';
+                renderMarketCard();
+            }, 6500);
+        }
+    }
+
+    function captureProjectModalDraft() {
+        if (!marketShadow || !uiState.pendingSaveProduct) return;
+        const sel = marketShadow.getElementById('siProjectSelect');
+        const inp = marketShadow.getElementById('siNewProjectInput');
+        if (sel) uiState.projectDraftSelect = sel.value || '';
+        if (inp) uiState.projectDraftName = inp.value || '';
+    }
+
+    async function refreshSellerProjectsList(opts = {}) {
+        const pStore = getProjectStore();
+        // 1. Baca cache lokal terlebih dahulu agar modal tidak pernah kosong/lambat
         if (pStore && typeof pStore.listProjects === 'function') {
             try {
-                const res = await pStore.listProjects();
-                uiState.projects = Array.isArray(res?.projects) ? res.projects : [];
-                return;
-            } catch (_) { }
-        }
-        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            try {
-                const res = await new Promise((resolve) => {
-                    chrome.runtime.sendMessage({ action: 'GET_SELLER_PROJECTS' }, (r) => resolve(r));
-                });
-                if (res && Array.isArray(res.projects)) {
-                    uiState.projects = res.projects;
+                const localRes = await pStore.listProjects();
+                if (Array.isArray(localRes?.projects) && localRes.projects.length > 0) {
+                    uiState.projects = localRes.projects;
                 }
             } catch (_) { }
+        }
+        if (opts.localOnly) return;
+
+        // 2. Tarik daftar terbaru dari Service Worker / Cloud dengan batas waktu aman
+        const cloudRes = await sendRuntimeMessageSafe({ action: 'CLOUD_PULL_SELLER_PROJECTS' }, 4500);
+        if (cloudRes && Array.isArray(cloudRes.projects) && cloudRes.projects.length > 0) {
+            uiState.projects = cloudRes.projects;
+            return;
+        }
+        const swRes = await sendRuntimeMessageSafe({ action: 'GET_SELLER_PROJECTS' }, 3000);
+        if (swRes && Array.isArray(swRes.projects) && swRes.projects.length > 0) {
+            uiState.projects = swRes.projects;
         }
     }
 
     async function saveItemToSellerProject(product, projectId, projectName) {
-        if (!product || !product.url) return false;
+        if (!product || !product.url) {
+            showProjectToast('Data produk tidak ditemukan. Coba klik + Riset Produk lagi.', 'error');
+            return false;
+        }
         const productWithStatus = {
             ...product,
+            marketplace: product.marketplace || uiState.marketplace || 'shopee',
             reviewHarvestStatus: product.reviewHarvestStatus || 'pending'
+        };
+        const markSavedAndNotify = (savedProj, savedProd, allProjects) => {
+            if (Array.isArray(allProjects)) uiState.projects = allProjects;
+            const normKey = normalizeComparableUrl(product.url);
+            if (!uiState.savedProjectUrls.includes(product.url)) uiState.savedProjectUrls.push(product.url);
+            if (normKey && !uiState.savedProjectUrls.includes(normKey)) uiState.savedProjectUrls.push(normKey);
+            showProjectToast(`Tersimpan ke folder "${savedProj?.name || projectName || 'Riset Utama'}".`, 'ok');
+            dispatchReviewLayers(savedProj?.id || projectId, savedProd || productWithStatus);
         };
         const dispatchReviewLayers = (savedProjId, savedProd) => {
             if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
@@ -942,7 +1130,7 @@
                     action: 'ENRICH_PROJECT_PRODUCT_SILENT',
                     projectId: savedProjId || null,
                     product: targetProd
-                });
+                }, () => { void chrome.runtime?.lastError; });
             } catch (_) { }
             if (uiState.autoHarvestReviewsOnSave) {
                 try {
@@ -958,6 +1146,7 @@
                             imageUrl: targetProd.imageUrl || null
                         }]
                     }, (qRes) => {
+                        void chrome.runtime?.lastError;
                         if (qRes?.status) {
                             uiState.reviewQueueStatus = qRes.status;
                             renderFloatingPill();
@@ -967,6 +1156,22 @@
             }
         };
 
+        // Jalur utama: SAVE_PRODUCT_TO_PROJECT via Service Worker (atomik lokal + Supabase Cloud)
+        const swRes = await sendRuntimeMessageSafe({
+            action: 'SAVE_PRODUCT_TO_PROJECT',
+            projectId,
+            projectName,
+            createNewName: projectId === '__new__' ? projectName : undefined,
+            sourceKeyword: uiState.keyword,
+            product: productWithStatus
+        }, 7000);
+
+        if (swRes && swRes.success) {
+            markSavedAndNotify(swRes.project, swRes.product, swRes.projects);
+            return true;
+        }
+
+        // Jalur cadangan: SellerProjectStore lokal langsung + cloud upsert
         const pStore = getProjectStore();
         if (pStore && typeof pStore.addProductToProject === 'function') {
             try {
@@ -975,43 +1180,21 @@
                     projectName
                 });
                 if (res?.projects) {
-                    uiState.projects = res.projects;
-                    if (!uiState.savedProjectUrls.includes(product.url)) {
-                        uiState.savedProjectUrls.push(product.url);
-                    }
-                    uiState.projectStatusNotice = `Tersimpan ke project "${res.project?.name || 'Riset Utama'}".`;
                     if (res.project && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
                         try {
-                            chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_SELLER_PROJECT', project: res.project });
+                            chrome.runtime.sendMessage({ action: 'CLOUD_UPSERT_SELLER_PROJECT', project: res.project }, () => { void chrome.runtime?.lastError; });
                         } catch (_) { }
                     }
-                    dispatchReviewLayers(res.project?.id || projectId, res.product || productWithStatus);
+                    markSavedAndNotify(res.project, res.product, res.projects);
                     return true;
                 }
             } catch (_) { }
         }
-        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            try {
-                const res = await new Promise((resolve) => {
-                    chrome.runtime.sendMessage({
-                        action: 'SAVE_PRODUCT_TO_PROJECT',
-                        projectId,
-                        projectName,
-                        sourceKeyword: uiState.keyword,
-                        product: productWithStatus
-                    }, (r) => resolve(r));
-                });
-                if (res?.success) {
-                    uiState.projects = Array.isArray(res.projects) ? res.projects : uiState.projects;
-                    if (!uiState.savedProjectUrls.includes(product.url)) {
-                        uiState.savedProjectUrls.push(product.url);
-                    }
-                    uiState.projectStatusNotice = `Tersimpan ke project "${res.project?.name || 'Riset Utama'}".`;
-                    dispatchReviewLayers(res.project?.id || projectId, res.product || productWithStatus);
-                    return true;
-                }
-            } catch (_) { }
-        }
+
+        const errHint = swRes?.error && /context invalidated/i.test(String(swRes.error))
+            ? 'Ekstensi baru diperbarui. Refresh halaman (F5) lalu coba simpan lagi.'
+            : 'Gagal menyimpan produk ke Riset Produk. Coba refresh halaman atau reload ekstensi.';
+        showProjectToast(errHint, 'error');
         return false;
     }
 
@@ -1086,6 +1269,7 @@
             })
             : uiState.items;
 
+        captureProjectModalDraft();
         const exSet = new Set(uiState.excludedIds);
         const savedSet = new Set(uiState.savedProjectUrls);
         const s6 = opp.summary6;
@@ -1154,7 +1338,7 @@
         const productCardsHtml = visibleGrid.map((rawIt, idx) => {
             const it = store ? (store.normalizeItem(rawIt, uiState.marketplace) || rawIt) : rawIt;
             const isExcluded = exSet.has(it.url);
-            const isSaved = savedSet.has(it.url);
+            const isSaved = savedSet.has(it.url) || savedSet.has(normalizeComparableUrl(it.url));
             const priceText = (it.hasPriceRange && it.priceMax > it.priceMin)
                 ? `${formatShortRp(it.priceMin)} - ${formatShortRp(it.priceMax)}`
                 : formatRp(it.price);
@@ -1205,33 +1389,57 @@
                             <div class="si-m4-box"><div class="si-m4-lbl">Total Terjual</div><div class="si-m4-val">${totalSoldLabel}</div></div>
                             <div class="si-m4-box"><div class="si-m4-lbl">Rata-rata/Bln</div><div class="si-m4-val">${isExactAge && isExactSold ? formatShortRp(avgRevMonth) : `~${formatShortRp(avgRevMonth)}`}</div></div>
                         </div>
+                        <button type="button" class="si-card-save-btn ${isSaved ? 'saved' : ''}" data-action="open-save-project" data-url="${escapeHtml(it.url)}">
+                            ${isSaved ? 'Tersimpan di Riset Produk ✓' : '+ Riset Produk'}
+                        </button>
                     </div>
                 </article>
             `;
         }).join('');
 
-        const pendingProd = uiState.pendingSaveProductUrl
-            ? uiState.items.find((it) => it && it.url === uiState.pendingSaveProductUrl)
-            : null;
+        const pendingProd = uiState.pendingSaveProduct || findItemByUrlLoose(uiState.pendingSaveProductUrl);
+        const selectedProjectVal = uiState.projectDraftSelect || (uiState.projects?.[0]?.id || '__new__');
 
         const projectPopoverHtml = pendingProd
-            ? `<div class="si-project-popover" role="region" aria-label="Pilih Folder Project Riset Produk">
-                <div style="font-size:12.5px;">
-                    <strong>Simpan ke Riset Produk:</strong> ${escapeHtml((pendingProd.title || '').slice(0, 65))}
+            ? `<div class="si-project-modal-backdrop" data-action="cancel-save-project" role="dialog" aria-modal="true" aria-label="Pilih Folder Project Riset Produk">
+                <div class="si-project-modal" data-modal-inner="1">
+                    <div class="si-project-modal-head">
+                        <div>
+                            <h3 class="si-project-modal-title">Simpan ke Riset Produk</h3>
+                            <p class="si-project-modal-sub">${escapeHtml((pendingProd.title || 'Produk Marketplace').slice(0, 95))}${pendingProd.price ? ` · ${escapeHtml(formatRp(pendingProd.price))}` : ''}</p>
+                        </div>
+                        <button type="button" class="si-btn si-btn-round" data-action="cancel-save-project" aria-label="Tutup modal">✕</button>
+                    </div>
+                    <label class="si-project-modal-field">
+                        <span>Pilih Folder Project</span>
+                        <select class="si-select" id="siProjectSelect" aria-label="Pilih folder project" style="width:100%;">
+                            ${(uiState.projects || []).map((p) => `<option value="${escapeHtml(p.id)}" ${selectedProjectVal === p.id ? 'selected' : ''}>${escapeHtml(p.name)} (${(p.products || []).length} produk)</option>`).join('')}
+                            <option value="__new__" ${selectedProjectVal === '__new__' || !(uiState.projects || []).length ? 'selected' : ''}>+ Buat Project Baru</option>
+                        </select>
+                    </label>
+                    <label class="si-project-modal-field">
+                        <span>Atau Buat Nama Folder Baru (opsional)</span>
+                        <input type="text" id="siNewProjectInput" class="si-input" value="${escapeHtml(uiState.projectDraftName || '')}" placeholder="Contoh: ${escapeHtml(uiState.keyword || 'Hijab Voal')}" style="width:100%;" />
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#52524C;cursor:pointer;">
+                        <input type="checkbox" data-role="toggle-auto-harvest-reviews" ${uiState.autoHarvestReviewsOnSave ? 'checked' : ''} />
+                        <span>Auto-panen ulasan saat simpan (1 tab bergantian, jeda 1,5-2,5 dtk)</span>
+                    </label>
+                    <div class="si-project-modal-actions">
+                        <button type="button" class="si-btn" data-action="cancel-save-project" ${uiState.savingProject ? 'disabled' : ''}>Batal</button>
+                        <button type="button" class="si-btn si-btn-primary" data-action="confirm-save-project" data-url="${escapeHtml(pendingProd.url)}" ${uiState.savingProject ? 'disabled' : ''}>
+                            ${uiState.savingProject ? 'Menyimpan...' : 'Simpan ke Project'}
+                        </button>
+                    </div>
                 </div>
-                <div class="si-toolbar-group">
-                    <select class="si-select" id="siProjectSelect" aria-label="Pilih folder project">
-                        ${(uiState.projects || []).map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${(p.products || []).length})</option>`).join('')}
-                        <option value="__new__">+ Buat Project Baru</option>
-                    </select>
-                    <input type="text" id="siNewProjectInput" class="si-input" placeholder="Nama project baru (misal: Hijab Voal)" />
-                    <button type="button" class="si-btn si-btn-primary" data-action="confirm-save-project" data-url="${escapeHtml(pendingProd.url)}">Simpan</button>
-                    <button type="button" class="si-btn" data-action="cancel-save-project">Batal</button>
-                </div>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#52524C;cursor:pointer;margin-top:6px;">
-                    <input type="checkbox" data-role="toggle-auto-harvest-reviews" ${uiState.autoHarvestReviewsOnSave ? 'checked' : ''} />
-                    <span>Auto-panen ulasan saat simpan (1 tab bergantian, jeda 1,5-2,5 dtk)</span>
-                </label>
+               </div>`
+            : '';
+
+        const projectToastHtml = uiState.projectStatusNotice
+            ? `<div class="si-toast-bar ${uiState.projectStatusTone === 'error' ? 'error' : ''}" role="status" aria-live="polite">
+                <span>${escapeHtml(uiState.projectStatusNotice)}</span>
+                ${uiState.projectStatusTone !== 'error' ? '<button type="button" class="si-btn si-btn-primary" style="min-height:28px;padding:4px 10px;font-size:11.5px;" data-action="open-riset-produk-dashboard">Buka Riset Produk</button>' : ''}
+                <button type="button" class="si-btn si-btn-round" style="min-height:26px;width:26px;padding:0;" data-action="dismiss-project-toast" aria-label="Tutup notifikasi">✕</button>
                </div>`
             : '';
 
@@ -1414,8 +1622,6 @@
                     </div>
                 </div>
 
-                ${projectPopoverHtml}
-                ${uiState.projectStatusNotice ? `<div class="si-diag-box" style="background:#EBF7EE;color:#166534;border-color:#BBE5C8;">${escapeHtml(uiState.projectStatusNotice)}</div>` : ''}
                 ${(exaBoxHtml || geminiBoxHtml) ? `<div class="si-diag-row">${exaBoxHtml}${geminiBoxHtml}</div>` : ''}
 
                 <div class="si-rank-head">
@@ -1426,6 +1632,8 @@
                 </div>
                 ${paginationHtml}
             </section>
+            ${projectPopoverHtml}
+            ${projectToastHtml}
         `;
     }
 
@@ -1688,31 +1896,71 @@
                 return;
             }
             if (action === 'open-save-project') {
+                e.stopPropagation();
                 const url = btn.getAttribute('data-url');
-                await refreshSellerProjectsList();
-                uiState.pendingSaveProductUrl = url || null;
+                const product = findItemByUrlLoose(url);
+                if (!product) {
+                    showProjectToast('Produk belum siap disimpan. Coba klik lagi.', 'error');
+                    renderMarketCard();
+                    return;
+                }
+                // Buka modal INSTAN tanpa menunggu jaringan cloud
+                await refreshSellerProjectsList({ localOnly: true });
+                uiState.pendingSaveProduct = product;
+                uiState.pendingSaveProductUrl = product.url;
+                uiState.projectDraftSelect = uiState.projects?.[0]?.id || '__new__';
+                uiState.projectDraftName = '';
+                uiState.savingProject = false;
+                renderMarketCard();
+                // Segarkan daftar folder dari cloud di latar belakang tanpa mereset ketikan user
+                refreshSellerProjectsList({ localOnly: false }).then(() => {
+                    if (uiState.pendingSaveProduct) renderMarketCard();
+                }).catch(() => {});
+                return;
+            }
+            if (action === 'cancel-save-project') {
+                // Abaikan klik di dalam box modal (hanya tutup saat klik backdrop luar atau tombol Batal/X)
+                if (btn.classList.contains('si-project-modal-backdrop') && e.target !== btn) {
+                    return;
+                }
+                uiState.pendingSaveProduct = null;
+                uiState.pendingSaveProductUrl = null;
+                uiState.projectDraftName = '';
+                uiState.savingProject = false;
+                renderMarketCard();
+                return;
+            }
+            if (action === 'dismiss-project-toast') {
                 uiState.projectStatusNotice = '';
                 renderMarketCard();
                 return;
             }
-            if (action === 'cancel-save-project') {
-                uiState.pendingSaveProductUrl = null;
-                renderMarketCard();
+            if (action === 'open-riset-produk-dashboard') {
+                try {
+                    chrome.runtime?.sendMessage?.({
+                        action: 'OPEN_DASHBOARD_WITH_SESSION',
+                        target: 'riset-produk',
+                        route: '/riset-produk'
+                    }, () => { void chrome.runtime?.lastError; });
+                } catch (_) { }
                 return;
             }
             if (action === 'confirm-save-project') {
                 const url = btn.getAttribute('data-url');
-                const product = uiState.items.find((it) => it && it.url === url);
+                const product = uiState.pendingSaveProduct || findItemByUrlLoose(url);
                 const selectEl = shadow.getElementById('siProjectSelect');
                 const inputEl = shadow.getElementById('siNewProjectInput');
-                const selectedId = selectEl ? selectEl.value : '';
-                const typedName = inputEl ? inputEl.value.trim() : '';
-                const projectId = typedName ? '__new__' : selectedId;
-                const projectName = typedName || (selectedId === '__new__' ? `Riset ${uiState.keyword || 'Utama'}` : '');
-                if (product) {
-                    await saveItemToSellerProject(product, projectId, projectName);
-                }
+                const selectedId = selectEl ? selectEl.value : (uiState.projectDraftSelect || '__new__');
+                const typedName = inputEl ? inputEl.value.trim() : (uiState.projectDraftName || '').trim();
+                const projectId = typedName ? '__new__' : (selectedId || '__new__');
+                const projectName = typedName || (projectId === '__new__' ? `Riset ${uiState.keyword || 'Utama'}` : '');
+                uiState.savingProject = true;
+                renderMarketCard();
+                await saveItemToSellerProject(product, projectId, projectName);
+                uiState.savingProject = false;
+                uiState.pendingSaveProduct = null;
                 uiState.pendingSaveProductUrl = null;
+                uiState.projectDraftName = '';
                 renderMarketCard();
                 return;
             }

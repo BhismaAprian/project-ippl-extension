@@ -4625,11 +4625,20 @@ function initSrpControls() {
                 return;
             }
             const btn = event.target.closest('button[data-srp-basket-idx]');
-            if (!btn || !window.ProjectBasket) return;
+            if (!btn) return;
             const idx = parseInt(btn.getAttribute('data-srp-basket-idx'), 10);
             const items = filterSrpCandidates(srpState.items, srpState.filters, srpState.keyword);
             const chosen = items[idx];
-            if (!chosen) return;
+            if (!chosen || !chosen.url) return;
+            if (typeof openSidepanelProjectPicker === 'function') {
+                openSidepanelProjectPicker({
+                    ...chosen,
+                    marketplace: chosen.marketplace || srpState.marketplace,
+                    sourceKeyword: srpState.keyword || ''
+                }, btn);
+                return;
+            }
+            if (!window.ProjectBasket) return;
             await window.ProjectBasket.addItem({
                 projectName: srpState.keyword || 'Riset Produk',
                 url: chosen.url,
