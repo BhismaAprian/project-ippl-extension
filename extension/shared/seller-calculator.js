@@ -125,7 +125,9 @@
     }
 
     /**
-     * Simulator Margin Bersih & Break-Even ROAS deterministik (0 panggilan API).
+     * Simulator Margin Bersih, Laba Kontribusi, dan Break-Even ROAS deterministik (0 panggilan API).
+     * @param {object} input - Parameter `sellingPrice`, `cogs`, `adminFeePct`, `promoFeePct`, `packagingCost`, `otherCost`, `targetProfitMarginPct`.
+     * @returns {object} Rincian `totalPlatformFee`, `totalDirectCost`, `netContribution`, `netMarginPct`, `breakEvenRoas`, `targetRoas`, dan `maxCpaIdr`.
      */
     function calculateSellerUnitEconomics(input = {}) {
         const sellingPrice = Math.max(0, Number(input.sellingPrice) || 0);
