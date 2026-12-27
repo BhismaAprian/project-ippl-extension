@@ -1165,6 +1165,14 @@
             const totalSold = store ? store.parseSoldNumber(it.soldCount ?? it.sold) : (it.soldCount || 0);
             const ageM = store ? store.estimateListingAgeMonths(it) : (it.listingAgeMonths || 1);
             const avgRevMonth = ageM > 0 ? Math.round(((Number(it.price) || 0) * totalSold) / ageM) : mRev;
+            const isExactSold = it.soldDataSource === 'exact_json';
+            const isExactAge = it.ageDataSource === 'exact_ctime';
+            const isLowerBound = !isExactSold && Boolean(it.soldRounded || (totalSold >= 1000 && totalSold % 1000 === 0));
+            const monthlySoldLabel = isExactSold
+                ? mSold.toLocaleString('id-ID')
+                : (isLowerBound ? `>= ${mSold.toLocaleString('id-ID')}` : `~${mSold.toLocaleString('id-ID')}`);
+            const totalSoldLabel = `${totalSold.toLocaleString('id-ID')}${isLowerBound ? '+' : ''}`;
+            const ageLabel = isExactAge ? `${ageM} bln` : `~${ageM} bln`;
 
             return `
                 <article class="si-prod-card ${isExcluded ? 'excluded' : ''}" data-prod-url="${escapeHtml(it.url)}">
@@ -1186,16 +1194,16 @@
                         <div class="si-prod-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
                         <div class="si-prod-price">${escapeHtml(priceText)}</div>
                         <div class="si-prod-meta">
-                            <span>Umur: ${ageM} bln</span>
+                            <span>Umur: ${ageLabel}</span>
                             <span>Rating ${it.rating || '-'} (${it.reviewCount || 0} | ${reviewerPct}%)</span>
                             ${it.location ? `<span>${escapeHtml(it.location)}</span>` : ''}
                             ${it.shopName ? `<span>${escapeHtml(it.shopName)}</span>` : ''}
                         </div>
                         <div class="si-prod-m4">
-                            <div class="si-m4-box"><div class="si-m4-lbl">Terjual/Bln</div><div class="si-m4-val">~${mSold.toLocaleString('id-ID')}</div></div>
-                            <div class="si-m4-box"><div class="si-m4-lbl">Omzet/Bln</div><div class="si-m4-val">~${formatShortRp(mRev)}</div></div>
-                            <div class="si-m4-box"><div class="si-m4-lbl">Total Terjual</div><div class="si-m4-val">${totalSold.toLocaleString('id-ID')}</div></div>
-                            <div class="si-m4-box"><div class="si-m4-lbl">Rata-rata/Bln</div><div class="si-m4-val">~${formatShortRp(avgRevMonth)}</div></div>
+                            <div class="si-m4-box"><div class="si-m4-lbl">Terjual/Bln</div><div class="si-m4-val">${monthlySoldLabel}</div></div>
+                            <div class="si-m4-box"><div class="si-m4-lbl">Omzet/Bln</div><div class="si-m4-val">${isExactSold ? formatShortRp(mRev) : (isLowerBound ? `>= ${formatShortRp(mRev)}` : `~${formatShortRp(mRev)}`)}</div></div>
+                            <div class="si-m4-box"><div class="si-m4-lbl">Total Terjual</div><div class="si-m4-val">${totalSoldLabel}</div></div>
+                            <div class="si-m4-box"><div class="si-m4-lbl">Rata-rata/Bln</div><div class="si-m4-val">${isExactAge && isExactSold ? formatShortRp(avgRevMonth) : `~${formatShortRp(avgRevMonth)}`}</div></div>
                         </div>
                     </div>
                 </article>

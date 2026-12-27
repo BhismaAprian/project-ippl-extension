@@ -43,10 +43,12 @@ import {
   computeRevenue30d,
   estimateAgeMonths,
   exportMarketCsv16,
+  formatCompactSoldCount,
   formatRp,
   formatShortRp,
   generateAgeTakeaway,
-  generatePriceTakeaway
+  generatePriceTakeaway,
+  isLowerBoundDomSold
 } from '@/lib/market-analytics';
 import type { WebSrpItem } from '@/lib/extension-bridge';
 import { saveCompetitorLabTarget } from '@/lib/session-store';
@@ -1206,6 +1208,28 @@ export function MarketResearchWorkspace() {
           </div>
         )}
 
+        {(() => {
+          const exactCount = filteredTableItems.filter((it) => it.soldDataSource === 'exact_json').length;
+          const lowerBoundCount = filteredTableItems.filter((it) => isLowerBoundDomSold(it)).length;
+          if (exactCount > 0) {
+            return (
+              <div className="rounded-[12px] bg-[#EBF7EE] border border-emerald-200 px-3.5 py-2 text-xs text-[#166534] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>Data Aktual 30 Hari &amp; Umur Listing:</strong> {exactCount} dari {filteredTableItems.length} produk menggunakan metrik penjualan 30 hari dan tanggal tayang aktual dari halaman marketplace.
+                </span>
+              </div>
+            );
+          }
+          if (lowerBoundCount >= 3) {
+            return (
+              <div className="rounded-[12px] bg-[#F9F9F7] border border-[#E6E6E0] px-3.5 py-2 text-xs text-[#52524C]">
+                <strong>Catatan Estimasi DOM ({lowerBoundCount} produk bertanda &gt;=):</strong> Shopee membulatkan tampilan kartu di atas 10 ribu ke teks &quot;10RB+ terjual&quot; sehingga estimasi DOM menampilkan batas bawah yang sama. Reload ekstensi terbaru lalu panen ulang di Shopee untuk menangkap angka terjual 30 hari dan umur aktual.
+              </div>
+            );
+          }
+          return null;
+        })()}
+
         <div className="overflow-auto max-h-[640px] border border-[#E6E6E0] rounded-[14px]">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-[#F9F9F7] border-b border-[#E6E6E0] font-semibold text-[#52524C]">
@@ -1226,6 +1250,10 @@ export function MarketResearchWorkspace() {
                 const mSold = computeMonthlySold(it);
                 const rev = computeRevenue30d(it);
                 const age = estimateAgeMonths(it);
+                const isExactSold = it.soldDataSource === 'exact_json';
+                const isExactAge = it.ageDataSource === 'exact_ctime';
+                const isLowerBound = isLowerBoundDomSold(it);
+                const totalSoldNum = Math.max(0, Math.round(Number(it.soldCount) || 0));
 
                 return (
                   <tr key={it.url} className={isExcluded ? 'bg-[#F4F4F2] opacity-60' : 'bg-white hover:bg-[#F9F9F7]'}>
@@ -1263,15 +1291,46 @@ export function MarketResearchWorkspace() {
                     <td className="p-3 text-right font-semibold text-[#1A1918] tabular-nums whitespace-nowrap">
                       {formatRp(it.price)}
                     </td>
-                    <td className="p-3 text-right tabular-nums whitespace-nowrap text-[#52524C]">
-                      ~{mSold.toLocaleString('id-ID')}
+                    <td
+                      className="p-3 text-right tabular-nums whitespace-nowrap text-[#52524C]"
+                      title={
+                        isExactSold
+                          ? `Data aktual 30 hari dari marketplace (total ${totalSoldNum.toLocaleString('id-ID')} terjual)`
+                          : isLowerBound
+                            ? `Batas bawah estimasi DOM karena marketplace membulatkan kartu ke ${formatCompactSoldCount(totalSoldNum, true)}. Panen ulang dengan ekstensi terbaru untuk angka 30 hari aktual.`
+                            : `Estimasi bulanan dari total ${totalSoldNum.toLocaleString('id-ID')} terjual`
+                      }
+                    >
+                      <div className={`font-semibold ${isExactSold ? 'text-[#166534]' : 'text-[#1A1918]'}`}>
+                        {isExactSold
+                          ? mSold.toLocaleString('id-ID')
+                          : isLowerBound
+                            ? `>= ${mSold.toLocaleString('id-ID')}`
+                            : `~${mSold.toLocaleString('id-ID')}`}
+                      </div>
+                      {totalSoldNum > 0 && (
+                        <div className="text-[10px] text-[#52524C]">
+                          {isExactSold
+                            ? `Total ${totalSoldNum.toLocaleString('id-ID')} · Aktual`
+                            : isLowerBound
+                              ? `Total ${formatCompactSoldCount(totalSoldNum, true)} (est. DOM)`
+                              : `Total ${totalSoldNum.toLocaleString('id-ID')}`}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3 text-right font-semibold text-[#D44318] tabular-nums whitespace-nowrap">
-                      ~{formatShortRp(rev)}
+                      {isExactSold ? formatShortRp(rev) : isLowerBound ? `>= ${formatShortRp(rev)}` : `~${formatShortRp(rev)}`}
                     </td>
-                    <td className="p-3 text-center whitespace-nowrap tabular-nums text-[#52524C]">
+                    <td
+                      className="p-3 text-center whitespace-nowrap tabular-nums text-[#52524C]"
+                      title={
+                        isExactAge
+                          ? `Umur aktual dihitung dari tanggal tayang listing (${it.listedDate || '-'})`
+                          : 'Estimasi heuristik umur listing (tanggal upload tidak tersedia di tampilan kartu DOM)'
+                      }
+                    >
                       <div>{it.rating ? `${it.rating} / 5` : '-'}</div>
-                      <div className="text-[11px]">{age} bln</div>
+                      <div className="text-[11px]">{isExactAge ? `${age} bln` : `~${age} bln`}</div>
                     </td>
                     <td className="p-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">

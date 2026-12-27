@@ -81,20 +81,26 @@
         return Number.isFinite(val) && val > 0 ? val : 0;
     }
 
+    /**
+     * Memperkirakan umur listing dalam bulan.
+     * Prioritas 1: `listingAgeMonths` aktual dari `ctime` Shopee (`ageDataSource: 'exact_ctime'`).
+     * Prioritas 2: Tabel heuristik terpadu yang identik dengan `web/src/lib/market-analytics.ts`.
+     */
     function estimateListingAgeMonths(item) {
         const explicit = Number(item?.listingAgeMonths);
         if (Number.isFinite(explicit) && explicit > 0) {
             return parseFloat(explicit.toFixed(1));
         }
         const sold = parseSoldNumber(item?.soldCount ?? item?.sold);
-        if (sold < 20) return 1;
-        if (sold < 50) return 2;
-        if (sold < 120) return 3;
-        if (sold < 300) return 5;
-        if (sold < 700) return 8;
-        if (sold < 1500) return 11;
-        if (sold < 3500) return 15;
-        return 22;
+        if (sold >= 10000) return 24;
+        if (sold >= 3500) return 18;
+        if (sold >= 1500) return 14;
+        if (sold >= 700) return 10;
+        if (sold >= 300) return 7;
+        if (sold >= 120) return 4.5;
+        if (sold >= 50) return 3;
+        if (sold >= 20) return 2;
+        return 1;
     }
 
     function computeListedDateIso(ageMonths, nowMs = Date.now()) {
@@ -141,6 +147,12 @@
             : (soldTotal > 0 ? Math.max(1, Math.round(soldTotal * 0.35)) : 0);
         const likesRaw = Number(rawItem.likesCount);
         const likesCount = Number.isFinite(likesRaw) && likesRaw >= 0 ? Math.round(likesRaw) : 0;
+        const soldText = rawItem.soldText || (typeof rawItem.sold === 'string' ? rawItem.sold : null);
+        const soldDataSource = rawItem.soldDataSource === 'exact_json' ? 'exact_json' : 'dom_estimated';
+        const ageDataSource = rawItem.ageDataSource === 'exact_ctime' ? 'exact_ctime' : 'estimated_tier';
+        const soldRounded = soldDataSource === 'exact_json'
+            ? false
+            : Boolean(rawItem.soldRounded || /\+|rb|k|jt/i.test(String(soldText || rawItem.sold || '')));
 
         return {
             url: String(rawItem.url).trim(),
@@ -154,7 +166,10 @@
             reviewCount,
             likesCount,
             soldCount: soldTotal,
-            soldRounded: Boolean(rawItem.soldRounded || /\+|rb|k|jt/i.test(String(rawItem.sold || ''))),
+            soldText: soldText || null,
+            soldRounded,
+            soldDataSource,
+            ageDataSource,
             sold: rawItem.sold || (soldTotal > 0 ? `${soldTotal} terjual` : null),
             monthlySoldEst,
             monthlyRevenueEst,

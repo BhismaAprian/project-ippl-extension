@@ -402,6 +402,161 @@
         return null;
     }
 
+    const EXACT_CACHE_MAX = 800;
+    const exactItemCache = new Map();
+
+    /**
+     * Mengekstrak kunci pasangan `shopId.itemId` kanonikal dari URL produk Shopee
+     * (mendukung format `-i.<shopId>.<itemId>` maupun `/product/<shopId>/<itemId>`).
+     * @param {string} rawUrl - URL produk kanonikal atau relatif.
+     * @returns {string|null} Pasangan `"shopId.itemId"` atau `null`.
+     */
+    function extractShopeePairKey(rawUrl) {
+        const s = String(rawUrl || '');
+        const m1 = s.match(/-i\.(\d+)\.(\d+)/i);
+        if (m1) return `${m1[1]}.${m1[2]}`;
+        const m2 = s.match(/\/product\/(\d+)\/(\d+)/i);
+        if (m2) return `${m2[1]}.${m2[2]}`;
+        return null;
+    }
+
+    function extractRawSoldSnippet(rawText) {
+        const s = String(rawText || '').replace(/\s+/g, ' ').trim();
+        if (!s) return null;
+        const m1 = s.match(/\b(?:terjual|dibeli|sold)\s*[:.]?\s*[\d.,]+\s*(?:rb|k|jt|m)?\+?/i);
+        if (m1) return m1[0].trim();
+        const m2 = s.match(/[\d.,]+\s*(?:rb|k|jt|m)?\+?\s*(?:terjual|sold|dibeli)\b/i);
+        if (m2) return m2[0].trim();
+        return null;
+    }
+
+    function isRoundedSoldLabel(soldText) {
+        return /\+|rb|k|jt/i.test(String(soldText || ''));
+    }
+
+    function storeExactObserverItems(items) {
+        if (!Array.isArray(items)) return;
+        for (const entry of items) {
+            if (!entry || !entry.itemKey) continue;
+            if (exactItemCache.size >= EXACT_CACHE_MAX && !exactItemCache.has(entry.itemKey)) {
+                const firstKey = exactItemCache.keys().next().value;
+                if (firstKey) exactItemCache.delete(firstKey);
+            }
+            exactItemCache.set(String(entry.itemKey).toLowerCase(), entry);
+        }
+    }
+
+    function lookupExactMeta(card) {
+        if (!card || !card.url || exactItemCache.size === 0) return null;
+        if (card.marketplace === 'shopee') {
+            const pair = extractShopeePairKey(card.url);
+            if (pair && exactItemCache.has(pair)) return exactItemCache.get(pair);
+        }
+        const normUrl = String(card.url).split('?')[0].replace(/\/+$/, '').toLowerCase();
+        if (exactItemCache.has(normUrl)) return exactItemCache.get(normUrl);
+        return null;
+    }
+
+    /**
+     * Menggabungkan metrik aktual dari Passive SRP Network Observer (`sold` 30 hari,
+     * `historical_sold`, `ctime`, `reviewCount`, `likesCount`, `shopName`) ke objek kartu SRP DOM.
+     * Jika tidak ada kecocokan JSON, mempertahankan flag `soldRounded` dan `soldDataSource: 'dom_estimated'`.
+     * @param {object} card - Objek kartu produk hasil ekstraksi DOM.
+     * @param {object|null} exactMeta - Metadata aktual dari observer jaringan (opsional).
+     * @param {number} [nowMs=Date.now()] - Timestamp referensi untuk kalkulasi umur `ctime`.
+     * @returns {object} Objek kartu SRP yang telah diperkaya secara jujur.
+     */
+    function mergeExactMetricsIntoCard(card, exactMeta, nowMs = Date.now()) {
+        if (!card || typeof card !== 'object') return card;
+        const soldText = card.soldText || (typeof card.sold === 'string' ? card.sold : null);
+        const domRounded = Boolean(card.soldRounded || isRoundedSoldLabel(soldText));
+
+        if (!exactMeta || typeof exactMeta !== 'object') {
+            return {
+                ...card,
+                soldText: soldText || null,
+                soldRounded: domRounded,
+                soldDataSource: 'dom_estimated',
+                ageDataSource: 'estimated_tier'
+            };
+        }
+
+        const out = { ...card };
+
+        if (exactMeta.shopName && !out.shopName) out.shopName = exactMeta.shopName;
+        if (exactMeta.location && !out.location) out.location = exactMeta.location;
+        if (typeof exactMeta.isOfficial === 'boolean' && exactMeta.isOfficial) out.isOfficial = true;
+        if (typeof exactMeta.rating === 'number' && exactMeta.rating > 0 && !out.rating) out.rating = exactMeta.rating;
+        if (typeof exactMeta.reviewCount === 'number' && exactMeta.reviewCount >= 0) {
+            out.reviewCount = exactMeta.reviewCount;
+        }
+        if (typeof exactMeta.likesCount === 'number' && exactMeta.likesCount >= 0) {
+            out.likesCount = exactMeta.likesCount;
+        }
+
+        let hasExactAge = false;
+        if (typeof exactMeta.ctime === 'number' && exactMeta.ctime > 1400000000) {
+            const diffMonths = Math.max(0.5, (nowMs / 1000 - exactMeta.ctime) / (30 * 86400));
+            out.listingAgeMonths = Number(diffMonths.toFixed(1));
+            out.listedDate = new Date(exactMeta.ctime * 1000).toISOString().slice(0, 10);
+            out.ageDataSource = 'exact_ctime';
+            hasExactAge = true;
+        } else {
+            out.ageDataSource = 'estimated_tier';
+        }
+
+        const hasExactHist = typeof exactMeta.historicalSoldExact === 'number' && exactMeta.historicalSoldExact >= 0;
+        const hasExactMonthly = typeof exactMeta.monthlySoldExact === 'number' && exactMeta.monthlySoldExact >= 0;
+
+        if (hasExactHist || hasExactMonthly) {
+            const totalSold = hasExactHist ? exactMeta.historicalSoldExact : exactMeta.monthlySoldExact;
+            out.soldCount = totalSold;
+            out.sold = totalSold;
+            if (hasExactMonthly && exactMeta.monthlySoldExact > 0) {
+                out.monthlySoldEst = exactMeta.monthlySoldExact;
+            } else if (hasExactAge && totalSold > 0) {
+                out.monthlySoldEst = Math.max(1, Math.round(totalSold / Math.max(1, out.listingAgeMonths)));
+            } else if (hasExactMonthly) {
+                out.monthlySoldEst = exactMeta.monthlySoldExact;
+            }
+            out.soldRounded = false;
+            out.soldDataSource = 'exact_json';
+            out.soldText = totalSold > 0 ? `${totalSold.toLocaleString('id-ID')} terjual` : (soldText || null);
+        } else {
+            const metaSoldText = exactMeta.soldText || soldText || null;
+            out.soldText = metaSoldText;
+            if (metaSoldText && (out.sold === null || out.sold === undefined)) {
+                out.sold = parseSoldText(metaSoldText, { allowBareUnit: true });
+            }
+            out.soldRounded = Boolean(domRounded || isRoundedSoldLabel(metaSoldText));
+            out.soldDataSource = 'dom_estimated';
+        }
+
+        return out;
+    }
+
+    function enrichCardsWithExactMetrics(cards, nowMs = Date.now()) {
+        if (!Array.isArray(cards)) return [];
+        if (exactItemCache.size === 0 && typeof window !== 'undefined' && typeof window.postMessage === 'function') {
+            try {
+                window.postMessage({ source: 'si-srp-collector-ready' }, window.location.origin);
+            } catch (_) { /* ignore */ }
+        }
+        return cards.map((card) => mergeExactMetricsIntoCard(card, lookupExactMeta(card), nowMs));
+    }
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('message', (event) => {
+            if (event.source !== window || event.origin !== window.location.origin) return;
+            if (event.data && event.data.source === 'si-srp-network-observer' && Array.isArray(event.data.items)) {
+                storeExactObserverItems(event.data.items);
+            }
+        });
+        try {
+            window.postMessage({ source: 'si-srp-collector-ready' }, window.location.origin);
+        } catch (_) { /* ignore */ }
+    }
+
     function isSponsoredCard(cardEl, manifest) {
         if (!cardEl) return false;
         const adSelectors = [
@@ -739,14 +894,21 @@
             }
 
             let sold = null;
+            let soldText = null;
             if (manifest?.fields?.sold?.selector && typeof cardEl.querySelector === 'function') {
                 const soldEl = cardEl.querySelector(manifest.fields.sold.selector);
                 if (soldEl) {
-                    sold = parseSoldText(soldEl.textContent || '', { allowBareUnit: true });
+                    const rawSoldElText = String(soldEl.textContent || '').trim();
+                    const parsedEl = parseSoldText(rawSoldElText, { allowBareUnit: true });
+                    if (parsedEl !== null) {
+                        sold = parsedEl;
+                        soldText = rawSoldElText;
+                    }
                 }
             }
             if (sold === null) {
                 sold = parseSoldText(rawText, { allowBareUnit: false });
+                if (sold !== null) soldText = extractRawSoldSnippet(rawText);
             }
 
             let shopName = null;
@@ -822,6 +984,8 @@
                 rating,
                 reviewCount,
                 sold,
+                soldText,
+                soldRounded: isRoundedSoldLabel(soldText),
                 location,
                 shopName,
                 isOfficial: detectOfficialBadge(cardEl, rawText, marketplace),
@@ -881,6 +1045,12 @@
                                 if (Number.isFinite(rNum) && rNum >= 0) resolvedReviewCount = rNum;
                             }
                         }
+                        const rawSoldText = typeof extracted.sold === 'string'
+                            ? extracted.sold
+                            : extractRawSoldSnippet(text);
+                        const resolvedSold = extracted.sold !== undefined && extracted.sold !== null
+                            ? (typeof extracted.sold === 'number' ? extracted.sold : parseSoldText(extracted.sold, { allowBareUnit: true }))
+                            : parseSoldText(text, { allowBareUnit: false });
                         out.push({
                             title: extracted.title,
                             price: finalPrice,
@@ -892,21 +1062,23 @@
                             imageUrl: resolvedImg || '',
                             rating: resolvedRating,
                             reviewCount: resolvedReviewCount,
-                            sold: extracted.sold !== undefined && extracted.sold !== null ? extracted.sold : parseSoldText(text, { allowBareUnit: false }),
+                            sold: resolvedSold,
+                            soldText: rawSoldText,
+                            soldRounded: isRoundedSoldLabel(rawSoldText),
                             location: extracted.location || null,
                             shopName: extracted.shopName || null,
                             isOfficial: detectOfficialBadge(cardEl, text, marketplace),
                             source: 'srp_collector'
                         });
                     }
-                    if (out.length > 0) return out;
+                    if (out.length > 0) return enrichCardsWithExactMetrics(out);
                 }
             } catch (e) {
                 // Fall back ke ekstraktor generik bila struktur DOM berubah sebagian
             }
         }
 
-        return extractFallbackCards(docRef, activeManifest, resolvedUrl, marketplace);
+        return enrichCardsWithExactMetrics(extractFallbackCards(docRef, activeManifest, resolvedUrl, marketplace));
     }
 
     function extractNaturalKeyword(doc, pageUrl, fallbackKeyword = '') {
@@ -1520,6 +1692,8 @@
         parsePriceRupiah,
         parseSrpPriceRange,
         parseSoldText,
+        extractShopeePairKey,
+        mergeExactMetricsIntoCard,
         isSponsoredCard,
         extractProductImageUrl,
         findNextPageButton,

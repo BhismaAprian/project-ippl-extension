@@ -122,6 +122,19 @@
                 "content/web-app-bridge.js"
             ],
             "run_at": "document_start"
+        },
+        {
+            "matches": [
+                "https://shopee.co.id/*",
+                "https://*.shopee.co.id/*",
+                "https://www.tokopedia.com/*",
+                "https://tokopedia.com/*"
+            ],
+            "js": [
+                "content/srp-network-observer.js"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
         }
     ],
     "background": {
