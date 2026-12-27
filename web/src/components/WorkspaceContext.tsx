@@ -180,6 +180,7 @@ interface ExtensionStatus {
 interface WorkspaceContextValue {
   authUser: WorkspaceAuthUser | null;
   cloudSyncStatus: CloudSyncStatus;
+  realtimeConnected: boolean;
   signOutCloud: () => Promise<void>;
   sessions: WebKeywordSession[];
   activeSessionId: string;
@@ -300,6 +301,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState<WorkspaceAuthUser | null>(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>('guest');
+  const [realtimeConnected, setRealtimeConnected] = useState<boolean>(false);
   const [subscription, setSubscription] = useState<SubscriptionSummary>(DEFAULT_FREE_SUBSCRIPTION);
   const [recentPaymentTransactions, setRecentPaymentTransactions] = useState<PaymentTransactionSummary[]>([]);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
@@ -359,108 +361,115 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPdpAudit(null);
   }, []);
 
-  const runCloudPullAndMerge = useCallback(async (uid: string, options?: { accountSwitched?: boolean }) => {
-    const supabase = createSupabaseBrowserClient();
-    if (!supabase || !uid) return;
-    setCloudSyncStatus('syncing');
-
-    const prevOwnerId = getWorkspaceOwnerUserId();
-    const rawLocalSessions = loadLocalKeywordSessions();
-    const rawLocalProjects = loadLocalSellerProjects();
-    const rawLocalShops = loadLocalShopSnapshots();
-    const rawLocalReviews = loadLocalReviewIntelligence();
-
-    // Deteksi pergantian akun (owner berbeda) ATAU cache cloud warisan tanpa owner tag -> wajib isolasi ketat!
-    const hasLegacyCloudItems =
-      !prevOwnerId &&
-      (rawLocalSessions.some((s) => s.source === 'cloud') ||
-        rawLocalProjects.some((p) => p.source === 'cloud') ||
-        rawLocalShops.some((sh) => sh.source === 'cloud') ||
-        Object.values(rawLocalReviews).some((r) => r?.source === 'cloud'));
-    const isDifferentAccount = Boolean(
-      options?.accountSwitched || (prevOwnerId && prevOwnerId !== uid) || hasLegacyCloudItems
-    );
-
-    if (isDifferentAccount) {
-      cancelAllDebounceTimers();
-      clearAllWorkspaceLocalStorage();
-      resetWorkspaceStateToEmpty();
-    }
-
-    const localState = isDifferentAccount
-      ? {
-          sessions: [],
-          projects: [],
-          shops: [],
-          keywordHistory: {},
-          shopHistory: {},
-          reviewIntelligence: {}
-        }
-      : {
-          sessions: rawLocalSessions,
-          projects: rawLocalProjects,
-          shops: rawLocalShops,
-          keywordHistory: loadKeywordHistoryLocal(),
-          shopHistory: loadShopHistoryLocal(),
-          reviewIntelligence: rawLocalReviews
-        };
-
-    const res = await pullAndMergeCloudWorkspace(supabase, uid, localState, {
-      allowLocalUpload: !isDifferentAccount
-    });
-    if (!res.ok) {
-      if (isDifferentAccount) {
-        setWorkspaceOwnerUserId(uid);
-        resetWorkspaceStateToEmpty();
-      } else {
-        setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
-        setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
-        setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
+  const runCloudPullAndMerge = useCallback(
+    async (uid: string, options?: { accountSwitched?: boolean; realtimePull?: boolean }) => {
+      const supabase = createSupabaseBrowserClient();
+      if (!supabase || !uid) return;
+      const isRealtimePull = Boolean(options?.realtimePull);
+      if (!isRealtimePull) {
+        setCloudSyncStatus('syncing');
       }
-      setCloudSyncStatus('offline');
-      return;
-    }
 
-    setWorkspaceOwnerUserId(uid);
+      const prevOwnerId = getWorkspaceOwnerUserId();
+      const rawLocalSessions = loadLocalKeywordSessions();
+      const rawLocalProjects = loadLocalSellerProjects();
+      const rawLocalShops = loadLocalShopSnapshots();
+      const rawLocalReviews = loadLocalReviewIntelligence();
 
-    // Guardrail #2 (Zero Sample Data on Auth): terapkan array cloud/real secara penuh termasuk [] saat akun baru masih kosong
-    saveLocalKeywordSessions(res.sessions);
-    setSessions(res.sessions);
-    setActiveSessionId((prev) =>
-      res.sessions.length === 0 ? '' : (prev && res.sessions.some((s) => s.id === prev) ? prev : res.sessions[0].id)
-    );
+      // Deteksi pergantian akun (owner berbeda) ATAU cache cloud warisan tanpa owner tag -> wajib isolasi ketat!
+      const hasLegacyCloudItems =
+        !prevOwnerId &&
+        (rawLocalSessions.some((s) => s.source === 'cloud') ||
+          rawLocalProjects.some((p) => p.source === 'cloud') ||
+          rawLocalShops.some((sh) => sh.source === 'cloud') ||
+          Object.values(rawLocalReviews).some((r) => r?.source === 'cloud'));
+      const isDifferentAccount = Boolean(
+        options?.accountSwitched || (prevOwnerId && prevOwnerId !== uid) || hasLegacyCloudItems
+      );
 
-    saveLocalSellerProjects(res.projects);
-    setProjects(res.projects);
-    setActiveProjectId((prev) =>
-      res.projects.length === 0 ? '' : (prev && res.projects.some((p) => p.id === prev) ? prev : res.projects[0].id)
-    );
+      if (isDifferentAccount) {
+        cancelAllDebounceTimers();
+        clearAllWorkspaceLocalStorage();
+        resetWorkspaceStateToEmpty();
+      }
 
-    saveLocalShopSnapshots(res.shops);
-    setShops(res.shops);
-    setActiveShopId((prev) =>
-      res.shops.length === 0 ? '' : (prev && res.shops.some((sh) => sh.id === prev) ? prev : res.shops[0].id)
-    );
+      const skipLocalUpload = isDifferentAccount || isRealtimePull;
+      const localState = skipLocalUpload
+        ? {
+            sessions: [],
+            projects: [],
+            shops: [],
+            keywordHistory: {},
+            shopHistory: {},
+            reviewIntelligence: {}
+          }
+        : {
+            sessions: rawLocalSessions,
+            projects: rawLocalProjects,
+            shops: rawLocalShops,
+            keywordHistory: loadKeywordHistoryLocal(),
+            shopHistory: loadShopHistoryLocal(),
+            reviewIntelligence: rawLocalReviews
+          };
 
-    saveKeywordHistoryLocal(res.keywordHistory);
-    setKeywordHistory(res.keywordHistory);
+      const res = await pullAndMergeCloudWorkspace(supabase, uid, localState, {
+        allowLocalUpload: !isDifferentAccount && !isRealtimePull
+      });
+      if (!res.ok) {
+        if (isDifferentAccount) {
+          setWorkspaceOwnerUserId(uid);
+          resetWorkspaceStateToEmpty();
+        } else if (!isRealtimePull) {
+          setSessions((prev) => prev.filter((s) => !isSampleKeywordSession(s)));
+          setProjects((prev) => prev.filter((p) => !isSampleSellerProject(p)));
+          setShops((prev) => prev.filter((sh) => !isSampleShopSnapshot(sh)));
+        }
+        setCloudSyncStatus('offline');
+        return;
+      }
 
-    saveShopHistoryLocal(res.shopHistory);
-    setShopHistory(res.shopHistory);
+      setWorkspaceOwnerUserId(uid);
 
-    saveLocalReviewIntelligence(res.reviewIntelligence);
-    setReviewIntelligenceMap(res.reviewIntelligence);
+      // Guardrail #2 (Zero Sample Data on Auth): terapkan array cloud/real secara penuh termasuk [] saat akun baru masih kosong
+      saveLocalKeywordSessions(res.sessions);
+      setSessions(res.sessions);
+      setActiveSessionId((prev) =>
+        res.sessions.length === 0 ? '' : (prev && res.sessions.some((s) => s.id === prev) ? prev : res.sessions[0].id)
+      );
 
-    if (res.pdpAudit) {
-      saveLocalPdpAudit(res.pdpAudit);
-      setPdpAudit(res.pdpAudit);
-    } else if (isDifferentAccount) {
-      setPdpAudit(null);
-    }
+      saveLocalSellerProjects(res.projects);
+      setProjects(res.projects);
+      setActiveProjectId((prev) =>
+        res.projects.length === 0 ? '' : (prev && res.projects.some((p) => p.id === prev) ? prev : res.projects[0].id)
+      );
 
-    setLastSyncedAt(new Date().toISOString());
-    setCloudSyncStatus('synced');
-  }, [cancelAllDebounceTimers, resetWorkspaceStateToEmpty]);
+      saveLocalShopSnapshots(res.shops);
+      setShops(res.shops);
+      setActiveShopId((prev) =>
+        res.shops.length === 0 ? '' : (prev && res.shops.some((sh) => sh.id === prev) ? prev : res.shops[0].id)
+      );
+
+      saveKeywordHistoryLocal(res.keywordHistory);
+      setKeywordHistory(res.keywordHistory);
+
+      saveShopHistoryLocal(res.shopHistory);
+      setShopHistory(res.shopHistory);
+
+      saveLocalReviewIntelligence(res.reviewIntelligence);
+      setReviewIntelligenceMap(res.reviewIntelligence);
+
+      if (res.pdpAudit) {
+        saveLocalPdpAudit(res.pdpAudit);
+        setPdpAudit(res.pdpAudit);
+      } else if (isDifferentAccount || isRealtimePull) {
+        setPdpAudit(null);
+      }
+
+      setLastSyncedAt(new Date().toISOString());
+      setCloudSyncStatus('synced');
+    },
+    [cancelAllDebounceTimers, resetWorkspaceStateToEmpty]
+  );
 
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [pendingPrompt, setPendingPrompt] = useState<string | null>(null);
@@ -1864,9 +1873,86 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [syncFromExtension, runCloudPullAndMerge]);
 
+  // Supabase Realtime DB (postgres_changes) untuk sinkronisasi instan lintas Ekstensi <-> Web App
+  useEffect(() => {
+    const uid = authUser?.id;
+    if (!uid) {
+      setRealtimeConnected(false);
+      return;
+    }
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase || typeof supabase.channel !== 'function') {
+      setRealtimeConnected(false);
+      return;
+    }
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let unmounted = false;
+
+    const scheduleRealtimePull = () => {
+      if (unmounted) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (unmounted || authUserRef.current?.id !== uid) return;
+        void runCloudPullAndMerge(uid, { realtimePull: true });
+      }, 350);
+    };
+
+    const realtimeTables = [
+      'keyword_sessions',
+      'seller_projects',
+      'shop_research_snapshots',
+      'market_history_snapshots',
+      'pdp_audit_snapshots',
+      'review_intelligence'
+    ] as const;
+
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      channel = supabase.channel(`workspace-realtime-${uid}`);
+      for (const table of realtimeTables) {
+        channel = channel.on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table,
+            filter: `user_id=eq.${uid}`
+          },
+          scheduleRealtimePull
+        );
+      }
+
+      channel.subscribe((status) => {
+        if (unmounted) return;
+        if (status === 'SUBSCRIBED') {
+          setRealtimeConnected(true);
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setRealtimeConnected(false);
+        }
+      });
+    } catch {
+      setRealtimeConnected(false);
+    }
+
+    return () => {
+      unmounted = true;
+      setRealtimeConnected(false);
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (channel && typeof supabase.removeChannel === 'function') {
+        try {
+          void supabase.removeChannel(channel);
+        } catch {
+          // Abaikan error pemutusan WebSocket saat unmount/logout
+        }
+      }
+    };
+  }, [authUser?.id, runCloudPullAndMerge]);
+
   const value: WorkspaceContextValue = {
     authUser,
     cloudSyncStatus,
+    realtimeConnected,
     signOutCloud,
     sessions,
     activeSessionId: activeSession?.id || '',
