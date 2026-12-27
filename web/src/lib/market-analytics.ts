@@ -132,22 +132,56 @@ export function getActiveItems(items: WebSrpItem[], excludedIds: string[] = []):
   return (Array.isArray(items) ? items : []).filter((it) => it && it.url && !ex.has(it.url));
 }
 
+/**
+ * Memperkirakan umur listing dalam bulan.
+ * Prioritas 1: `listingAgeMonths` aktual dari `ctime` Shopee (`ageDataSource: 'exact_ctime'`).
+ * Prioritas 2: Tabel heuristik terpadu yang identik dengan `extension/shared/keyword-research-store.js`.
+ */
 export function estimateAgeMonths(item: WebSrpItem): number {
   const explicit = Number(item.listingAgeMonths);
   if (Number.isFinite(explicit) && explicit > 0) return Number(explicit.toFixed(1));
   const sold = Number(item.soldCount) || 0;
-  if (sold >= 10000) return 42;
-  if (sold >= 5000) return 26;
-  if (sold >= 2000) return 16;
-  if (sold >= 500) return 9;
-  if (sold >= 150) return 4.5;
-  if (sold >= 30) return 2;
-  return 0.8;
+  if (sold >= 10000) return 24;
+  if (sold >= 3500) return 18;
+  if (sold >= 1500) return 14;
+  if (sold >= 700) return 10;
+  if (sold >= 300) return 7;
+  if (sold >= 120) return 4.5;
+  if (sold >= 50) return 3;
+  if (sold >= 20) return 2;
+  return 1;
+}
+
+/**
+ * Mendeteksi apakah angka terjual item berasal dari teks DOM yang dibulatkan marketplace
+ * (mis. `"10RB+ terjual"` atau data panen lama kelipatan ribuan bulat seperti `10000 -> 455/bln`),
+ * sehingga angka bulanan yang ditampilkan merupakan batas bawah estimasi (`>=`).
+ */
+export function isLowerBoundDomSold(item: WebSrpItem): boolean {
+  if (!item || item.soldDataSource === 'exact_json') return false;
+  if (item.soldRounded) return true;
+  if (item.soldText && /\+|rb|k|jt/i.test(item.soldText)) return true;
+  const sold = Number(item.soldCount) || 0;
+  // Data lama di database sebelum flag soldRounded diperbaiki (mis. 10RB+ -> 10000, 1RB+ -> 1000)
+  return sold >= 1000 && sold % 1000 === 0;
+}
+
+/**
+ * Memformat total terjual ringkas untuk sub-label tabel (contoh: `10RB+` atau `38.420`).
+ */
+export function formatCompactSoldCount(soldCount: number | null | undefined, isLowerBound: boolean): string {
+  const n = Math.max(0, Math.round(Number(soldCount) || 0));
+  if (n <= 0) return '0';
+  if (isLowerBound && n >= 1000 && n % 1000 === 0) {
+    return `${Math.round(n / 1000)}RB+`;
+  }
+  return n.toLocaleString('id-ID') + (isLowerBound ? '+' : '');
 }
 
 export function computeMonthlySold(item: WebSrpItem): number {
   const explicit = Number(item.monthlySoldEst);
-  if (Number.isFinite(explicit) && explicit >= 0 && explicit > 0) return Math.round(explicit);
+  if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
+  if (item.soldDataSource === 'exact_json' && Number.isFinite(explicit) && explicit === 0) return 0;
   const sold = Math.max(0, Number(item.soldCount) || 0);
   if (sold === 0) return 0;
   const age = Math.max(1, estimateAgeMonths(item));
@@ -160,6 +194,13 @@ export function computeRevenue30d(item: WebSrpItem): number {
   return Math.round((Number(item.price) || 0) * computeMonthlySold(item));
 }
 
+/**
+ * Menghitung seluruh metrik KPI ringkasan pasar (omzet 30 hari, median harga,
+ * rentang umur listing, dan Skor Peluang 0-100) secara deterministik dari daftar SRP.
+ * @param items - Daftar produk hasil panen halaman pencarian (SRP).
+ * @param excludedIds - Daftar URL/ID produk yang dikecualikan pengguna (outlier/iklan).
+ * @returns Objek KPI pasar siap tampil beserta skor peluang dan label statusnya.
+ */
 export function computeDashboardKpis(items: WebSrpItem[], excludedIds: string[] = []): DashboardKpis {
   const active = getActiveItems(items, excludedIds);
   const excludedCount = Math.max(0, (Array.isArray(items) ? items.length : 0) - active.length);
@@ -518,7 +559,11 @@ export function buildMarketAiPrompt(session: WebKeywordSession): string {
 }
 
 /**
- * Simulator Margin Bersih & Break-Even ROAS deterministik (0 panggilan API, setara seller-calculator.js).
+ * Simulator Margin Bersih, Laba per Unit, dan Break-Even ROAS deterministik
+ * (0 panggilan API, selaras dengan `extension/shared/seller-calculator.js`).
+ * @param input - Parameter harga jual, HPP, biaya admin/promo, kemasan, dan target margin.
+ * @param marketMedianPrice - Harga median pasar pembanding (opsional) untuk hitung deviasi.
+ * @returns Rincian total biaya langsung, laba kontribusi, margin %, BE-ROAS, dan status kesehatan.
  */
 export function calculateMarginAndRoas(
   input: MarginSimulationInput,
@@ -1457,6 +1502,12 @@ export interface StoreParetoHealthReport {
   recommendedActions: string[];
 }
 
+/**
+ * Menghitung ketergantungan Pareto Top-3 SKU, rasio stok habis (Out-of-Stock),
+ * dan Skor Kesehatan Katalog Toko (15-99) beserta rekomendasi aksi taktis.
+ * @param shop - Data ringkasan toko beserta daftar produk teratas dan keluhan bintang rendah.
+ * @returns Laporan Pareto 80/20, skor kesehatan toko, dan rekomendasi strategis.
+ */
 export function analyzeStoreParetoAndHealth(shop: {
   rating?: number | null;
   totalActiveProducts?: number;
@@ -1552,6 +1603,15 @@ export interface PricePositionEvaluation {
   optimalPriceRange: { min: number; max: number };
 }
 
+/**
+ * Mengevaluasi posisi harga jual terhadap median harga pasar untuk menghasilkan
+ * lencana peringatan tegas (`OVERPRICED`, `UNDERPRICED`, `COMPETITIVE`, atau `NO_MARKET_DATA`).
+ * @param sellingPrice - Rencana harga jual produk dalam Rupiah.
+ * @param marketMedianPrice - Median harga pasar pembanding (null bila belum tersedia).
+ * @param marketMinPrice - Harga terendah pasar (opsional) untuk rentang rekomendasi bawah.
+ * @param marketMaxPrice - Harga tertinggi pasar (opsional) untuk rentang rekomendasi atas.
+ * @returns Evaluasi status harga, selisih persen, label peringatan, dan rentang harga optimal.
+ */
 export function evaluatePricePosition(
   sellingPrice: number,
   marketMedianPrice: number | null,
@@ -1745,6 +1805,13 @@ export interface LaypersonMarketReport {
   subCards: LaypersonMarketSubCard[];
 }
 
+/**
+ * Menghitung Skor Peluang Pasar (0-100) versi ramah awam beserta 4 sub-kartu
+ * diagnosis (Besar Pasar, Dominasi Top-3, Ruang Produk Baru, dan Rentang Harga).
+ * @param items - Daftar produk SRP pada sesi riset pasar aktif.
+ * @param excludedIds - Daftar URL/ID produk yang dikecualikan dari kalkulasi.
+ * @returns Laporan skor peluang, zona status, ringkasan 1 kalimat, dan 4 sub-kartu indikator.
+ */
 export function computeLaypersonMarketOpportunity(
   items: WebSrpItem[],
   excludedIds: string[] = []
@@ -1915,6 +1982,14 @@ function compareLower(a: number, b: number): 'A' | 'B' | 'tie' {
   return a < b ? 'A' : 'B';
 }
 
+/**
+ * Membangun matriks perbandingan Head-to-Head ("VS") antara dua toko kompetitor
+ * meliputi omzet bulanan, jumlah produk, rating, Pareto Top-3, dan jumlah ulasan.
+ * @param shopA - Snapshot toko pertama yang dibandingkan.
+ * @param shopB - Snapshot toko kedua yang dibandingkan.
+ * @param reviewCountMap - Peta jumlah ulasan tersimpan per kunci toko (opsional).
+ * @returns Struktur data perbandingan dua entitas lengkap dengan pemenang tiap metrik.
+ */
 export function buildStoreHeadToHeadComparison(
   shopA: WebShopResearchSnapshot,
   shopB: WebShopResearchSnapshot,

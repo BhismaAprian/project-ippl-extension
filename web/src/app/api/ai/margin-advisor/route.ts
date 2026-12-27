@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { callGeminiJson, callGroqJson } from '@/lib/server/ai-providers';
-
-export const maxDuration = 60;
 import {
   calculateMarginAndRoas,
   evaluatePricePosition,
   formatRp
 } from '@/lib/market-analytics';
+
+export const maxDuration = 60;
 
 interface MarginAdvisorRequest {
   productTitle?: string;
@@ -30,6 +30,12 @@ interface MarginAdvisorLlmOutput {
   recommendedMaxPrice?: number;
 }
 
+/**
+ * Endpoint `POST /api/ai/margin-advisor` untuk mengevaluasi posisi harga jual terhadap median pasar
+ * (`OVERPRICED`, `UNDERPRICED`, `COMPETITIVE`), menghitung HPP/ROAS deterministik, dan memberi saran bundling AI.
+ * @param request - HTTP Request berformat JSON (`MarginAdvisorRequest`).
+ * @returns Respons JSON berisi evaluasi posisi harga, rincian margin/ROAS, dan saran strategi AI.
+ */
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as MarginAdvisorRequest;

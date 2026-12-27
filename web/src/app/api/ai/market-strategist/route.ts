@@ -27,6 +27,12 @@ interface StrategyLlmResponse {
   riskNote?: string;
 }
 
+/**
+ * Endpoint `POST /api/ai/market-strategist` untuk menyusun strategi masuk pasar (harga masuk,
+ * celah pasar, diferensiasi) berbasis KPI sesi riset kata kunci + Exa Deep Search 4 marketplace.
+ * @param request - HTTP Request berformat JSON (`MarketStrategistRequest`).
+ * @returns Respons JSON berisi strategi pasar terstruktur, `marketplaceSummary`, dan `exaModeUsed`.
+ */
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as MarketStrategistRequest;
@@ -41,12 +47,12 @@ export async function POST(request: Request) {
     const priceBuckets = Array.isArray(body.priceBuckets) ? body.priceBuckets : [];
     const topProducts = Array.isArray(body.topProducts) ? body.topProducts.slice(0, 12) : [];
 
-    // 1. Exa Cross-Market Grounding (Shopee, Tokopedia, Lazada, Blibli via Deep Search)
+    // 1. Exa Cross-Market Grounding (Shopee, Tokopedia, Lazada, Blibli via Exa Deep Search)
     const exa = await searchExaCrossMarket(
       keyword,
       ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
-      3,
-      { mode: 'deep-lite', referencePrice: kpis?.medianPrice || null, kind: 'product' }
+      8,
+      { mode: 'deep', referencePrice: kpis?.medianPrice || null, kind: 'product' }
     );
 
     const peakPriceBucket = priceBuckets.length > 0
@@ -119,9 +125,13 @@ Kembalikan HANYA JSON valid:
     return NextResponse.json({
       ok: true,
       provider,
+      exaMode: exa.exaMode,
+      exaModeUsed: exa.exaModeUsed,
       exaStatus: exa.status,
       exaLatencyMs: exa.latencyMs,
-      exaReferences: exa.results.slice(0, 8),
+      notices: exa.notices,
+      marketplaceSummary: exa.marketplaceSummary,
+      exaReferences: exa.results.slice(0, 20),
       recommendedEntryPrice,
       sweetSpotReason,
       marketGap,

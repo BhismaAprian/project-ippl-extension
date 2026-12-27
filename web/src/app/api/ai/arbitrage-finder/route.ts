@@ -18,6 +18,13 @@ interface ArbitrageAiResponse {
   recommendedAction?: string;
 }
 
+/**
+ * Endpoint `POST /api/ai/arbitrage-finder` untuk memindai seluruh listing produk relevan
+ * lintas 4 marketplace (Shopee, Tokopedia, Lazada, Blibli) via Exa Deep Search,
+ * menghitung selisih harga/arbitrase, dan menyusun rekomendasi taktis AI.
+ * @param request - HTTP Request berformat JSON (`ArbitrageRequest`).
+ * @returns Respons JSON berisi `marketplaceSummary`, `matches`, `summary`, `exaModeUsed`, dan `notices`.
+ */
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as ArbitrageRequest;
@@ -36,9 +43,9 @@ export async function POST(request: Request) {
     const exa = await searchExaCrossMarket(
       query,
       ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
-      4,
+      8,
       {
-        mode: body?.deep ? 'deep' : 'deep-lite',
+        mode: body?.deep === false ? 'deep-lite' : 'deep',
         referencePrice,
         kind: 'product'
       }
@@ -124,9 +131,11 @@ Kembalikan HANYA JSON valid:
       ok: true,
       provider,
       exaMode: exa.exaMode,
+      exaModeUsed: exa.exaModeUsed,
       exaStatus: exa.status,
       exaLatencyMs: exa.latencyMs,
       groundingCount: exa.groundingCount,
+      notices: exa.notices,
       query,
       mode,
       arbitrage,

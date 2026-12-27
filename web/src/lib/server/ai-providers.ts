@@ -153,12 +153,13 @@ export async function callGroqJson<T>(
 export async function searchExaCrossMarket(
   keyword: string,
   domains: string[] = ['shopee.co.id', 'tokopedia.com', 'lazada.co.id', 'blibli.com'],
-  numResultsPerDomain = 4,
+  numResultsPerDomain = 8,
   options?: { mode?: 'deep' | 'deep-lite' | 'auto'; referencePrice?: number | null; kind?: 'product' | 'store' }
 ): Promise<{
-  results: ExaReferenceItem[];
+  results: Array<ExaReferenceItem & { grounded?: boolean; relevanceScore?: number }>;
   marketplaceSummary: ExaMarketplaceSummarySlot[];
   exaMode: 'deep' | 'deep-lite' | 'auto' | 'none';
+  exaModeUsed: 'deep' | 'deep-lite' | 'auto' | 'none';
   groundingCount: number;
   notices: ExaNoticeItem[];
   latencyMs: number;
@@ -168,7 +169,7 @@ export async function searchExaCrossMarket(
     query: keyword,
     domains,
     numResultsPerDomain,
-    mode: options?.mode || 'deep-lite',
+    mode: options?.mode || 'deep',
     referencePrice: options?.referencePrice ?? null,
     kind: options?.kind || 'product'
   });
@@ -181,10 +182,13 @@ export async function searchExaCrossMarket(
       price: r.price,
       shopName: r.shopName,
       imageUrl: r.imageUrl ?? null,
-      snippet: r.snippet
+      snippet: r.snippet,
+      grounded: r.grounded,
+      relevanceScore: r.relevanceScore
     })),
     marketplaceSummary: exaRes.marketplaceSummary,
     exaMode: exaRes.exaMode,
+    exaModeUsed: exaRes.exaModeUsed,
     groundingCount: exaRes.groundingCount,
     notices: exaRes.notices,
     latencyMs: exaRes.latencyMs,

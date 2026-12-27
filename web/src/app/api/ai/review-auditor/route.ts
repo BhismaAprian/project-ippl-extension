@@ -2,8 +2,6 @@ import { NextResponse } from 'next/server';
 import { searchRealProductComplaintsExa } from '@/lib/exa-marketplace-search';
 import { callGeminiJson, callGroqJson } from '@/lib/server/ai-providers';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
-
-export const maxDuration = 60;
 import {
   computeRatingDistribution,
   computeSentimentScore,
@@ -18,6 +16,8 @@ import {
   analyzeVariantDemandAndComplaints,
   formatRp
 } from '@/lib/market-analytics';
+
+export const maxDuration = 60;
 
 interface ReviewAuditorRequest {
   productTitle?: string;
@@ -63,6 +63,13 @@ interface AuditorLlmResponse {
   packagingAndSpecAdvice?: string[];
 }
 
+/**
+ * Endpoint `POST /api/ai/review-auditor` untuk mengaudit keluhan nyata pembeli bintang 1-5
+ * (baik dari panen DOM ekstensi maupun pencarian bukti Exa), menyusun 5 USP + judul SEO,
+ * serta menyimpan ringkasan ke `public.review_intelligence` bila diminta.
+ * @param request - HTTP Request berformat JSON (`ReviewAuditorRequest`).
+ * @returns Respons JSON berisi distribusi bintang, peta keluhan varian, dan ringkasan AI.
+ */
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as ReviewAuditorRequest;

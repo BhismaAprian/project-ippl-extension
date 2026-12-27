@@ -10,6 +10,13 @@ const STAGES = [
   'Tahap 3/3: Menghitung perbandingan harga & peluang...'
 ];
 
+/**
+ * Indikator progres pencarian paralel 4 marketplace (Shopee, Tokopedia, Lazada, Blibli)
+ * saat Exa Deep Search sedang berjalan.
+ * @param props.active - Bernilai `true` selama permintaan pencarian sedang diproses.
+ * @param props.query - Kata kunci produk yang sedang dipindai (opsional).
+ * @returns Kartu progres bertahap 3 fase atau `null` bila tidak aktif.
+ */
 export function MarketplaceSearchProgress({
   active,
   query

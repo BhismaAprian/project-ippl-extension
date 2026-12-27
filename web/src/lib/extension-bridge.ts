@@ -25,8 +25,12 @@ export interface WebSrpItem {
   originalPrice?: number | null;
   rating?: number | null;
   reviewCount?: number;
+  likesCount?: number;
   soldCount?: number;
+  soldText?: string | null;
   soldRounded?: boolean;
+  soldDataSource?: 'exact_json' | 'dom_estimated';
+  ageDataSource?: 'exact_ctime' | 'estimated_tier';
   monthlySoldEst?: number;
   monthlyRevenueEst?: number;
   listingAgeMonths?: number;

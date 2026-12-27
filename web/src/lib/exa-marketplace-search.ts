@@ -26,7 +26,7 @@ export const EXA_FOUR_MARKET_OUTPUT_SCHEMA: ExaOutputSchemaNode = {
   properties: {
     listings: {
       type: 'array',
-      maxItems: 4,
+      maxItems: 8,
       items: {
         type: 'object',
         required: ['title', 'priceIdr', 'url'],
@@ -76,6 +76,7 @@ export interface ExaMarketplaceMatch {
   imageUrl?: string | null;
   snippet: string;
   grounded?: boolean;
+  relevanceScore?: number;
 }
 
 export interface ExaMarketplaceSummarySlot {
@@ -84,12 +85,14 @@ export interface ExaMarketplaceSummarySlot {
   count: number;
   minPrice: number | null;
   medianPrice: number | null;
+  maxPrice: number | null;
   topUrl: string | null;
   topTitle: string | null;
   topImageUrl?: string | null;
   shopName: string | null;
   diffFromRefIdr: number | null;
   diffFromRefPct: number | null;
+  items: ExaMarketplaceMatch[];
 }
 
 export interface ExaNoticeItem {
@@ -103,6 +106,7 @@ export interface ExaFourMarketSearchResult {
   results: ExaMarketplaceMatch[];
   marketplaceSummary: ExaMarketplaceSummarySlot[];
   exaMode: 'deep' | 'deep-lite' | 'auto' | 'none';
+  exaModeUsed: 'deep' | 'deep-lite' | 'auto' | 'none';
   status: string;
   latencyMs: number;
   groundingCount: number;
@@ -126,6 +130,12 @@ export interface ExaRealComplaintSearchResult {
   latencyMs: number;
 }
 
+/**
+ * Mengekstrak nominal harga Rupiah (IDR) yang wajar dari teks atau kutipan highlight Exa.
+ * Menyaring angka tahun, kapasitas GB/mAh, dan nominal di luar rentang harga ritel wajar.
+ * @param text - Potongan teks deskripsi, judul, atau highlight halaman marketplace.
+ * @returns Harga dalam satuan Rupiah bulat, atau `null` bila tidak ditemukan harga valid.
+ */
 export function extractRupiahPriceFromText(text: string): number | null {
   if (!text) return null;
   const match = text.match(/Rp\.?\s*([0-9]{1,3}(?:[.,][0-9]{3})+|[0-9]{4,9})/i);
@@ -196,6 +206,12 @@ interface RawExaApiResponse {
   notices?: ExaNoticeItem[];
 }
 
+/**
+ * Menyusun payload request resmi Exa Search API v2 sesuai panduan `Exa.txt`
+ * (`type: "deep" | "deep-lite" | "auto"`, `additionalQueries`, `systemPrompt`, `outputSchema` patuh batas).
+ * @param params - Konfigurasi kueri, domain target, jumlah hasil, mode Exa, dan jenis pencarian.
+ * @returns Objek payload siap kirim ke `POST https://api.exa.ai/search`.
+ */
 export function buildExaSearchPayload(params: {
   query: string;
   domain: string;
@@ -268,6 +284,83 @@ async function postExaSearch(
   }
 }
 
+function isNonProductJunkUrl(url: string): boolean {
+  const lower = String(url || '').toLowerCase();
+  if (!/^https?:\/\//i.test(lower)) return true;
+  return /\/(?:blog|artikel|article|news|help|bantuan|buyer\/login|login|register|cart|checkout|promo|discovery|events|about|karir|privacy|terms)(?:\/|\?|$)/i.test(
+    lower
+  );
+}
+
+function isLikelyProductDetailUrl(url: string, mktKey: MarketplaceBrandKey): boolean {
+  const lower = String(url || '').toLowerCase();
+  if (mktKey === 'shopee') return /-i\.\d+\.\d+/i.test(lower) || /\/product\/\d+\/\d+/i.test(lower);
+  if (mktKey === 'lazada') return /\/products\//i.test(lower) || /-i\d+/i.test(lower);
+  if (mktKey === 'blibli') return /\/p\//i.test(lower);
+  if (mktKey === 'tokopedia') {
+    try {
+      const segs = new URL(url).pathname.split('/').filter(Boolean);
+      return segs.length >= 2 && !['search', 'find', 'p', 'discovery', 'promo'].includes(segs[0].toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function scoreListingRelevance(
+  query: string,
+  title: string,
+  snippet: string,
+  url: string,
+  mktKey: MarketplaceBrandKey,
+  price: number | null,
+  grounded: boolean
+): number {
+  const qTokens = distillProductReviewQuery(query)
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+  const haystack = `${title} ${snippet}`.toLowerCase();
+  let matched = 0;
+  for (const tok of qTokens) {
+    if (haystack.includes(tok)) matched += 1;
+  }
+  const tokenRatio = qTokens.length > 0 ? matched / qTokens.length : 0.5;
+  let score = Math.round(tokenRatio * 55);
+  if (price && price > 0) score += 20;
+  if (grounded) score += 15;
+  if (isLikelyProductDetailUrl(url, mktKey)) score += 10;
+  return Math.max(5, Math.min(100, score));
+}
+
+function buildDeepAdditionalQueries(
+  cleanKw: string,
+  mktLabel: string,
+  kind: 'product' | 'store'
+): string[] {
+  const coreKw = distillProductReviewQuery(cleanKw) || cleanKw;
+  if (kind === 'store') {
+    return [
+      `${cleanKw} toko resmi katalog produk ${mktLabel}`,
+      `produk terlaris toko ${cleanKw} harga Rp ${mktLabel}`
+    ];
+  }
+  return [
+    `${coreKw} harga Rp ${mktLabel}`,
+    `jual ${coreKw} spesifikasi varian ${mktLabel}`,
+    `${coreKw} official store terlaris ${mktLabel}`
+  ];
+}
+
+/**
+ * Menjalankan pencarian paralel lintas 4 marketplace Indonesia (Shopee, Tokopedia, Lazada, Blibli)
+ * menggunakan Exa Deep Search dengan failover otomatis (`deep` -> `deep-lite` -> `auto`).
+ * Menggabungkan hasil terstruktur `output.content`, `output.grounding`, dan `results[].highlights`
+ * agar seluruh listing produk relevan tampil lengkap.
+ * @param options - Kueri produk/toko, daftar domain, mode Exa, batas hasil per domain, dan harga acuan.
+ * @returns Daftar seluruh listing terdeduplikasi, ringkasan 4 marketplace, mode Exa aktif, dan catatan sistem.
+ */
 export async function searchFourMarketplacesExa(options: {
   query: string;
   domains?: string[];
@@ -286,6 +379,7 @@ export async function searchFourMarketplacesExa(options: {
       results: [],
       marketplaceSummary: emptySummary,
       exaMode: 'none',
+      exaModeUsed: 'none',
       status: 'EMPTY_KEYWORD',
       latencyMs: 0,
       groundingCount: 0,
@@ -300,6 +394,7 @@ export async function searchFourMarketplacesExa(options: {
       results: [],
       marketplaceSummary: emptySummary,
       exaMode: 'none',
+      exaModeUsed: 'none',
       status: 'EXA_KEY_UNSET',
       latencyMs: 0,
       groundingCount: 0,
@@ -312,8 +407,8 @@ export async function searchFourMarketplacesExa(options: {
       ? options.domains
       : MARKETPLACE_BRAND_ORDER.map((k) => MARKETPLACE_BRANDS[k].domain);
 
-  const requestedMode: 'deep' | 'deep-lite' | 'auto' = options.mode || 'deep-lite';
-  const numResults = Math.max(1, Math.min(8, options.numResultsPerDomain || 4));
+  const requestedMode: 'deep' | 'deep-lite' | 'auto' = options.mode || 'deep';
+  const numResults = Math.max(1, Math.min(10, options.numResultsPerDomain || 8));
   const kind = options.kind || 'product';
   const t0 = Date.now();
 
@@ -322,19 +417,16 @@ export async function searchFourMarketplacesExa(options: {
       const mktBrand = MARKETPLACE_BRANDS[normalizeMarketplaceKey(domain)];
       const queryText =
         kind === 'store'
-          ? `Halaman toko resmi dan katalog produk ${cleanKw} di ${mktBrand.label}`
-          : `Harga jual produk ${cleanKw} di ${mktBrand.label} Indonesia`;
+          ? `Halaman toko resmi dan katalog produk ${cleanKw} di ${mktBrand.label} Indonesia`
+          : `Daftar listing produk dan harga jual ${cleanKw} di ${mktBrand.label} Indonesia`;
       const objective =
         kind === 'store'
-          ? `Temukan halaman toko resmi "${cleanKw}" dan daftar harga produknya di ${domain}; utamakan profil toko dan produk terlaris dengan harga Rupiah eksplisit.`
-          : `Temukan listing produk "${cleanKw}" di ${domain} dengan harga Rupiah eksplisit, nama toko, dan URL halaman produk; hindari artikel berita atau halaman login.`;
-      const systemPrompt = `Utamakan halaman produk atau toko aktif di ${domain} yang mencantumkan harga Rupiah. Hindari duplikasi URL varian dan abaikan halaman blog.`;
+          ? `Temukan halaman toko resmi "${cleanKw}" dan semua produk terlarisnya di ${domain} lengkap dengan judul, harga Rupiah eksplisit, dan URL halaman produk asli; abaikan artikel blog atau halaman kategori umum.`
+          : `Temukan semua listing produk yang relevan untuk "${cleanKw}" di ${domain} beserta judul lengkap, harga Rupiah akurat, nama toko, dan URL halaman produk asli; tolak halaman kategori, artikel, blog, atau aksesoris yang tidak relevan dengan produk utama.`;
+      const systemPrompt = `Tarik semua listing produk aktif yang relevan di ${domain} dengan judul lengkap, harga Rupiah akurat, nama toko, dan URL produk asli. Tolak halaman kategori, artikel blog, halaman login, duplikasi URL varian, dan aksesoris yang bukan produk utama.`;
       const additionalQueries =
-        requestedMode === 'deep'
-          ? [
-              `jual ${cleanKw} harga termurah ${mktBrand.label}`,
-              `${cleanKw} official store terlaris ${mktBrand.label}`
-            ]
+        requestedMode === 'deep' || requestedMode === 'deep-lite'
+          ? buildDeepAdditionalQueries(cleanKw, mktBrand.label, kind)
           : undefined;
 
       const primaryPayload = buildExaSearchPayload({
@@ -349,11 +441,27 @@ export async function searchFourMarketplacesExa(options: {
         userIdentifier: options.userIdentifier
       });
 
-      const primaryTimeout = requestedMode === 'deep' ? 20_000 : 14_000;
+      const primaryTimeout = requestedMode === 'deep' ? 22_000 : 14_000;
       let res = await postExaSearch(apiKey, primaryPayload, primaryTimeout);
       let usedMode: 'deep' | 'deep-lite' | 'auto' = requestedMode;
 
-      // Failover deterministik ke standard auto search bila deep gagal/timeout/rate-limit
+      // Fallback berjenjang aman: deep -> deep-lite -> auto bila timeout / rate-limit
+      if (!res.ok && requestedMode === 'deep') {
+        const litePayload = buildExaSearchPayload({
+          query: queryText,
+          domain,
+          mode: 'deep-lite',
+          numResults,
+          objective,
+          systemPrompt,
+          outputSchema: EXA_FOUR_MARKET_OUTPUT_SCHEMA,
+          additionalQueries: additionalQueries?.slice(0, 2),
+          userIdentifier: options.userIdentifier
+        });
+        res = await postExaSearch(apiKey, litePayload, 12_000);
+        if (res.ok) usedMode = 'deep-lite';
+      }
+
       if (!res.ok && requestedMode !== 'auto') {
         const fallbackPayload = buildExaSearchPayload({
           query: cleanKw,
@@ -383,7 +491,13 @@ export async function searchFourMarketplacesExa(options: {
     if (outcome.status !== 'fulfilled' || !outcome.value.res.ok) continue;
     anyOk = true;
     const { domain, usedMode, res } = outcome.value;
-    if (finalMode === 'none' || usedMode !== 'auto') finalMode = usedMode;
+    if (
+      finalMode === 'none' ||
+      (finalMode === 'auto' && usedMode !== 'auto') ||
+      (finalMode === 'deep-lite' && usedMode === 'deep')
+    ) {
+      finalMode = usedMode;
+    }
 
     const data = res.data || {};
     if (Array.isArray(data.notices)) {
@@ -399,27 +513,48 @@ export async function searchFourMarketplacesExa(options: {
       ? data.output!.content!.listings!
       : [];
 
-    const imageByNormUrl = new Map<string, string>();
+    const resultMetaByNormUrl = new Map<
+      string,
+      { imageUrl: string | null; highlight: string; title: string; extractedPrice: number | null }
+    >();
     for (const r of data.results || []) {
       const rUrl = String(r?.url || '').trim();
-      const img = sanitizeExaImageUrl(r?.image);
-      if (rUrl && img) {
-        const rNorm = rUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
-        imageByNormUrl.set(rNorm, img);
-      }
+      if (!rUrl) continue;
+      const rNorm = rUrl.split('?')[0].replace(/\/+$/, '').toLowerCase();
+      const highlight = Array.isArray(r?.highlights)
+        ? r.highlights.join(' ').trim()
+        : String(r?.text || '').trim();
+      const rTitle = String(r?.title || '').trim();
+      resultMetaByNormUrl.set(rNorm, {
+        imageUrl: sanitizeExaImageUrl(r?.image),
+        highlight,
+        title: rTitle,
+        extractedPrice: extractRupiahPriceFromText(`${rTitle} ${highlight}`)
+      });
     }
 
+    const fallbackDomainImage =
+      Array.from(resultMetaByNormUrl.values()).find((m) => m.imageUrl)?.imageUrl || null;
+
+    // 1. Gabungkan hasil terstruktur dari output.content.listings
     for (const item of structuredListings) {
       const url = String(item?.url || '').trim();
-      if (!url || !/^https?:\/\//i.test(url)) continue;
+      if (!url || isNonProductJunkUrl(url)) continue;
       const norm = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
       if (seenUrls.has(norm)) continue;
       seenUrls.add(norm);
 
       const mktKey = normalizeMarketplaceKey(url || domain);
       const brand = MARKETPLACE_BRANDS[mktKey];
-      const title = String(item?.title || `${cleanKw} - ${brand.label}`).trim();
-      const price = sanitizePriceIdr(item?.priceIdr) ?? extractRupiahPriceFromText(`${title} ${item?.note || ''}`);
+      const meta = resultMetaByNormUrl.get(norm);
+      const title = String(item?.title || meta?.title || `${cleanKw} - ${brand.label}`).trim();
+      const snippetText = String(item?.note || meta?.highlight || '').trim().slice(0, 240);
+      const price =
+        sanitizePriceIdr(item?.priceIdr) ??
+        extractRupiahPriceFromText(`${title} ${item?.note || ''} ${meta?.highlight || ''}`) ??
+        meta?.extractedPrice ??
+        null;
+      const grounded = true;
       results.push({
         title,
         url,
@@ -427,15 +562,47 @@ export async function searchFourMarketplacesExa(options: {
         marketplaceKey: mktKey,
         price,
         shopName: item?.shopName ? String(item.shopName).trim() : null,
-        imageUrl: imageByNormUrl.get(norm) || Array.from(imageByNormUrl.values())[0] || null,
-        snippet: String(item?.note || '').slice(0, 220),
-        grounded: groundingArr.length > 0
+        imageUrl: meta?.imageUrl || fallbackDomainImage,
+        snippet: snippetText,
+        grounded,
+        relevanceScore: scoreListingRelevance(cleanKw, title, snippetText, url, mktKey, price, grounded)
       });
     }
 
+    // 2. Tarik URL produk ter-grounding di output.grounding[].citations bila belum tercantum
+    for (const g of groundingArr) {
+      for (const cit of g?.citations || []) {
+        const url = String(cit?.url || '').trim();
+        if (!url || isNonProductJunkUrl(url)) continue;
+        const norm = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
+        if (seenUrls.has(norm)) continue;
+        seenUrls.add(norm);
+
+        const mktKey = normalizeMarketplaceKey(url || domain);
+        const brand = MARKETPLACE_BRANDS[mktKey];
+        const meta = resultMetaByNormUrl.get(norm);
+        const title = String(cit?.title || meta?.title || `Produk ${brand.label}`).trim();
+        const snippetText = String(meta?.highlight || '').slice(0, 240);
+        const price = extractRupiahPriceFromText(`${title} ${snippetText}`) ?? meta?.extractedPrice ?? null;
+        results.push({
+          title,
+          url,
+          marketplace: brand.label,
+          marketplaceKey: mktKey,
+          price,
+          shopName: null,
+          imageUrl: meta?.imageUrl || null,
+          snippet: snippetText,
+          grounded: true,
+          relevanceScore: scoreListingRelevance(cleanKw, title, snippetText, url, mktKey, price, true)
+        });
+      }
+    }
+
+    // 3. Lengkapi dengan seluruh hasil relevan dari results[] beserta ekstraksi Rupiah dari highlights
     for (const r of data.results || []) {
       const url = String(r?.url || '').trim();
-      if (!url || !/^https?:\/\//i.test(url)) continue;
+      if (!url || isNonProductJunkUrl(url)) continue;
       const norm = url.split('?')[0].replace(/\/+$/, '').toLowerCase();
       if (seenUrls.has(norm)) continue;
       seenUrls.add(norm);
@@ -446,22 +613,28 @@ export async function searchFourMarketplacesExa(options: {
       const highlightText = Array.isArray(r?.highlights)
         ? r.highlights.join(' ')
         : String(r?.text || '');
-      const snippet = highlightText.slice(0, 220);
+      const snippet = highlightText.trim().slice(0, 240);
+      const price = extractRupiahPriceFromText(`${title} ${highlightText}`);
       results.push({
         title,
         url,
         marketplace: brand.label,
         marketplaceKey: mktKey,
-        price: extractRupiahPriceFromText(`${title} ${highlightText}`),
+        price,
         shopName: null,
         imageUrl: sanitizeExaImageUrl(r?.image),
         snippet,
-        grounded: false
+        grounded: false,
+        relevanceScore: scoreListingRelevance(cleanKw, title, snippet, url, mktKey, price, false)
       });
     }
   }
 
-  results.sort((a, b) => (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER));
+  results.sort((a, b) => {
+    const relDiff = (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0);
+    if (Math.abs(relDiff) >= 10) return relDiff;
+    return (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER);
+  });
   const marketplaceSummary = buildFourMarketSummary(results, options.referencePrice ?? null);
 
   return {
@@ -469,6 +642,7 @@ export async function searchFourMarketplacesExa(options: {
     results,
     marketplaceSummary,
     exaMode: finalMode,
+    exaModeUsed: finalMode,
     status: anyOk ? `OK (${results.length} hasil · ${finalMode})` : 'EXA_UNAVAILABLE',
     latencyMs,
     groundingCount,
@@ -476,6 +650,13 @@ export async function searchFourMarketplacesExa(options: {
   };
 }
 
+/**
+ * Mengagregasi daftar hasil Exa menjadi 4 ringkasan brand marketplace (Shopee, Tokopedia, Lazada, Blibli)
+ * berisi jumlah listing, harga terendah, median, harga tertinggi, selisih terhadap acuan, dan array `items[]`.
+ * @param items - Daftar seluruh listing lintas marketplace yang lolos filter relevansi.
+ * @param referencePrice - Harga acuan produk pengguna dalam Rupiah (opsional).
+ * @returns Array tepat 4 objek ringkasan marketplace berurutan sesuai standar brand.
+ */
 export function buildFourMarketSummary(
   matches: ExaMarketplaceMatch[],
   referencePrice: number | null
@@ -484,12 +665,19 @@ export function buildFourMarketSummary(
 
   return MARKETPLACE_BRAND_ORDER.map((key) => {
     const brand = MARKETPLACE_BRANDS[key];
-    const items = matches.filter((m) => normalizeMarketplaceKey(m.marketplace || m.url) === key);
+    const items = matches
+      .filter((m) => normalizeMarketplaceKey(m.marketplace || m.url) === key)
+      .sort((a, b) => {
+        const relDiff = (b.relevanceScore ?? 0) - (a.relevanceScore ?? 0);
+        if (Math.abs(relDiff) >= 10) return relDiff;
+        return (a.price ?? Number.MAX_SAFE_INTEGER) - (b.price ?? Number.MAX_SAFE_INTEGER);
+      });
     const priced = items.filter((m) => typeof m.price === 'number' && (m.price as number) > 0);
     const sortedPriced = [...priced].sort((a, b) => (a.price as number) - (b.price as number));
     const bestItem = sortedPriced[0] || items[0] || null;
     const prices = sortedPriced.map((p) => p.price as number);
     const minPrice = prices.length > 0 ? prices[0] : null;
+    const maxPrice = prices.length > 0 ? prices[prices.length - 1] : null;
     const medianPrice = computeMedian(prices);
     const diffFromRefIdr = ref && minPrice ? minPrice - ref : null;
     const diffFromRefPct = ref && minPrice ? Math.round(((minPrice - ref) / ref) * 100) : null;
@@ -501,12 +689,14 @@ export function buildFourMarketSummary(
       count: items.length,
       minPrice,
       medianPrice,
+      maxPrice,
       topUrl: bestItem?.url || null,
       topTitle: bestItem?.title || null,
       topImageUrl: firstImg,
       shopName: bestItem?.shopName || null,
       diffFromRefIdr,
-      diffFromRefPct
+      diffFromRefPct,
+      items
     };
   });
 }

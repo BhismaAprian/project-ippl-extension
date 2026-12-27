@@ -1,12 +1,12 @@
 import { NextResponse } from 'next/server';
 import { callGeminiJson, callGroqJson, searchExaCrossMarket } from '@/lib/server/ai-providers';
-
-export const maxDuration = 60;
 import type {
   StoreMirrorCatalogGap,
   StoreMirrorPlatformItem,
   StoreMirrorResponse
 } from '@/lib/extension-bridge';
+
+export const maxDuration = 60;
 
 interface StoreMirrorRequest {
   shopName?: string;
@@ -39,6 +39,12 @@ function normalizeMarketKey(raw: string): 'shopee' | 'tokopedia' | 'lazada' | 'b
   return 'shopee';
 }
 
+/**
+ * Endpoint `POST /api/ai/store-mirror` untuk melacak jejak toko kompetitor di 4 marketplace
+ * (Shopee, Tokopedia, Lazada, Blibli) via Exa Deep Search dan mengidentifikasi celah katalog.
+ * @param request - HTTP Request berformat JSON (`StoreMirrorRequest`).
+ * @returns Respons JSON `StoreMirrorResponse` berisi `platforms`, `marketplaceSummary`, dan `catalogGaps`.
+ */
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as StoreMirrorRequest;
@@ -80,12 +86,12 @@ export async function POST(request: Request) {
 
     const exaQuery = shopSlug && shopSlug !== shopName ? `${shopName} ${shopSlug}` : shopName;
     const exa = missingDomains.length > 0
-      ? await searchExaCrossMarket(exaQuery, missingDomains, 3, {
-          mode: 'deep-lite',
+      ? await searchExaCrossMarket(exaQuery, missingDomains, 8, {
+          mode: 'deep',
           referencePrice: sourceAvgPrice || null,
           kind: 'store'
         })
-      : { ok: false, status: 'LOCAL_ONLY', exaMode: 'none' as const, groundingCount: 0, notices: [], latencyMs: 0, results: [] };
+      : { ok: false, status: 'LOCAL_ONLY', exaMode: 'none' as const, exaModeUsed: 'none' as const, groundingCount: 0, notices: [], latencyMs: 0, results: [] };
 
     const exaByMkt = new Map<string, typeof exa.results>();
     for (const item of exa.results) {
