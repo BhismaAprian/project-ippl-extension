@@ -1,8 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bot,
   Calculator,
   Check,
@@ -617,6 +619,13 @@ export default function RisetTokoPage() {
                                 </span>
                               </div>
                               <div className="flex flex-wrap gap-2">
+                                <Link
+                                  href={`/riset-toko/detail?source=shop&shopId=${encodeURIComponent(activeShop.id)}&itemId=${encodeURIComponent(opp.id || opp.url)}`}
+                                  className="btn-primary text-[11px] px-3 py-1.5 min-h-[34px]"
+                                >
+                                  <span>Detail Produk</span>
+                                  <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                                </Link>
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -727,7 +736,14 @@ export default function RisetTokoPage() {
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E7E6E1]">
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[#E7E6E1]">
+                            <Link
+                              href={`/riset-toko/detail?source=shop&shopId=${encodeURIComponent(activeShop.id)}&itemId=${encodeURIComponent(prod.id || prod.url)}`}
+                              className="btn-primary text-[11px] px-3 py-1.5 min-h-[34px]"
+                            >
+                              <span>Detail Produk</span>
+                              <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                            </Link>
                             <button
                               type="button"
                               onClick={() =>
@@ -766,7 +782,7 @@ export default function RisetTokoPage() {
                                   marketMedianPrice: summary.avgPrice
                                 })
                               }
-                              className="btn-primary text-[11px] px-3 py-1.5 min-h-[34px]"
+                              className="btn-secondary text-[11px] px-3 py-1.5 min-h-[34px]"
                             >
                               <Calculator className="w-3 h-3" aria-hidden="true" />
                               <span>HPP</span>

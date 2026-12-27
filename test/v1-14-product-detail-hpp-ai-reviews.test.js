@@ -45,7 +45,9 @@ test('v1.14.0 T18.3: ProductHppAiPanel provides 4-MP presets, cost breakdown bar
 });
 
 test('v1.14.0 T18.4: Product Detail page (/riset-produk/detail) integrates HPP+AI, Reviews, and 4-MP SEO safely', () => {
-    const detailSrc = readRel('web/src/app/riset-produk/detail/page.tsx');
+    const pageSrc = readRel('web/src/app/riset-produk/detail/page.tsx');
+    assert.ok(pageSrc.includes('ProductDetailWorkspace'));
+    const detailSrc = readRel('web/src/components/ProductDetailWorkspace.tsx');
     assert.ok(detailSrc.includes('Suspense'), 'Detail page must wrap useSearchParams in Suspense');
     assert.ok(detailSrc.includes('ProductHppAiPanel'));
     assert.ok(detailSrc.includes('ReviewAuditStudio'));

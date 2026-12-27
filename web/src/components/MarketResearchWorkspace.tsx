@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Bar,
@@ -15,6 +16,7 @@ import {
   YAxis
 } from 'recharts';
 import {
+  ArrowUpRight,
   Bot,
   Calculator,
   Check,
@@ -1273,6 +1275,13 @@ export function MarketResearchWorkspace() {
                     </td>
                     <td className="p-3 text-right">
                       <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        <Link
+                          href={`/riset-pasar/detail?source=market&sessionId=${encodeURIComponent(activeSession.id)}&itemId=${encodeURIComponent(it.url)}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1A1918] text-white hover:bg-[#32302E] text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          <span>Detail Produk</span>
+                          <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
+                        </Link>
                         <button
                           type="button"
                           onClick={() => handleSaveToProject(it)}
@@ -1303,7 +1312,7 @@ export function MarketResearchWorkspace() {
                         <button
                           type="button"
                           onClick={() => handleInspectInCompetitorLab(it)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#1A1918] text-white hover:bg-[#32302E] text-[11px] font-semibold"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-[#E6E6E0] bg-white hover:border-[#1A1918] text-[11px] font-semibold text-[#1A1918]"
                         >
                           <FlaskConical className="w-3 h-3" aria-hidden="true" />
                           <span>Bedah</span>

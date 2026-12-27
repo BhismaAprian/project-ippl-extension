@@ -233,7 +233,9 @@ test('CR-20261214-pdp-direct-review-harvest T20.4-T20.6: Contracts, Direct Harve
     assert.ok(rpSrc.includes('Ke Marketplace & Ambil Ulasan'));
     assert.ok(rpSrc.includes('Perbarui Ulasan di Marketplace'));
 
-    const detailSrc = readRel('web/src/app/riset-produk/detail/page.tsx');
+    const detailPageSrc = readRel('web/src/app/riset-produk/detail/page.tsx');
+    assert.ok(detailPageSrc.includes('ProductDetailWorkspace'));
+    const detailSrc = readRel('web/src/components/ProductDetailWorkspace.tsx');
     assert.ok(detailSrc.includes('Ke Marketplace & Ambil Ulasan'));
     assert.ok(detailSrc.includes('Perbarui Ulasan di Marketplace'));
 
