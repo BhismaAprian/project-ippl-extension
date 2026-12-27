@@ -22,3 +22,6 @@ web/.env.local
 /pencarian-tookped_files
 /Contoh-Toko-Shopee_files
 /contoh-toko-tokopedia_files
+
+.brave-qa-profile
+/docs
