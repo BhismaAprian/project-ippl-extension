@@ -72,11 +72,25 @@ function parseJsonSafe<T>(rawText: string): T | null {
   }
 }
 
-export async function callGeminiJson<T>(prompt: string, timeoutMs = 10_000): Promise<T | null> {
+const GEMINI_JSON_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'] as const;
+const GROQ_JSON_MODELS = ['openai/gpt-oss-120b', 'llama-3.3-70b-versatile'] as const;
+
+/**
+ * Memanggil Gemini GenerateContent API dengan keluaran JSON terstruktur dan failover model aktif.
+ * @param prompt - Instruksi lengkap beserta skema JSON yang diharapkan.
+ * @param timeoutMs - Batas waktu per percobaan model dalam milidetik (default 15.000 ms).
+ * @returns Objek JSON hasil parsing tipe `T`, atau `null` bila seluruh model gagal.
+ */
+export async function callGeminiJson<T>(prompt: string, timeoutMs = 15_000): Promise<T | null> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
 
   const tryModel = async (model: string) => {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.25,
+      responseMimeType: 'application/json'
+    };
+
     return fetchJsonWithTimeout<{
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     }>(
@@ -89,29 +103,38 @@ export async function callGeminiJson<T>(prompt: string, timeoutMs = 10_000): Pro
         },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: 'application/json'
-          }
+          generationConfig
         })
       },
       timeoutMs
     );
   };
 
-  let res = await tryModel('gemini-2.5-flash');
-  if (res.status === 404) {
-    res = await tryModel('gemini-3.5-flash-lite');
+  for (const model of GEMINI_JSON_MODELS) {
+    const res = await tryModel(model);
+    if (!res.ok) {
+      console.warn(`[ai-providers] Gemini model ${model} gagal (status=${res.status})`);
+      continue;
+    }
+    const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    const parsed = parseJsonSafe<T>(text);
+    if (parsed) return parsed;
+    console.warn(`[ai-providers] Gemini model ${model} mengembalikan JSON tidak valid`);
   }
-  if (!res.ok) return null;
-  const text = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  return parseJsonSafe<T>(text);
+  return null;
 }
 
+/**
+ * Memanggil Groq Chat Completions API dengan mode `json_object` dan failover model aktif.
+ * @param systemPrompt - Peran sistem dan aturan keluaran JSON.
+ * @param userPrompt - Instruksi utama untuk diproses model.
+ * @param timeoutMs - Batas waktu per percobaan model dalam milidetik (default 15.000 ms).
+ * @returns Objek JSON hasil parsing tipe `T`, atau `null` bila seluruh model gagal.
+ */
 export async function callGroqJson<T>(
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs = 10_000
+  timeoutMs = 15_000
 ): Promise<T | null> {
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
@@ -129,7 +152,7 @@ export async function callGroqJson<T>(
         },
         body: JSON.stringify({
           model,
-          temperature: 0.2,
+          temperature: 0.25,
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: systemPrompt },
@@ -141,13 +164,18 @@ export async function callGroqJson<T>(
     );
   };
 
-  let res = await tryModel('openai/gpt-oss-120b');
-  if (!res.ok && (res.status === 404 || res.status === 429 || res.status >= 500)) {
-    res = await tryModel('llama-3.1-70b-versatile');
+  for (const model of GROQ_JSON_MODELS) {
+    const res = await tryModel(model);
+    if (!res.ok) {
+      console.warn(`[ai-providers] Groq model ${model} gagal (status=${res.status})`);
+      continue;
+    }
+    const text = res.data?.choices?.[0]?.message?.content || '';
+    const parsed = parseJsonSafe<T>(text);
+    if (parsed) return parsed;
+    console.warn(`[ai-providers] Groq model ${model} mengembalikan JSON tidak valid`);
   }
-  if (!res.ok) return null;
-  const text = res.data?.choices?.[0]?.message?.content || '';
-  return parseJsonSafe<T>(text);
+  return null;
 }
 
 export async function searchExaCrossMarket(

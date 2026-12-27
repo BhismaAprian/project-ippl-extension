@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, RotateCcw, Sparkles, Wand2, X } from 'lucide-react';
+import { Check, Copy, RotateCcw, Smartphone, Sparkles, Wand2, X } from 'lucide-react';
 import {
+  buildSmartAffixPresets,
   composeSeoTitle,
   computeCompetitivePriceBand,
   extractCompetitorKeywords,
+  type SeoTitleVariant,
   type TitleBuilderKeywordRow
 } from '@/lib/title-builder';
 import { formatRp } from '@/lib/market-analytics';
@@ -22,12 +24,35 @@ interface TitleGeneratorModalProps {
 
 interface TitleAiAnalysis {
   provider: string;
+  usedFallback?: boolean;
   score: number;
   verdict: string;
   strengths: string[];
   improvements: string[];
 }
 
+interface TitleAiRewriteResult {
+  provider: string;
+  usedFallback: boolean;
+  rationale: string;
+  variants: SeoTitleVariant[];
+  suggestedPrefix: string;
+  suggestedInfix: string;
+  suggestedSuffix: string;
+}
+
+function formatProviderLabel(provider: string, usedFallback?: boolean): string {
+  if (usedFallback || provider === 'deterministic') return 'Susunan Otomatis (AI Sibuk)';
+  if (provider === 'gemini') return 'Gemini AI';
+  if (provider === 'groq') return 'Groq AI';
+  return provider;
+}
+
+/**
+ * Modal interaktif Pengaturan Generate Judul SEO & Rekomendasi Harga Jual.
+ * Menggunakan ekstraksi frasa inti alami, pratinjau 58 karakter layar HP,
+ * preset Kata Awalan/Sisipan/Akhiran modern, dan penulisan ulang 3 variasi via Gemini/Groq.
+ */
 export function TitleGeneratorModal({
   open,
   onClose,
@@ -46,19 +71,21 @@ export function TitleGeneratorModal({
 
   const [aiLoading, setAiLoading] = useState<'analyze' | 'rewrite' | null>(null);
   const [aiAnalysis, setAiAnalysis] = useState<TitleAiAnalysis | null>(null);
-  const [aiNote, setAiNote] = useState<string | null>(null);
+  const [aiRewrite, setAiRewrite] = useState<TitleAiRewriteResult | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  const focusProductTitle = (initialTitle || contextLabel || '').trim();
   const titlesKey = useMemo(() => (seedTitles || []).slice(0, 30).join('|'), [seedTitles]);
   const priceBand = useMemo(() => computeCompetitivePriceBand(competitorPrices || []), [competitorPrices]);
+  const affixPresets = useMemo(() => buildSmartAffixPresets(focusProductTitle), [focusProductTitle]);
 
   useEffect(() => {
     if (!open) return;
     const allTitles = initialTitle ? [initialTitle, ...(seedTitles || [])] : seedTitles || [];
-    setKeywords(extractCompetitorKeywords(allTitles, 24));
+    setKeywords(extractCompetitorKeywords(allTitles, 24, initialTitle || undefined));
     setManualOverride(null);
     setAiAnalysis(null);
-    setAiNote(null);
+    setAiRewrite(null);
     setAiError(null);
   }, [open, initialTitle, titlesKey]);
 
@@ -98,6 +125,12 @@ export function TitleGeneratorModal({
   const primaryRow = keywords.find((k) => k.isPrimary) || null;
   const selectedRows = keywords.filter((k) => k.selected);
 
+  const mobileCut = activeTitle.slice(0, 58);
+  const mobileTruncated = activeTitle.length > 58;
+  const primaryInMobile = Boolean(
+    primaryRow && mobileCut.toLowerCase().includes(primaryRow.keyword.toLowerCase())
+  );
+
   function handleToggleSelect(targetKeyword: string) {
     setManualOverride(null);
     setKeywords((prev) =>
@@ -127,13 +160,21 @@ export function TitleGeneratorModal({
   function handleResetComposition() {
     setManualOverride(null);
     const allTitles = initialTitle ? [initialTitle, ...(seedTitles || [])] : seedTitles || [];
-    setKeywords(extractCompetitorKeywords(allTitles, 24));
+    setKeywords(extractCompetitorKeywords(allTitles, 24, initialTitle || undefined));
     setPrefix('');
     setInfix('');
     setSuffix('');
     setAiAnalysis(null);
-    setAiNote(null);
+    setAiRewrite(null);
     setAiError(null);
+  }
+
+  function handleApplyAiAffixes() {
+    if (!aiRewrite) return;
+    setPrefix(aiRewrite.suggestedPrefix || '');
+    setInfix(aiRewrite.suggestedInfix || '');
+    setSuffix(aiRewrite.suggestedSuffix || '');
+    setManualOverride(null);
   }
 
   async function handleCopyTitle() {
@@ -150,13 +191,15 @@ export function TitleGeneratorModal({
   async function handleAiAction(action: 'analyze' | 'rewrite') {
     setAiLoading(action);
     setAiError(null);
-    setAiNote(null);
+    if (action === 'rewrite') setAiRewrite(null);
     try {
       const resp = await fetch('/api/ai/title-builder', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action,
+          productTitle: focusProductTitle,
+          competitorTitles: (seedTitles || []).slice(0, 8),
           currentTitle: activeTitle,
           primaryKeyword: primaryRow?.keyword || selectedRows[0]?.keyword || '',
           selectedKeywords: selectedRows.map((r) => r.keyword),
@@ -171,12 +214,17 @@ export function TitleGeneratorModal({
         ok?: boolean;
         error?: string;
         provider?: string;
+        usedFallback?: boolean;
         score?: number;
         verdict?: string;
         strengths?: string[];
         improvements?: string[];
         rewrittenTitle?: string;
         rationale?: string;
+        variants?: SeoTitleVariant[];
+        suggestedPrefix?: string;
+        suggestedInfix?: string;
+        suggestedSuffix?: string;
       };
       if (!resp.ok || !json.ok) {
         throw new Error(json.error || 'Gagal menjalankan bantuan AI judul.');
@@ -185,6 +233,7 @@ export function TitleGeneratorModal({
       if (action === 'analyze') {
         setAiAnalysis({
           provider: json.provider || 'deterministic',
+          usedFallback: Boolean(json.usedFallback),
           score: json.score ?? 75,
           verdict: json.verdict || 'Analisis selesai.',
           strengths: json.strengths || [],
@@ -192,7 +241,15 @@ export function TitleGeneratorModal({
         });
       } else if (json.rewrittenTitle) {
         setManualOverride(json.rewrittenTitle);
-        setAiNote(json.rationale || 'Judul berhasil ditulis ulang dengan Gemini.');
+        setAiRewrite({
+          provider: json.provider || 'deterministic',
+          usedFallback: Boolean(json.usedFallback),
+          rationale: json.rationale || 'Judul berhasil disusun ulang dengan struktur SEO marketplace.',
+          variants: Array.isArray(json.variants) ? json.variants : [],
+          suggestedPrefix: json.suggestedPrefix || '',
+          suggestedInfix: json.suggestedInfix || '',
+          suggestedSuffix: json.suggestedSuffix || ''
+        });
       }
     } catch (err) {
       setAiError((err as Error).message);
@@ -216,7 +273,7 @@ export function TitleGeneratorModal({
       >
         {/* Top Modal Header */}
         <div className="px-5 py-4 border-b border-[#E7E6E1] flex items-center justify-between gap-3 bg-[#FAFAF8]">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-base font-bold text-[#161615]">Pengaturan Generate Judul</h2>
             <p className="text-xs text-[#52524C] truncate max-w-xl">
               Susun judul SEO terukur &amp; patokan harga jual kompetitif untuk: {contextLabel}
@@ -226,7 +283,7 @@ export function TitleGeneratorModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup pengaturan generate judul"
-            className="w-9 h-9 rounded-full bg-white border border-[#E7E6E1] hover:border-[#161615] inline-flex items-center justify-center text-[#161615]"
+            className="w-9 h-9 rounded-full bg-white border border-[#E7E6E1] hover:border-[#161615] inline-flex items-center justify-center text-[#161615] shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -237,9 +294,22 @@ export function TitleGeneratorModal({
           {/* Preview Box: HASIL GENERATE JUDUL */}
           <div className="rounded-[16px] border border-[#E7E6E1] bg-[#F9F9F7] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#52524C]">
-                HASIL GENERATE JUDUL
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[#52524C]">
+                  HASIL GENERATE JUDUL
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-semibold tabular-nums ${
+                    activeCharCount < 95
+                      ? 'bg-[#FEF3C7] text-[#92400E]'
+                      : activeCharCount > 255
+                        ? 'bg-[#FDECEC] text-[#B91C1C]'
+                        : 'bg-[#EBF7EE] text-[#166534]'
+                  }`}
+                >
+                  {activeCharCount} char · {activeStatusLabel}
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -257,7 +327,7 @@ export function TitleGeneratorModal({
                   className="btn-primary text-xs min-h-[34px] px-3 py-1"
                 >
                   <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{aiLoading === 'rewrite' ? 'Menulis...' : 'Tulis dengan Gemini'}</span>
+                  <span>{aiLoading === 'rewrite' ? 'Menyusun 3 Opsi...' : 'Tulis dengan Gemini'}</span>
                 </button>
               </div>
             </div>
@@ -271,26 +341,112 @@ export function TitleGeneratorModal({
               placeholder="Centang kata kunci di daftar kiri untuk menyusun judul otomatis..."
             />
 
+            {/* Pratinjau 58 Karakter Pertama di Layar HP Pembeli */}
+            {activeTitle && (
+              <div className="rounded-[12px] bg-white border border-[#E7E6E1] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <Smartphone className="w-3.5 h-3.5 text-[#52524C] shrink-0" aria-hidden="true" />
+                  <span className="text-[11px] font-semibold text-[#52524C] shrink-0">Layar HP:</span>
+                  <span className="text-[#161615] font-medium truncate">
+                    {mobileCut}
+                    {mobileTruncated ? '...' : ''}
+                  </span>
+                </div>
+                {primaryRow && (
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      primaryInMobile
+                        ? 'bg-[#EBF7EE] text-[#166534]'
+                        : 'bg-[#FEF3C7] text-[#92400E]'
+                    }`}
+                  >
+                    {primaryInMobile ? 'Kata utama tampil di HP' : 'Kata utama terpotong di HP'}
+                  </span>
+                )}
+              </div>
+            )}
+
             {aiError && (
               <div role="alert" className="text-xs text-[#B91C1C] bg-[#FDECEC] border border-red-200 rounded-[10px] px-3 py-2">
                 {aiError}
               </div>
             )}
 
-            {aiNote && (
-              <div className="text-xs text-[#166534] bg-[#EBF7EE] border border-emerald-200 rounded-[10px] px-3 py-2">
-                {aiNote}
+            {/* Hasil 3 Variasi AI + Badge Provider Jujur */}
+            {aiRewrite && (
+              <div className="rounded-[12px] bg-white border border-[#E7E6E1] p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        aiRewrite.usedFallback
+                          ? 'bg-[#FEF3C7] text-[#92400E]'
+                          : 'bg-[#EBF7EE] text-[#166534]'
+                      }`}
+                    >
+                      {formatProviderLabel(aiRewrite.provider, aiRewrite.usedFallback)}
+                    </span>
+                    <span className="text-xs text-[#52524C]">{aiRewrite.rationale}</span>
+                  </div>
+                  {(aiRewrite.suggestedPrefix || aiRewrite.suggestedInfix || aiRewrite.suggestedSuffix) && (
+                    <button
+                      type="button"
+                      onClick={handleApplyAiAffixes}
+                      className="text-[11px] font-semibold text-[#D44318] hover:underline shrink-0"
+                    >
+                      Pakai Saran Awalan/Sisipan/Akhiran AI
+                    </button>
+                  )}
+                </div>
+
+                {aiRewrite.variants.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {aiRewrite.variants.map((variant, idx) => {
+                      const isSelected = activeTitle.trim() === variant.title.trim();
+                      return (
+                        <button
+                          key={`${variant.label}-${idx}`}
+                          type="button"
+                          onClick={() => setManualOverride(variant.title)}
+                          className={`text-left rounded-[10px] border p-2.5 transition-colors space-y-1 ${
+                            isSelected
+                              ? 'bg-[#FFF8F5] border-[#D44318]'
+                              : 'bg-[#FAFAF8] border-[#E7E6E1] hover:border-[#161615]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-bold text-[#161615]">{variant.label}</span>
+                            <span className="text-[10px] font-semibold tabular-nums text-[#52524C]">
+                              {variant.title.length} char
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#161615] line-clamp-2 font-medium leading-snug">
+                            {variant.title}
+                          </p>
+                          <p className="text-[10px] text-[#52524C] line-clamp-1">{variant.focus}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
             {aiAnalysis && (
               <div className="rounded-[12px] bg-white border border-[#E7E6E1] p-3 text-xs space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <strong className="text-[#161615]">
-                    Skor SEO: {aiAnalysis.score}/100 ({aiAnalysis.provider})
+                    Skor SEO: {aiAnalysis.score}/100 ({formatProviderLabel(aiAnalysis.provider, aiAnalysis.usedFallback)})
                   </strong>
                   <span className="text-[#52524C]">{aiAnalysis.verdict}</span>
                 </div>
+                {aiAnalysis.strengths.length > 0 && (
+                  <ul className="list-disc pl-4 text-[#166534] space-y-0.5">
+                    {aiAnalysis.strengths.map((str, idx) => (
+                      <li key={idx}>{str}</li>
+                    ))}
+                  </ul>
+                )}
                 {aiAnalysis.improvements.length > 0 && (
                   <ul className="list-disc pl-4 text-[#52524C] space-y-0.5">
                     {aiAnalysis.improvements.map((imp, idx) => (
@@ -304,13 +460,13 @@ export function TitleGeneratorModal({
 
           {/* Middle 2-Col Grid: Daftar Kata Kunci + Pengaturan Judul */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left 7 cols: Competitor Keyword Frequency Table */}
+            {/* Left 7 cols: Competitor Phrase & Keyword Frequency Table */}
             <div className="lg:col-span-7 rounded-[16px] border border-[#E7E6E1] bg-white overflow-hidden flex flex-col">
               <div className="px-4 py-3 border-b border-[#E7E6E1] flex items-center justify-between gap-2 bg-[#FAFAF8]">
                 <div>
                   <h3 className="text-sm font-bold text-[#161615]">Daftar Kata Kunci</h3>
                   <p className="text-[11px] text-[#52524C]">
-                    Klik UTAMA untuk menempatkan kata kunci terpenting di posisi terdepan judul.
+                    Frasa inti dan spesifikasi diekstrak utuh. Klik UTAMA untuk posisi terdepan.
                   </p>
                 </div>
                 <span className="text-[11px] font-semibold text-[#52524C] tabular-nums">
@@ -318,7 +474,7 @@ export function TitleGeneratorModal({
                 </span>
               </div>
 
-              <div className="max-h-[260px] overflow-y-auto">
+              <div className="max-h-[320px] overflow-y-auto">
                 {keywords.length === 0 ? (
                   <div className="p-6 text-center text-xs text-[#52524C]">
                     Belum ada kata kunci kompetitor untuk diekstrak.
@@ -345,7 +501,21 @@ export function TitleGeneratorModal({
                               className="w-4 h-4 accent-[#161615] cursor-pointer"
                             />
                           </td>
-                          <td className="py-2 px-3 font-semibold text-[#161615]">{row.keyword}</td>
+                          <td className="py-2 px-3">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[#161615]">{row.keyword}</span>
+                              {row.kind === 'phrase' && (
+                                <span className="px-1.5 py-0.5 rounded-[6px] bg-[#F4F4F2] border border-[#E7E6E1] text-[9px] font-semibold text-[#52524C]">
+                                  Frasa Inti
+                                </span>
+                              )}
+                              {row.kind === 'spec' && (
+                                <span className="px-1.5 py-0.5 rounded-[6px] bg-[#F4F4F2] border border-[#E7E6E1] text-[9px] font-semibold text-[#52524C]">
+                                  Spek
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="py-2 px-2 text-center tabular-nums text-[#52524C]">{row.freq}x</td>
                           <td className="py-2 px-3 text-right">
                             <button
@@ -373,7 +543,7 @@ export function TitleGeneratorModal({
               <div>
                 <h3 className="text-sm font-bold text-[#161615]">Pengaturan Judul</h3>
                 <p className="text-[11px] text-[#52524C]">
-                  Tambahkan kata penguat daya tarik tanpa merusak susunan kata utama.
+                  Atur awalan, sisipan manfaat, dan akhiran tanpa merusak frasa utama.
                 </p>
               </div>
 
@@ -405,9 +575,9 @@ export function TitleGeneratorModal({
                 </div>
               </div>
 
-              <div className="space-y-2.5 text-xs">
+              <div className="space-y-3 text-xs">
                 <div>
-                  <label htmlFor="tb-prefix" className="block font-semibold text-[#52524C] mb-1">
+                  <label htmlFor="tb-prefix" className="block font-semibold text-[#161615] mb-1">
                     Kata Awalan
                   </label>
                   <input
@@ -418,12 +588,49 @@ export function TitleGeneratorModal({
                       setManualOverride(null);
                       setPrefix(e.target.value);
                     }}
-                    placeholder="Contoh: Ready Stock"
+                    placeholder="Opsional: Merek atau tag singkat"
                     className="field-input text-xs py-2"
                   />
+                  <p className="text-[10px] text-[#52524C] mt-1">
+                    Tampil di paling depan. Kosongkan agar Kata Kunci Utama langsung di awal layar HP.
+                  </p>
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualOverride(null);
+                        setPrefix('');
+                      }}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                        !prefix
+                          ? 'bg-[#161615] text-white border-[#161615]'
+                          : 'bg-[#F9F9F7] text-[#52524C] border-[#E7E6E1] hover:border-[#161615]'
+                      }`}
+                    >
+                      Kosongkan (SEO Terbaik)
+                    </button>
+                    {affixPresets.prefix.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setManualOverride(null);
+                          setPrefix(preset);
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                          prefix === preset
+                            ? 'bg-[#161615] text-white border-[#161615]'
+                            : 'bg-[#F9F9F7] text-[#52524C] border-[#E7E6E1] hover:border-[#161615]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
                 <div>
-                  <label htmlFor="tb-infix" className="block font-semibold text-[#52524C] mb-1">
+                  <label htmlFor="tb-infix" className="block font-semibold text-[#161615] mb-1">
                     Kata Sisipan
                   </label>
                   <input
@@ -434,12 +641,32 @@ export function TitleGeneratorModal({
                       setManualOverride(null);
                       setInfix(e.target.value);
                     }}
-                    placeholder="Contoh: Original"
+                    placeholder="Contoh: Nyaman Dipakai Seharian"
                     className="field-input text-xs py-2"
                   />
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {affixPresets.infix.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setManualOverride(null);
+                          setInfix(preset);
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                          infix === preset
+                            ? 'bg-[#161615] text-white border-[#161615]'
+                            : 'bg-[#F9F9F7] text-[#52524C] border-[#E7E6E1] hover:border-[#161615]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+
                 <div>
-                  <label htmlFor="tb-suffix" className="block font-semibold text-[#52524C] mb-1">
+                  <label htmlFor="tb-suffix" className="block font-semibold text-[#161615] mb-1">
                     Kata Akhiran
                   </label>
                   <input
@@ -450,9 +677,28 @@ export function TitleGeneratorModal({
                       setManualOverride(null);
                       setSuffix(e.target.value);
                     }}
-                    placeholder="Contoh: Termurah"
+                    placeholder="Contoh: Cocok untuk Harian & Packing Aman"
                     className="field-input text-xs py-2"
                   />
+                  <div className="flex flex-wrap gap-1 mt-1.5">
+                    {affixPresets.suffix.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setManualOverride(null);
+                          setSuffix(preset);
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border transition-colors ${
+                          suffix === preset
+                            ? 'bg-[#161615] text-white border-[#161615]'
+                            : 'bg-[#F9F9F7] text-[#52524C] border-[#E7E6E1] hover:border-[#161615]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
